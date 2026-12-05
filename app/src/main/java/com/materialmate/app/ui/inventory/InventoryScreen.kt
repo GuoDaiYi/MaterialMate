@@ -1,5 +1,6 @@
 package com.materialmate.app.ui.inventory
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,7 +58,7 @@ import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun InventoryScreen(
     container: AppContainer,
@@ -82,42 +83,42 @@ fun InventoryScreen(
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            StatsGrid(state.stats)
-        }
-
-        item {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::onQueryChange,
-                label = { Text("搜索品牌 / 种类 / 颜色 / 单号 / 备注") },
-                singleLine = true,
-                shape = RoundedCornerShape(999.dp),
-                leadingIcon = {
-                    Icon(Icons.Outlined.Search, contentDescription = null)
-                },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onQueryChange("") }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        if (state.groups.isEmpty()) {
             item {
-                EmptyState(isEmptyInventory = state.isEmpty)
+                StatsGrid(state.stats)
             }
-        }
+
+            item {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = viewModel::onQueryChange,
+                    label = { Text("搜索品牌 / 种类 / 颜色 / 单号 / 备注") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (state.groups.isEmpty()) {
+                item {
+                    EmptyState(isEmptyInventory = state.isEmpty)
+                }
+            }
 
         state.groups.forEach { group ->
-            val groupKey = "${group.brandName}|${group.typeName}|" +
-                "${group.colorName}|${group.unitWeightGrams}"
+            val groupKey = group.storageKey
             val expanded = state.query.isNotBlank() || expandedGroups[groupKey] == true
-            item(key = "group:$groupKey") {
+            // 分组标题吸顶：展开后滚动长列表时标题始终留在顶部，点「收起」只收起当前这一种耗材
+            stickyHeader(key = "group:$groupKey") {
                 InventoryGroupHeader(
                     group = group,
                     expanded = expanded,
@@ -242,6 +243,9 @@ private fun StatCard(
     }
 }
 
+private val InventoryGroup.storageKey: String
+    get() = "$brandName|$typeName|$colorName|$unitWeightGrams"
+
 @Composable
 private fun InventoryGroupHeader(
     group: InventoryGroup,
@@ -306,14 +310,32 @@ private fun InventoryGroupHeader(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = if (expanded) {
-                    Icons.Outlined.ExpandLess
-                } else {
-                    Icons.Outlined.ExpandMore
-                },
-                contentDescription = if (expanded) "收起" else "展开"
-            )
+            if (expanded) {
+                // 展开时明确显示「收起」，标题吸顶后随时可点，只收起当前这一种耗材
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ExpandLess,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text("收起", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = "展开"
+                )
+            }
         }
     }
 }

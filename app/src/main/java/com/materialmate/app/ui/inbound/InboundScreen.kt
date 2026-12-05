@@ -382,7 +382,8 @@ private fun PriceField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        // 标签固定单行，避免窄格内「单卷价」换行导致输入框被撑高、与同排其它字段错位
+        label = { Text(label, maxLines = 1) },
         prefix = { Text("¥", style = MaterialTheme.typography.bodyMedium) },
         singleLine = true,
         isError = isError,
