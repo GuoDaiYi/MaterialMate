@@ -237,38 +237,6 @@ class InboundViewModel(
         }
     }
 
-    fun addBrand(name: String) {
-        viewModelScope.launch {
-            dictionaryRepository.addBrand(name)
-                .onSuccess { postMessage("品牌「$name」已添加") }
-                .onFailure { postMessage(it.message ?: "添加失败") }
-        }
-    }
-
-    fun addType(name: String) {
-        viewModelScope.launch {
-            dictionaryRepository.addType(name)
-                .onSuccess { postMessage("种类已添加") }
-                .onFailure { postMessage(it.message ?: "添加失败") }
-        }
-    }
-
-    fun addColor(name: String, hex: String) {
-        viewModelScope.launch {
-            dictionaryRepository.addColor(name, hex)
-                .onSuccess { postMessage("颜色「$name」已添加") }
-                .onFailure { postMessage(it.message ?: "添加失败") }
-        }
-    }
-
-    fun addWeight(kg: String) {
-        viewModelScope.launch {
-            dictionaryRepository.addWeight(kg)
-                .onSuccess { postMessage("重量已添加") }
-                .onFailure { postMessage(it.message ?: "添加失败") }
-        }
-    }
-
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
     private fun postMessage(text: String) {

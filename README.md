@@ -23,4 +23,4 @@ gradlew.bat assembleDebug
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
-详细需求与设计见 [耗材管理系统功能设计.md](./耗材管理系统功能设计.md)。
+详细需求与设计见 [PRD.md](./PRD.md)。

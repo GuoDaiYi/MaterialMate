@@ -17,16 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -35,9 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,11 +39,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
-import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
-import com.materialmate.app.ui.components.NameDialog
 import com.materialmate.app.ui.components.SectionHeader
-import com.materialmate.app.ui.components.WeightDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -60,11 +50,6 @@ fun InboundScreen(
 ) {
     val viewModel: InboundViewModel = viewModel(factory = InboundViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
-
-    var showAddBrand by remember { mutableStateOf(false) }
-    var showAddType by remember { mutableStateOf(false) }
-    var showAddColor by remember { mutableStateOf(false) }
-    var showAddWeight by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -79,10 +64,7 @@ fun InboundScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SectionHeader(
-                title = "品牌",
-                trailing = { AddChip { showAddBrand = true } }
-            )
+            SectionHeader(title = "品牌")
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -98,10 +80,7 @@ fun InboundScreen(
         }
 
         item {
-            SectionHeader(
-                title = "种类",
-                trailing = { AddChip { showAddType = true } }
-            )
+            SectionHeader(title = "种类")
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -117,10 +96,7 @@ fun InboundScreen(
         }
 
         item {
-            SectionHeader(
-                title = "颜色",
-                trailing = { AddChip { showAddColor = true } }
-            )
+            SectionHeader(title = "颜色")
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -139,10 +115,7 @@ fun InboundScreen(
         }
 
         item {
-            SectionHeader(
-                title = "单卷重量",
-                trailing = { AddChip { showAddWeight = true } }
-            )
+            SectionHeader(title = "单卷重量")
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -268,51 +241,6 @@ fun InboundScreen(
         }
     }
 
-    if (showAddBrand) {
-        NameDialog(
-            title = "新增品牌",
-            label = "品牌名称",
-            onDismiss = { showAddBrand = false },
-            onConfirm = { name ->
-                showAddBrand = false
-                viewModel.addBrand(name)
-            }
-        )
-    }
-
-    if (showAddType) {
-        NameDialog(
-            title = "新增种类",
-            label = "种类名称",
-            onDismiss = { showAddType = false },
-            onConfirm = { name ->
-                showAddType = false
-                viewModel.addType(name)
-            }
-        )
-    }
-
-    if (showAddColor) {
-        ColorDialog(
-            title = "新增颜色",
-            onDismiss = { showAddColor = false },
-            onConfirm = { name, hex ->
-                showAddColor = false
-                viewModel.addColor(name, hex)
-            }
-        )
-    }
-
-    if (showAddWeight) {
-        WeightDialog(
-            onDismiss = { showAddWeight = false },
-            onConfirm = { kg ->
-                showAddWeight = false
-                viewModel.addWeight(kg)
-            }
-        )
-    }
-
     state.confirmPayload?.let { payload ->
         AlertDialog(
             onDismissRequest = viewModel::dismissConfirm,
@@ -365,21 +293,6 @@ fun InboundScreen(
             }
         )
     }
-}
-
-@Composable
-private fun AddChip(onClick: () -> Unit) {
-    AssistChip(
-        onClick = onClick,
-        label = { Text("新增") },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.Add,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    )
 }
 
 @Composable

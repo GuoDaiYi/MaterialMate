@@ -26,7 +26,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -76,7 +75,7 @@ fun InventoryScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
             StatsGrid(state.stats)
@@ -108,15 +107,20 @@ fun InventoryScreen(
             }
         }
 
-        items(
-            items = state.groups,
-            key = { "${it.brandName}|${it.typeName}|${it.colorName}" }
-        ) { group ->
-            InventoryGroupCard(
-                group = group,
-                onEdit = { editingItem = it },
-                onDelete = { deletingItem = it }
-            )
+        state.groups.forEach { group ->
+            item(key = "group:${group.brandName}|${group.typeName}|${group.colorName}") {
+                InventoryGroupHeader(group = group)
+            }
+            items(
+                items = group.items,
+                key = { it.id }
+            ) { item ->
+                RollCard(
+                    item = item,
+                    onEdit = { editingItem = it },
+                    onDelete = { deletingItem = it }
+                )
+            }
         }
     }
 
@@ -224,41 +228,46 @@ private fun StatCard(
 }
 
 @Composable
-private fun InventoryGroupCard(
-    group: InventoryGroup,
+private fun InventoryGroupHeader(group: InventoryGroup) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ColorSwatch(hex = group.colorHex, size = 20.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${group.brandName} · ${group.typeName}",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "${group.colorName} · ${group.rollCount} 卷 · 剩余 " +
+                        Formatters.gramsToKgWithUnit(group.remainingGrams),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RollCard(
+    item: InventoryItemEntity,
     onEdit: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ColorSwatch(hex = group.colorHex, size = 20.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${group.brandName} · ${group.typeName}",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "${group.colorName} · ${group.rollCount} 卷 · 剩余 " +
-                            "${Formatters.gramsToKgWithUnit(group.remainingGrams)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-            group.items.forEachIndexed { index, item ->
-                RollRow(item = item, onEdit = onEdit, onDelete = onDelete)
-                if (index != group.items.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                }
-            }
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            RollRow(item = item, onEdit = onEdit, onDelete = onDelete)
         }
     }
 }

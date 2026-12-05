@@ -10,10 +10,12 @@ import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,9 +29,8 @@ data class InventoryGroup(
     val colorHex: String,
     val items: List<InventoryItemEntity>
 ) {
-    val rollCount: Int get() = items.size
-
-    val remainingGrams: Int get() = items.sumOf { it.remainingGrams }
+    val rollCount: Int = items.size
+    val remainingGrams: Int = items.sumOf { it.remainingGrams }
 }
 
 data class InventoryStats(
@@ -83,11 +84,12 @@ class InventoryViewModel(
             query = searchQuery,
             message = currentMessage
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = InventoryUiState()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = InventoryUiState()
+        )
 
     fun onQueryChange(value: String) {
         query.value = value.take(50)
