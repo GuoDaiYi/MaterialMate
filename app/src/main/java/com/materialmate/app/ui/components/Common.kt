@@ -19,6 +19,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -98,5 +102,72 @@ fun SectionHeader(
             modifier = Modifier.weight(1f)
         )
         trailing?.invoke()
+    }
+}
+
+/**
+ * 耗材圆盘：用环形刻度表示剩余量，剩余百分比越高，环绕的耗材圈越完整。
+ */
+@Composable
+fun SpoolGauge(
+    hex: String,
+    percent: Int,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp
+) {
+    val filamentColor = remember(hex) {
+        val base = parseHexColor(hex)
+        when {
+            base.alpha < 1f -> base.copy(alpha = 0.55f)
+            base.luminance() > 0.8f -> lerp(base, Color(0xFF6F7979), 0.5f)
+            else -> base
+        }
+    }
+    val safePercent = percent.coerceIn(0, 100)
+    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+    val hubColor = MaterialTheme.colorScheme.surface
+    val rimColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+
+    Canvas(modifier = modifier.size(size)) {
+        val dimension = this.size.minDimension
+        val strokeWidth = dimension * 0.22f
+        val inset = strokeWidth / 2f
+        val arcSize = Size(dimension - strokeWidth, dimension - strokeWidth)
+        val topLeft = Offset(inset, inset)
+
+        drawArc(
+            color = trackColor,
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth)
+        )
+
+        if (safePercent > 0) {
+            drawArc(
+                color = filamentColor,
+                startAngle = -90f,
+                sweepAngle = 360f * safePercent / 100f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+
+        val hubRadius = dimension * 0.17f
+        drawCircle(color = hubColor, radius = hubRadius)
+        drawCircle(
+            color = rimColor,
+            radius = hubRadius,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = rimColor,
+            radius = dimension / 2f - 0.5.dp.toPx(),
+            style = Stroke(width = 1.dp.toPx())
+        )
     }
 }

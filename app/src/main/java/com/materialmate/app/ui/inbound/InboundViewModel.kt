@@ -87,6 +87,12 @@ data class InboundUiState(
             return if (value.toInt() in 1..99) null else "卷数需在 1–99 之间"
         }
 
+    val unitPriceError: Boolean
+        get() = unitPriceInput.isNotBlank() && PriceMath.parseInputToCents(unitPriceInput) == null
+
+    val totalPriceError: Boolean
+        get() = totalPriceInput.isNotBlank() && PriceMath.parseInputToCents(totalPriceInput) == null
+
     val totalWeightGrams: Int
         get() = (selectedWeight?.grams ?: 0) * effectiveRolls
 }
@@ -109,7 +115,13 @@ class InboundViewModel(
             ) { brands, types, colors, weights ->
                 Dictionaries(brands, types, colors, weights)
             }.collect { dictionaries ->
-                _state.update { it.copy(dictionaries = dictionaries) }
+                _state.update { current ->
+                    current.copy(
+                        dictionaries = dictionaries,
+                        selectedWeightId = current.selectedWeightId
+                            ?: defaultWeightId(dictionaries)
+                    )
+                }
             }
         }
     }
@@ -226,6 +238,7 @@ class InboundViewModel(
                 _state.update {
                     InboundUiState(
                         dictionaries = it.dictionaries,
+                        selectedWeightId = defaultWeightId(it.dictionaries),
                         message = "入库成功，已生成 ${tickets.size} 条记录"
                     )
                 }
@@ -242,6 +255,10 @@ class InboundViewModel(
     private fun postMessage(text: String) {
         _state.update { it.copy(message = text) }
     }
+
+    private fun defaultWeightId(dictionaries: Dictionaries): Long? =
+        dictionaries.weights.firstOrNull { it.grams == 1000 }?.id
+            ?: dictionaries.weights.firstOrNull()?.id
 
     private fun InboundUiState.recalculated(): InboundUiState {
         if (rollsInput.trim().toBigDecimalOrNull() == null) return this

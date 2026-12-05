@@ -27,11 +27,20 @@ data class InventoryGroup(
     val typeName: String,
     val colorName: String,
     val colorHex: String,
+    val unitWeightGrams: Int,
     val items: List<InventoryItemEntity>
 ) {
     val rollCount: Int = items.size
     val remainingGrams: Int = items.sumOf { it.remainingGrams }
+    val totalGrams: Int = unitWeightGrams * items.size
 }
+
+private data class InventoryGroupKey(
+    val brandName: String,
+    val typeName: String,
+    val colorName: String,
+    val unitWeightGrams: Int
+)
 
 data class InventoryStats(
     val rollCount: Int = 0,
@@ -147,18 +156,31 @@ class InventoryViewModel(
     }
 
     private fun buildGroups(items: List<InventoryItemEntity>): List<InventoryGroup> =
-        items.groupBy { Triple(it.brandName, it.typeName, it.colorName) }
+        items.groupBy {
+            InventoryGroupKey(
+                brandName = it.brandName,
+                typeName = it.typeName,
+                colorName = it.colorName,
+                unitWeightGrams = it.unitWeightGrams
+            )
+        }
             .map { (key, groupItems) ->
                 InventoryGroup(
-                    brandName = key.first,
-                    typeName = key.second,
-                    colorName = key.third,
+                    brandName = key.brandName,
+                    typeName = key.typeName,
+                    colorName = key.colorName,
                     colorHex = groupItems.first().colorHex,
+                    unitWeightGrams = key.unitWeightGrams,
                     items = groupItems.sortedBy { it.createdAt }
                 )
             }
             .sortedWith(
-                compareBy({ it.brandName }, { it.typeName }, { it.colorName })
+                compareBy(
+                    { it.brandName },
+                    { it.typeName },
+                    { it.colorName },
+                    { it.unitWeightGrams }
+                )
             )
 
     private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
