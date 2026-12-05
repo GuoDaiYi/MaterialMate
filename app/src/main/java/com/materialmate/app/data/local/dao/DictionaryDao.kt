@@ -1,0 +1,101 @@
+package com.materialmate.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import com.materialmate.app.data.local.entity.BrandEntity
+import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.WeightPresetEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DictionaryDao {
+
+    @Query("SELECT * FROM brand ORDER BY sortOrder ASC, id ASC")
+    fun observeBrands(): Flow<List<BrandEntity>>
+
+    @Query("SELECT * FROM brand ORDER BY sortOrder ASC, id ASC")
+    suspend fun getBrands(): List<BrandEntity>
+
+    @Insert
+    suspend fun insertBrand(brand: BrandEntity): Long
+
+    @Query("UPDATE brand SET name = :name WHERE id = :id")
+    suspend fun updateBrandName(id: Long, name: String)
+
+    @Query("DELETE FROM brand WHERE id = :id")
+    suspend fun deleteBrand(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM brand WHERE LOWER(name) = LOWER(:name))")
+    suspend fun brandExists(name: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM brand WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
+    suspend fun brandExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM brand")
+    suspend fun nextBrandSortOrder(): Int
+
+    @Query("SELECT * FROM material_type ORDER BY sortOrder ASC, id ASC")
+    fun observeTypes(): Flow<List<MaterialTypeEntity>>
+
+    @Query("SELECT * FROM material_type ORDER BY sortOrder ASC, id ASC")
+    suspend fun getTypes(): List<MaterialTypeEntity>
+
+    @Insert
+    suspend fun insertType(type: MaterialTypeEntity): Long
+
+    @Query("UPDATE material_type SET name = :name WHERE id = :id")
+    suspend fun updateTypeName(id: Long, name: String)
+
+    @Query("DELETE FROM material_type WHERE id = :id")
+    suspend fun deleteType(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM material_type WHERE LOWER(name) = LOWER(:name))")
+    suspend fun typeExists(name: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM material_type WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
+    suspend fun typeExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM material_type")
+    suspend fun nextTypeSortOrder(): Int
+
+    @Query("SELECT * FROM color_label ORDER BY sortOrder ASC, id ASC")
+    fun observeColors(): Flow<List<ColorLabelEntity>>
+
+    @Query("SELECT * FROM color_label ORDER BY sortOrder ASC, id ASC")
+    suspend fun getColors(): List<ColorLabelEntity>
+
+    @Insert
+    suspend fun insertColor(color: ColorLabelEntity): Long
+
+    @Query("UPDATE color_label SET name = :name, hex = :hex WHERE id = :id")
+    suspend fun updateColor(id: Long, name: String, hex: String)
+
+    @Query("DELETE FROM color_label WHERE id = :id")
+    suspend fun deleteColor(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM color_label WHERE LOWER(name) = LOWER(:name))")
+    suspend fun colorExists(name: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM color_label WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
+    suspend fun colorExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM color_label")
+    suspend fun nextColorSortOrder(): Int
+
+    @Query("SELECT * FROM weight_preset ORDER BY sortOrder ASC, id ASC")
+    fun observeWeights(): Flow<List<WeightPresetEntity>>
+
+    @Query("SELECT * FROM weight_preset ORDER BY sortOrder ASC, id ASC")
+    suspend fun getWeights(): List<WeightPresetEntity>
+
+    @Insert
+    suspend fun insertWeight(weight: WeightPresetEntity): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM weight_preset WHERE grams = :grams)")
+    suspend fun weightExists(grams: Int): Boolean
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM weight_preset")
+    suspend fun nextWeightSortOrder(): Int
+}

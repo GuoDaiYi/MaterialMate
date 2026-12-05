@@ -1,0 +1,318 @@
+package com.materialmate.app.ui.inbound
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.materialmate.app.data.local.entity.BrandEntity
+import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.data.repository.DictionaryRepository
+import com.materialmate.app.data.repository.InventoryRepository
+import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.PriceMath
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.math.RoundingMode
+import java.time.LocalDate
+
+data class Dictionaries(
+    val brands: List<BrandEntity> = emptyList(),
+    val types: List<MaterialTypeEntity> = emptyList(),
+    val colors: List<ColorLabelEntity> = emptyList(),
+    val weights: List<WeightPresetEntity> = emptyList()
+)
+
+enum class PriceField { UNIT, TOTAL }
+
+data class ConfirmPayload(
+    val brandName: String,
+    val typeName: String,
+    val colorName: String,
+    val colorHex: String,
+    val unitWeightGrams: Int,
+    val rolls: Int,
+    val unitPriceCents: Int,
+    val totalPriceCents: Int,
+    val inboundDate: String,
+    val note: String
+)
+
+data class InboundUiState(
+    val dictionaries: Dictionaries = Dictionaries(),
+    val selectedBrandId: Long? = null,
+    val selectedTypeId: Long? = null,
+    val selectedColorId: Long? = null,
+    val selectedWeightId: Long? = null,
+    val rollsInput: String = "",
+    val unitPriceInput: String = "",
+    val totalPriceInput: String = "",
+    val lastEditedPrice: PriceField? = null,
+    val note: String = "",
+    val message: String? = null,
+    val confirmPayload: ConfirmPayload? = null,
+    val isSaving: Boolean = false
+) {
+    val selectedBrand: BrandEntity?
+        get() = dictionaries.brands.firstOrNull { it.id == selectedBrandId }
+
+    val selectedType: MaterialTypeEntity?
+        get() = dictionaries.types.firstOrNull { it.id == selectedTypeId }
+
+    val selectedColor: ColorLabelEntity?
+        get() = dictionaries.colors.firstOrNull { it.id == selectedColorId }
+
+    val selectedWeight: WeightPresetEntity?
+        get() = dictionaries.weights.firstOrNull { it.id == selectedWeightId }
+
+    val effectiveRolls: Int
+        get() {
+            val value = rollsInput.trim().toBigDecimalOrNull() ?: return 1
+            return value.setScale(0, RoundingMode.HALF_UP).toInt().coerceIn(1, 99)
+        }
+
+    val rollsError: String?
+        get() {
+            val text = rollsInput.trim()
+            if (text.isEmpty()) return null
+            val value = text.toBigDecimalOrNull() ?: return "请输入正确的卷数"
+            if (value.stripTrailingZeros().scale() > 0) return "卷数必须为整数"
+            return if (value.toInt() in 1..99) null else "卷数需在 1–99 之间"
+        }
+
+    val totalWeightGrams: Int
+        get() = (selectedWeight?.grams ?: 0) * effectiveRolls
+}
+
+class InboundViewModel(
+    private val inventoryRepository: InventoryRepository,
+    private val dictionaryRepository: DictionaryRepository
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(InboundUiState())
+    val state: StateFlow<InboundUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            combine(
+                dictionaryRepository.brands,
+                dictionaryRepository.types,
+                dictionaryRepository.colors,
+                dictionaryRepository.weights
+            ) { brands, types, colors, weights ->
+                Dictionaries(brands, types, colors, weights)
+            }.collect { dictionaries ->
+                _state.update { it.copy(dictionaries = dictionaries) }
+            }
+        }
+    }
+
+    fun onBrandSelected(id: Long) = _state.update { it.copy(selectedBrandId = id) }
+
+    fun onTypeSelected(id: Long) = _state.update { it.copy(selectedTypeId = id) }
+
+    fun onColorSelected(id: Long) = _state.update { it.copy(selectedColorId = id) }
+
+    fun onWeightSelected(id: Long) = _state.update { it.copy(selectedWeightId = id) }
+
+    fun onRollsChange(input: String) {
+        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2, maxIntegerDigits = 3)
+        _state.update { state ->
+            state.copy(rollsInput = sanitized).recalculated()
+        }
+    }
+
+    fun onUnitPriceChange(input: String) {
+        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2)
+        _state.update { state ->
+            val unitCents = PriceMath.parseInputToCents(sanitized)
+            val totalInput = if (unitCents == null) {
+                ""
+            } else {
+                PriceMath.centsToInput(PriceMath.totalFromUnit(unitCents, state.effectiveRolls))
+            }
+            state.copy(
+                unitPriceInput = sanitized,
+                totalPriceInput = totalInput,
+                lastEditedPrice = if (sanitized.isBlank()) null else PriceField.UNIT
+            )
+        }
+    }
+
+    fun onTotalPriceChange(input: String) {
+        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2)
+        _state.update { state ->
+            val totalCents = PriceMath.parseInputToCents(sanitized)
+            val unitInput = if (totalCents == null) {
+                ""
+            } else {
+                PriceMath.centsToInput(PriceMath.unitFromTotal(totalCents, state.effectiveRolls))
+            }
+            state.copy(
+                totalPriceInput = sanitized,
+                unitPriceInput = unitInput,
+                lastEditedPrice = if (sanitized.isBlank()) null else PriceField.TOTAL
+            )
+        }
+    }
+
+    fun onNoteChange(value: String) = _state.update { it.copy(note = value.take(100)) }
+
+    fun requestConfirm() {
+        val current = _state.value
+        val brand = current.selectedBrand ?: return postMessage("请先选择品牌")
+        val type = current.selectedType ?: return postMessage("请先选择种类")
+        val color = current.selectedColor ?: return postMessage("请先选择颜色")
+        val weight = current.selectedWeight ?: return postMessage("请先选择单卷重量")
+
+        val rollsText = current.rollsInput.trim()
+        if (rollsText.isEmpty()) return postMessage("请填写卷数")
+        val rollsDecimal = rollsText.toBigDecimalOrNull()
+            ?: return postMessage("请输入正确的卷数")
+        if (rollsDecimal.stripTrailingZeros().scale() > 0) {
+            return postMessage("卷数必须是整数，请修改后再入库")
+        }
+        val rolls = rollsDecimal.toInt()
+        if (rolls !in 1..99) return postMessage("卷数需在 1–99 之间")
+
+        val unitCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0
+        val totalCents = PriceMath.parseInputToCents(current.totalPriceInput)
+            ?: PriceMath.totalFromUnit(unitCents, rolls)
+
+        _state.update {
+            it.copy(
+                confirmPayload = ConfirmPayload(
+                    brandName = brand.name,
+                    typeName = type.name,
+                    colorName = color.name,
+                    colorHex = color.hex,
+                    unitWeightGrams = weight.grams,
+                    rolls = rolls,
+                    unitPriceCents = unitCents,
+                    totalPriceCents = totalCents,
+                    inboundDate = LocalDate.now().toString(),
+                    note = it.note.trim()
+                )
+            )
+        }
+    }
+
+    fun dismissConfirm() = _state.update { it.copy(confirmPayload = null) }
+
+    fun confirmInbound() {
+        val payload = _state.value.confirmPayload ?: return
+        if (_state.value.isSaving) return
+
+        _state.update { it.copy(isSaving = true) }
+        viewModelScope.launch {
+            inventoryRepository.addBatch(
+                brandName = payload.brandName,
+                typeName = payload.typeName,
+                colorName = payload.colorName,
+                colorHex = payload.colorHex,
+                unitWeightGrams = payload.unitWeightGrams,
+                rollCount = payload.rolls,
+                unitPriceCents = payload.unitPriceCents,
+                inboundDate = LocalDate.parse(payload.inboundDate),
+                note = payload.note
+            ).onSuccess { tickets ->
+                _state.update {
+                    InboundUiState(
+                        dictionaries = it.dictionaries,
+                        message = "入库成功，已生成 ${tickets.size} 条记录"
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(isSaving = false, message = error.message ?: "入库失败，请重试")
+                }
+            }
+        }
+    }
+
+    fun addBrand(name: String) {
+        viewModelScope.launch {
+            dictionaryRepository.addBrand(name)
+                .onSuccess { postMessage("品牌「$name」已添加") }
+                .onFailure { postMessage(it.message ?: "添加失败") }
+        }
+    }
+
+    fun addType(name: String) {
+        viewModelScope.launch {
+            dictionaryRepository.addType(name)
+                .onSuccess { postMessage("种类已添加") }
+                .onFailure { postMessage(it.message ?: "添加失败") }
+        }
+    }
+
+    fun addColor(name: String, hex: String) {
+        viewModelScope.launch {
+            dictionaryRepository.addColor(name, hex)
+                .onSuccess { postMessage("颜色「$name」已添加") }
+                .onFailure { postMessage(it.message ?: "添加失败") }
+        }
+    }
+
+    fun addWeight(kg: String) {
+        viewModelScope.launch {
+            dictionaryRepository.addWeight(kg)
+                .onSuccess { postMessage("重量已添加") }
+                .onFailure { postMessage(it.message ?: "添加失败") }
+        }
+    }
+
+    fun consumeMessage() = _state.update { it.copy(message = null) }
+
+    private fun postMessage(text: String) {
+        _state.update { it.copy(message = text) }
+    }
+
+    private fun InboundUiState.recalculated(): InboundUiState {
+        if (rollsInput.trim().toBigDecimalOrNull() == null) return this
+        val rolls = effectiveRolls
+        return when (lastEditedPrice) {
+            PriceField.UNIT -> {
+                val unitCents = PriceMath.parseInputToCents(unitPriceInput)
+                if (unitCents == null) {
+                    copy(totalPriceInput = "")
+                } else {
+                    copy(totalPriceInput = PriceMath.centsToInput(
+                        PriceMath.totalFromUnit(unitCents, rolls)
+                    ))
+                }
+            }
+
+            PriceField.TOTAL -> {
+                val totalCents = PriceMath.parseInputToCents(totalPriceInput)
+                if (totalCents == null) {
+                    copy(unitPriceInput = "")
+                } else {
+                    copy(unitPriceInput = PriceMath.centsToInput(
+                        PriceMath.unitFromTotal(totalCents, rolls)
+                    ))
+                }
+            }
+
+            null -> this
+        }
+    }
+
+    companion object {
+        fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                InboundViewModel(
+                    inventoryRepository = container.inventoryRepository,
+                    dictionaryRepository = container.dictionaryRepository
+                )
+            }
+        }
+    }
+}

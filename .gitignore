@@ -1,13 +1,38 @@
+# Android 构建产物
 *.iml
 .gradle/
 local.properties
 .idea/
-.DS_Store
 build/
 captures/
 .externalNativeBuild/
 .cxx/
 *.apk
 *.aab
+
+# 签名、密钥与凭据（禁止上传）
 *.keystore
+*.jks
+*.p12
+*.pem
+keystore.properties
+signing.properties
+secrets.properties
+*.token
+.env
+.env.*
+
+# 本地环境与缓存
+.venv/
+venv/
+__pycache__/
+node_modules/
 .screenshots/.tmp/
+.DS_Store
+Thumbs.db
+
+# IDE 插件临时产物
+.trae-html-share-packages/
+
+# 日志
+*.log

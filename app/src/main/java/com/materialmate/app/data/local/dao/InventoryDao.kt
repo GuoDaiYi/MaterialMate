@@ -1,0 +1,45 @@
+package com.materialmate.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.materialmate.app.data.local.entity.InventoryItemEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface InventoryDao {
+
+    @Query("SELECT * FROM inventory_item ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<InventoryItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<InventoryItemEntity>)
+
+    @Query("UPDATE inventory_item SET remainingGrams = :remainingGrams, note = :note WHERE id = :id")
+    suspend fun updateRoll(id: String, remainingGrams: Int, note: String)
+
+    @Query("DELETE FROM inventory_item WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("SELECT ticketNo FROM inventory_item WHERE ticketNo LIKE :prefix || '%'")
+    suspend fun ticketNumbersWithPrefix(prefix: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM inventory_item WHERE brandName = :name")
+    suspend fun countByBrand(name: String): Int
+
+    @Query("SELECT COUNT(*) FROM inventory_item WHERE typeName = :name")
+    suspend fun countByType(name: String): Int
+
+    @Query("SELECT COUNT(*) FROM inventory_item WHERE colorName = :name")
+    suspend fun countByColor(name: String): Int
+
+    @Query("UPDATE inventory_item SET brandName = :newName WHERE brandName = :oldName")
+    suspend fun renameBrand(oldName: String, newName: String)
+
+    @Query("UPDATE inventory_item SET typeName = :newName WHERE typeName = :oldName")
+    suspend fun renameType(oldName: String, newName: String)
+
+    @Query("UPDATE inventory_item SET colorName = :newName, colorHex = :newHex WHERE colorName = :oldName")
+    suspend fun renameColor(oldName: String, newName: String, newHex: String)
+}

@@ -1,0 +1,130 @@
+package com.materialmate.app.data.repository
+
+import androidx.room.withTransaction
+import com.materialmate.app.data.local.AppDatabase
+import com.materialmate.app.data.local.dao.DictionaryDao
+import com.materialmate.app.data.local.dao.InventoryDao
+import com.materialmate.app.data.local.entity.BrandEntity
+import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.domain.Formatters
+import kotlinx.coroutines.flow.Flow
+
+class DictionaryRepository(
+    private val dictionaryDao: DictionaryDao,
+    private val inventoryDao: InventoryDao,
+    private val database: AppDatabase
+) {
+
+    val brands: Flow<List<BrandEntity>> = dictionaryDao.observeBrands()
+    val types: Flow<List<MaterialTypeEntity>> = dictionaryDao.observeTypes()
+    val colors: Flow<List<ColorLabelEntity>> = dictionaryDao.observeColors()
+    val weights: Flow<List<WeightPresetEntity>> = dictionaryDao.observeWeights()
+
+    suspend fun addBrand(rawName: String): Result<Unit> = runCatching {
+        val name = validateName(rawName, "品牌")
+        require(!dictionaryDao.brandExists(name)) { "品牌「$name」已存在" }
+        dictionaryDao.insertBrand(BrandEntity(name = name, sortOrder = dictionaryDao.nextBrandSortOrder()))
+        Unit
+    }
+
+    suspend fun renameBrand(id: Long, oldName: String, rawName: String): Result<Unit> = runCatching {
+        val name = validateName(rawName, "品牌")
+        require(!dictionaryDao.brandExistsExcept(name, id)) { "品牌「$name」已存在" }
+        database.withTransaction {
+            dictionaryDao.updateBrandName(id, name)
+            if (name != oldName) {
+                inventoryDao.renameBrand(oldName, name)
+            }
+        }
+    }
+
+    suspend fun deleteBrand(id: Long) {
+        dictionaryDao.deleteBrand(id)
+    }
+
+    suspend fun addType(rawName: String): Result<Unit> = runCatching {
+        val name = normalizeTypeName(rawName)
+        require(name.isNotEmpty()) { "请输入种类名称" }
+        require(name.length <= 30) { "名称不能超过 30 个字符" }
+        require(!dictionaryDao.typeExists(name)) { "种类「$name」已存在" }
+        dictionaryDao.insertType(MaterialTypeEntity(name = name, sortOrder = dictionaryDao.nextTypeSortOrder()))
+        Unit
+    }
+
+    suspend fun renameType(id: Long, oldName: String, rawName: String): Result<Unit> = runCatching {
+        val name = normalizeTypeName(rawName)
+        require(name.isNotEmpty()) { "请输入种类名称" }
+        require(name.length <= 30) { "名称不能超过 30 个字符" }
+        require(!dictionaryDao.typeExistsExcept(name, id)) { "种类「$name」已存在" }
+        database.withTransaction {
+            dictionaryDao.updateTypeName(id, name)
+            if (name != oldName) {
+                inventoryDao.renameType(oldName, name)
+            }
+        }
+    }
+
+    suspend fun deleteType(id: Long) {
+        dictionaryDao.deleteType(id)
+    }
+
+    suspend fun addColor(rawName: String, rawHex: String): Result<Unit> = runCatching {
+        val name = validateName(rawName, "颜色")
+        val hex = normalizeHex(rawHex)
+        require(!dictionaryDao.colorExists(name)) { "颜色「$name」已存在" }
+        dictionaryDao.insertColor(
+            ColorLabelEntity(name = name, hex = hex, sortOrder = dictionaryDao.nextColorSortOrder())
+        )
+        Unit
+    }
+
+    suspend fun renameColor(
+        id: Long,
+        oldName: String,
+        rawName: String,
+        rawHex: String
+    ): Result<Unit> = runCatching {
+        val name = validateName(rawName, "颜色")
+        val hex = normalizeHex(rawHex)
+        require(!dictionaryDao.colorExistsExcept(name, id)) { "颜色「$name」已存在" }
+        database.withTransaction {
+            dictionaryDao.updateColor(id, name, hex)
+            inventoryDao.renameColor(oldName, name, hex)
+        }
+    }
+
+    suspend fun deleteColor(id: Long) {
+        dictionaryDao.deleteColor(id)
+    }
+
+    suspend fun addWeight(rawKg: String): Result<Unit> = runCatching {
+        val grams = Formatters.parseKgToGrams(rawKg)
+            ?: throw IllegalArgumentException("请输入正确的重量")
+        require(grams > 0) { "重量必须大于 0" }
+        require(!dictionaryDao.weightExists(grams)) {
+            "重量 ${Formatters.gramsToKgWithUnit(grams)} 已存在"
+        }
+        dictionaryDao.insertWeight(
+            WeightPresetEntity(grams = grams, sortOrder = dictionaryDao.nextWeightSortOrder())
+        )
+        Unit
+    }
+
+    private fun validateName(rawName: String, label: String): String {
+        val name = rawName.trim()
+        require(name.isNotEmpty()) { "请输入${label}名称" }
+        require(name.length <= 30) { "名称不能超过 30 个字符" }
+        return name
+    }
+
+    private fun normalizeTypeName(rawName: String): String =
+        rawName.trim().removeSuffix("线材").trim()
+
+    private fun normalizeHex(rawHex: String): String {
+        val hex = rawHex.trim().uppercase()
+        require(Regex("^#([0-9A-F]{6}|[0-9A-F]{8})$").matches(hex)) { "颜色值格式不正确" }
+        return hex
+    }
+}

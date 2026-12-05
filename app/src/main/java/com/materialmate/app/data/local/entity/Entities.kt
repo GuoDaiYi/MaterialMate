@@ -1,0 +1,49 @@
+package com.materialmate.app.data.local.entity
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "inventory_item")
+data class InventoryItemEntity(
+    @PrimaryKey val id: String,
+    val ticketNo: String,
+    val brandName: String,
+    val typeName: String,
+    val colorName: String,
+    val colorHex: String,
+    val unitWeightGrams: Int,
+    val remainingGrams: Int,
+    val unitPriceCents: Int,
+    val inboundDate: String,
+    val note: String,
+    val createdAt: Long
+)
+
+@Entity(tableName = "brand")
+data class BrandEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sortOrder: Int
+)
+
+@Entity(tableName = "material_type")
+data class MaterialTypeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sortOrder: Int
+)
+
+@Entity(tableName = "color_label")
+data class ColorLabelEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val hex: String,
+    val sortOrder: Int
+)
+
+@Entity(tableName = "weight_preset")
+data class WeightPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val grams: Int,
+    val sortOrder: Int
+)
