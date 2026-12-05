@@ -95,6 +95,15 @@ data class InboundUiState(
 
     val totalWeightGrams: Int
         get() = (selectedWeight?.grams ?: 0) * effectiveRolls
+
+    val totalPriceCents: Int
+        get() {
+            val unit = PriceMath.parseInputToCents(unitPriceInput)
+            if (unit != null) {
+                return PriceMath.totalFromUnit(unit, effectiveRolls)
+            }
+            return PriceMath.parseInputToCents(totalPriceInput) ?: 0
+        }
 }
 
 class InboundViewModel(
@@ -138,6 +147,14 @@ class InboundViewModel(
         val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2, maxIntegerDigits = 3)
         _state.update { state ->
             state.copy(rollsInput = sanitized).recalculated()
+        }
+    }
+
+    fun onRollsStep(delta: Int) {
+        _state.update { state ->
+            val current = state.effectiveRolls
+            val next = (current + delta).coerceIn(1, 99)
+            state.copy(rollsInput = next.toString()).recalculated()
         }
     }
 

@@ -1,27 +1,40 @@
 package com.materialmate.app.ui.inbound
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,13 +45,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorSwatch
+import com.materialmate.app.ui.components.SpoolGauge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,10 +77,17 @@ fun InboundScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp)
     ) {
+        PreviewCard(
+            brandName = state.selectedBrand?.name,
+            typeName = state.selectedType?.name,
+            colorName = state.selectedColor?.name,
+            colorHex = state.selectedColor?.hex,
+            unitWeightGrams = state.selectedWeight?.grams
+        )
+
+        SectionLabel("耗材信息")
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -84,7 +109,7 @@ fun InboundScreen(
                 modifier = Modifier.weight(1f)
             )
         }
-
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -113,72 +138,57 @@ fun InboundScreen(
             )
         }
 
+        SectionLabel("数量与价格")
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
+            RollsField(
                 value = state.rollsInput,
-                onValueChange = viewModel::onRollsChange,
-                label = { Text("卷数") },
-                singleLine = true,
                 isError = state.rollsError != null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                onValueChange = viewModel::onRollsChange,
+                onDecrease = { viewModel.onRollsStep(-1) },
+                onIncrease = { viewModel.onRollsStep(1) },
                 modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
+            PriceField(
+                label = "单卷价",
                 value = state.unitPriceInput,
-                onValueChange = viewModel::onUnitPriceChange,
-                label = { Text("单卷价(元)") },
-                singleLine = true,
                 isError = state.unitPriceError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = state.totalPriceInput,
-                onValueChange = viewModel::onTotalPriceChange,
-                label = { Text("总价(元)") },
-                singleLine = true,
-                isError = state.totalPriceError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                onValueChange = viewModel::onUnitPriceChange,
                 modifier = Modifier.weight(1f)
             )
         }
-
-        OutlinedTextField(
-            value = state.note,
-            onValueChange = viewModel::onNoteChange,
-            label = { Text("备注（可选）") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "总重量 ${Formatters.gramsToKgWithUnit(state.totalWeightGrams)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            PriceField(
+                label = "总价",
+                value = state.totalPriceInput,
+                isError = state.totalPriceError,
+                onValueChange = viewModel::onTotalPriceChange,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "${state.effectiveRolls} 卷",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            OutlinedTextField(
+                value = state.note,
+                onValueChange = viewModel::onNoteChange,
+                label = { Text("备注") },
+                placeholder = { Text("可选") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        Button(
-            onClick = viewModel::requestConfirm,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
-            Text("确认入库")
-        }
+        Spacer(Modifier.weight(1f))
+
+        InboundSummaryBar(
+            rolls = state.effectiveRolls,
+            totalWeightGrams = state.totalWeightGrams,
+            totalPriceCents = state.totalPriceCents,
+            onConfirm = viewModel::requestConfirm
+        )
     }
 
     state.confirmPayload?.let { payload ->
@@ -232,6 +242,208 @@ fun InboundScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun PreviewCard(
+    brandName: String?,
+    typeName: String?,
+    colorName: String?,
+    colorHex: String?,
+    unitWeightGrams: Int?
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 12.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SpoolGauge(
+                hex = colorHex ?: "#9E9E9E",
+                percent = 100,
+                size = 56.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = listOfNotNull(brandName, typeName)
+                        .joinToString(" · ")
+                        .ifBlank { "待选择品牌与种类" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (colorHex != null) {
+                        ColorSwatch(hex = colorHex, size = 12.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = buildString {
+                            append(colorName ?: "未选颜色")
+                            if (unitWeightGrams != null) {
+                                append(" · 单卷 ")
+                                append(Formatters.gramsToKg(unitWeightGrams))
+                                append(" kg")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "待入库",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun RollsField(
+    value: String,
+    isError: Boolean,
+    onValueChange: (String) -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text("卷数") },
+        singleLine = true,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        leadingIcon = {
+            IconButton(
+                onClick = onDecrease,
+                enabled = value.toIntOrNull()?.let { it > 1 } ?: false,
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(Icons.Outlined.Remove, contentDescription = "减少卷数")
+            }
+        },
+        trailingIcon = {
+            IconButton(
+                onClick = onIncrease,
+                enabled = value.toIntOrNull()?.let { it < 99 } ?: false,
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = "增加卷数")
+            }
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PriceField(
+    label: String,
+    value: String,
+    isError: Boolean,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        prefix = { Text("¥", style = MaterialTheme.typography.bodyMedium) },
+        singleLine = true,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun InboundSummaryBar(
+    rolls: Int,
+    totalWeightGrams: Int,
+    totalPriceCents: Int,
+    onConfirm: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "共 $rolls 卷",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = Formatters.gramsToKgWithUnit(totalWeightGrams),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "预计总价 " + Formatters.centsToYuanWithSymbol(totalPriceCents),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(),
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("确认入库", fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
