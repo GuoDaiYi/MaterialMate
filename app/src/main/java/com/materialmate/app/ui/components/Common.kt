@@ -3,25 +3,38 @@ package com.materialmate.app.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 fun parseHexColor(hex: String): Color = try {
     val normalized = if (hex.startsWith("#")) hex else "#$hex"
@@ -82,7 +95,7 @@ fun ColorSwatch(
 }
 
 /**
- * 耗材圆盘：用环形刻度表示剩余量，剩余百分比越高，环绕的耗材圈越完整。
+ * 耗材圆盘：黑色线材弧按剩余比例顺时针填充，盘面上固定三个点阵观察窗。
  */
 @Composable
 fun SpoolGauge(
@@ -91,61 +104,221 @@ fun SpoolGauge(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp
 ) {
-    val contrastColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val filamentColor = remember(hex, contrastColor) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val contrastColor = scheme.onSurfaceVariant
+    val filamentColor = remember(hex, contrastColor, isDark, scheme.onSurface) {
         val base = parseHexColor(hex)
         when {
             base.alpha < 1f -> base.copy(alpha = 0.55f)
-            // 过亮的线材色（如白色）压暗一档，否则在浅色背景上看不出刻度
+            // 深色主题下过暗的线材提亮，避免和深色盘面糊在一起
+            isDark && base.luminance() < 0.12f -> lerp(base, scheme.onSurface, 0.35f)
+            // 浅色主题下过亮的线材压暗，保证在浅色盘面上可见
             base.luminance() > 0.8f -> lerp(base, contrastColor, 0.5f)
             else -> base
         }
     }
     val safePercent = percent.coerceIn(0, 100)
-    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-    val hubColor = MaterialTheme.colorScheme.surface
-    val rimColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    val faceColor = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.35f else 0.25f)
+    val windowBase = if (isDark) {
+        scheme.surfaceVariant
+    } else {
+        lerp(scheme.surface, scheme.surfaceVariant, 0.3f)
+    }
+    val windowOutline = scheme.outline.copy(alpha = if (isDark) 0.7f else 0.55f)
+    val dotColor = if (isDark) {
+        scheme.onSurfaceVariant.copy(alpha = 0.45f)
+    } else {
+        scheme.outline.copy(alpha = 0.6f)
+    }
+    val hubColor = scheme.surface
+    val holeColor = scheme.surfaceVariant
+    val hubOutline = scheme.outline.copy(alpha = 0.8f)
 
     Canvas(modifier = modifier.size(size)) {
         val dimension = this.size.minDimension
-        val strokeWidth = dimension * 0.22f
-        val inset = strokeWidth / 2f
-        val arcSize = Size(dimension - strokeWidth, dimension - strokeWidth)
-        val topLeft = Offset(inset, inset)
+        val center = Offset(dimension / 2f, dimension / 2f)
+        fun radius(value: Float) = dimension * value / 100f
 
-        drawArc(
-            color = trackColor,
-            startAngle = -90f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth)
+        // 盘面
+        drawCircle(
+            color = faceColor,
+            radius = radius(45.5f),
+            center = center
         )
 
-        if (safePercent > 0) {
+        // 黑色线材弧：从正上方开始顺时针增长
+        if (safePercent >= 100) {
+            drawCircle(
+                color = filamentColor,
+                radius = radius(28.75f),
+                center = center,
+                style = Stroke(width = radius(29.5f))
+            )
+        } else if (safePercent > 0) {
             drawArc(
                 color = filamentColor,
                 startAngle = -90f,
                 sweepAngle = 360f * safePercent / 100f,
                 useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                topLeft = Offset(center.x - radius(28.75f), center.y - radius(28.75f)),
+                size = Size(radius(28.75f) * 2f, radius(28.75f) * 2f),
+                style = Stroke(width = radius(29.5f), cap = StrokeCap.Butt)
             )
         }
 
-        val hubRadius = dimension * 0.17f
-        drawCircle(color = hubColor, radius = hubRadius)
+        // 三个点阵观察窗，120° 等分；窗中心不再画定位点
+        val windowPaths = listOf(60f, 180f, 300f).map { windowCenter ->
+            buildWindowPath(
+                center = center,
+                outerRadius = radius(36f),
+                innerRadius = radius(18.5f),
+                startAngleFromTop = windowCenter - 32f,
+                sweep = 64f
+            )
+        }
+        windowPaths.forEach { window ->
+            drawPath(window, color = windowBase)
+            clipPath(window) {
+                val bounds = window.getBounds()
+                val spacing = max(2.5f, dimension * 0.055f)
+                val dotRadius = max(0.6f, dimension * 0.009f)
+                var y = bounds.top + spacing / 2f
+                while (y < bounds.bottom) {
+                    var x = bounds.left + spacing / 2f
+                    while (x < bounds.right) {
+                        drawCircle(
+                            color = dotColor,
+                            radius = dotRadius,
+                            center = Offset(x, y)
+                        )
+                        x += spacing
+                    }
+                    y += spacing
+                }
+            }
+            drawPath(
+                path = window,
+                color = windowOutline,
+                style = Stroke(
+                    width = max(radius(1.4f), 0.8f),
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+
+        // 轴孔
+        drawCircle(color = hubColor, radius = radius(12f), center = center)
         drawCircle(
-            color = rimColor,
-            radius = hubRadius,
-            style = Stroke(width = 1.dp.toPx())
+            color = hubOutline,
+            radius = radius(12f),
+            center = center,
+            style = Stroke(width = max(radius(1.5f), 0.8f))
         )
+        drawCircle(color = holeColor, radius = radius(5f), center = center)
         drawCircle(
-            color = rimColor,
-            radius = dimension / 2f - 0.5.dp.toPx(),
-            style = Stroke(width = 1.dp.toPx())
+            color = hubOutline,
+            radius = radius(5f),
+            center = center,
+            style = Stroke(width = max(radius(0.9f), 0.6f))
         )
+
+        // 最外圈细线
+        drawCircle(
+            color = scheme.onSurface.copy(alpha = 0.9f),
+            radius = radius(46.5f),
+            center = center,
+            style = Stroke(width = max(radius(1.1f), 0.7f))
+        )
+    }
+}
+
+private fun buildWindowPath(
+    center: Offset,
+    outerRadius: Float,
+    innerRadius: Float,
+    startAngleFromTop: Float,
+    sweep: Float
+): Path {
+    fun point(radius: Float, angleFromTop: Float): Offset {
+        val radians = Math.toRadians(angleFromTop.toDouble())
+        return Offset(
+            center.x + radius * sin(radians).toFloat(),
+            center.y - radius * cos(radians).toFloat()
+        )
+    }
+
+    val startAngle = startAngleFromTop - 90f
+    val outerRect = Rect(
+        left = center.x - outerRadius,
+        top = center.y - outerRadius,
+        right = center.x + outerRadius,
+        bottom = center.y + outerRadius
+    )
+    val innerRect = Rect(
+        left = center.x - innerRadius,
+        top = center.y - innerRadius,
+        right = center.x + innerRadius,
+        bottom = center.y + innerRadius
+    )
+
+    return Path().apply {
+        val outerStart = point(outerRadius, startAngleFromTop)
+        moveTo(outerStart.x, outerStart.y)
+        arcTo(outerRect, startAngle, sweep, false)
+        val innerEnd = point(innerRadius, startAngleFromTop + sweep)
+        lineTo(innerEnd.x, innerEnd.y)
+        arcTo(innerRect, startAngle + sweep, -sweep, false)
+        close()
+    }
+}
+
+/**
+ * 可拖动的料盘调节盘：直接拖动圆盘，按角度快速设定剩余克数。
+ */
+@Composable
+fun SpoolDial(
+    hex: String,
+    grams: Int,
+    totalGrams: Int,
+    onGramsChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 196.dp
+) {
+    val safeTotal = totalGrams.coerceAtLeast(1)
+    val safeGrams = grams.coerceIn(0, safeTotal)
+    val percent = ((safeGrams.toFloat() / safeTotal) * 100f)
+        .roundToInt()
+        .coerceIn(0, 100)
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .pointerInput(safeTotal) {
+                fun update(position: Offset) {
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    val minSide = minOf(this.size.width, this.size.height).toFloat()
+                    if (sqrt(dx * dx + dy * dy) < minSide * 0.12f) return
+                    // 以正上方为 0°，顺时针增大，对应剩余量从 0 → 满
+                    var degrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    degrees = (degrees + 90f + 360f) % 360f
+                    onGramsChange(
+                        (degrees / 360f * safeTotal).roundToInt().coerceIn(0, safeTotal)
+                    )
+                }
+                detectDragGestures(
+                    onDragStart = { update(it) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        update(change.position)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        SpoolGauge(hex = hex, percent = percent, size = size)
     }
 }

@@ -85,14 +85,14 @@ fun SettingsScreen(
     ) {
         item {
             Text(
-                text = "在这里统一管理入库时可选的品牌、耗材种类和颜色标签。修改名称会同步更新已有库存。",
+                text = "在这里统一管理入库时可选的耗材品牌、耗材种类和耗材颜色。修改名称会同步更新已有库存。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         item {
-            DictionarySection(title = "品牌", onAdd = { addingBrand = true }) {
+            DictionarySection(title = "耗材品牌", onAdd = { addingBrand = true }) {
                 state.brands.forEachIndexed { index, brand ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -122,7 +122,7 @@ fun SettingsScreen(
         }
 
         item {
-            DictionarySection(title = "颜色标签", onAdd = { addingColor = true }) {
+            DictionarySection(title = "耗材颜色", onAdd = { addingColor = true }) {
                 state.colors.forEachIndexed { index, color ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -140,8 +140,8 @@ fun SettingsScreen(
 
     if (addingBrand) {
         NameDialog(
-            title = "新增品牌",
-            label = "品牌名称",
+            title = "新增耗材品牌",
+            label = "耗材品牌名称",
             onDismiss = { addingBrand = false },
             onConfirm = { name ->
                 addingBrand = false
@@ -152,8 +152,8 @@ fun SettingsScreen(
 
     editingBrand?.let { brand ->
         NameDialog(
-            title = "修改品牌",
-            label = "品牌名称",
+            title = "修改耗材品牌",
+            label = "耗材品牌名称",
             initialValue = brand.name,
             onDismiss = { editingBrand = null },
             onConfirm = { name ->
@@ -165,7 +165,7 @@ fun SettingsScreen(
 
     deletingBrand?.let { brand ->
         DeleteDialog(
-            title = "删除品牌",
+            title = "删除耗材品牌",
             name = brand.name,
             usageCount = state.brandUsage(brand.name),
             usageLabel = "卷库存使用了该品牌",
@@ -179,8 +179,8 @@ fun SettingsScreen(
 
     if (addingType) {
         NameDialog(
-            title = "新增种类",
-            label = "种类名称",
+            title = "新增耗材种类",
+            label = "耗材种类名称",
             onDismiss = { addingType = false },
             onConfirm = { name ->
                 addingType = false
@@ -191,8 +191,8 @@ fun SettingsScreen(
 
     editingType?.let { type ->
         NameDialog(
-            title = "修改种类",
-            label = "种类名称",
+            title = "修改耗材种类",
+            label = "耗材种类名称",
             initialValue = type.name,
             onDismiss = { editingType = null },
             onConfirm = { name ->
@@ -204,7 +204,7 @@ fun SettingsScreen(
 
     deletingType?.let { type ->
         DeleteDialog(
-            title = "删除种类",
+            title = "删除耗材种类",
             name = type.name,
             usageCount = state.typeUsage(type.name),
             usageLabel = "卷库存使用了该种类",
@@ -218,7 +218,7 @@ fun SettingsScreen(
 
     if (addingColor) {
         ColorDialog(
-            title = "新增颜色",
+            title = "新增耗材颜色",
             onDismiss = { addingColor = false },
             onConfirm = { name, hex ->
                 addingColor = false
@@ -229,7 +229,7 @@ fun SettingsScreen(
 
     editingColor?.let { color ->
         ColorDialog(
-            title = "修改颜色",
+            title = "修改耗材颜色",
             initialName = color.name,
             initialHex = color.hex,
             onDismiss = { editingColor = null },
@@ -242,7 +242,7 @@ fun SettingsScreen(
 
     deletingColor?.let { color ->
         DeleteDialog(
-            title = "删除颜色",
+            title = "删除耗材颜色",
             name = color.name,
             usageCount = state.colorUsage(color.name),
             usageLabel = "卷库存使用了该颜色",

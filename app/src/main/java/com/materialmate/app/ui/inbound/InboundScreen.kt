@@ -30,6 +30,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,7 +94,7 @@ fun InboundScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             PickerField(
-                label = "品牌",
+                label = "耗材品牌",
                 options = state.dictionaries.brands,
                 selectedText = state.selectedBrand?.name,
                 optionText = { it.name },
@@ -100,7 +102,7 @@ fun InboundScreen(
                 modifier = Modifier.weight(1f)
             )
             PickerField(
-                label = "种类",
+                label = "耗材种类",
                 options = state.dictionaries.types,
                 selectedText = state.selectedType?.name,
                 optionText = { it.name },
@@ -114,7 +116,7 @@ fun InboundScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             PickerField(
-                label = "颜色",
+                label = "耗材颜色",
                 options = state.dictionaries.colors,
                 selectedText = state.selectedColor?.name,
                 optionText = { it.name },
@@ -199,11 +201,11 @@ fun InboundScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ConfirmRow("品牌", payload.brandName)
-                    ConfirmRow("种类", payload.typeName)
+                    ConfirmRow("耗材品牌", payload.brandName)
+                    ConfirmRow("耗材种类", payload.typeName)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "颜色",
+                            text = "耗材颜色",
                             modifier = Modifier.width(80.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -279,7 +281,7 @@ private fun PreviewCard(
                 Text(
                     text = listOfNotNull(brandName, typeName)
                         .joinToString(" · ")
-                        .ifBlank { "待选择品牌与种类" },
+                        .ifBlank { "待选择耗材品牌与种类" },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -347,6 +349,8 @@ private fun RollsField(
         label = { Text("卷数") },
         singleLine = true,
         isError = isError,
+        // 夹在加减按钮之间的卷数数字居中显示
+        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         leadingIcon = {
             IconButton(

@@ -9,7 +9,6 @@ import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
-import com.materialmate.app.domain.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -106,23 +105,14 @@ class InventoryViewModel(
 
     fun updateRoll(
         item: InventoryItemEntity,
-        remainingText: String,
+        remainingGrams: Int,
         note: String
-    ): Boolean {
-        val grams = Formatters.parseKgToGrams(remainingText)
-        if (grams == null) {
-            postMessage("请输入正确的剩余重量")
-            return false
-        }
-        if (grams > item.unitWeightGrams) {
-            postMessage("剩余重量不能超过单卷重量 ${Formatters.gramsToKgWithUnit(item.unitWeightGrams)}")
-            return false
-        }
+    ) {
+        val safeGrams = remainingGrams.coerceIn(0, item.unitWeightGrams)
         viewModelScope.launch {
-            inventoryRepository.updateRoll(item.id, grams, note)
+            inventoryRepository.updateRoll(item.id, safeGrams, note)
             postMessage("已更新 ${item.ticketNo}")
         }
-        return true
     }
 
     fun delete(item: InventoryItemEntity) {

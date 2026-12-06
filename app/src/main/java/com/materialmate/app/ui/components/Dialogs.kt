@@ -30,11 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun NameDialog(
@@ -104,7 +106,7 @@ fun ColorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(30) },
-                    label = { Text("颜色名称") },
+                    label = { Text("耗材颜色名称") },
                     singleLine = true,
                     isError = isBlank,
                     modifier = Modifier.fillMaxWidth()
@@ -285,3 +287,122 @@ private fun hsvToHex(hue: Float, saturation: Float, value: Float): String =
         "#%08X",
         android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, value))
     )
+
+/**
+ * 库存单卷剩余量调整窗口：拖动料盘按键位快速设定，也可在输入框中精确到克。
+ */
+@Composable
+fun SpoolAmountDialog(
+    brandLine: String,
+    colorHex: String,
+    unitWeightGrams: Int,
+    initialGrams: Int,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onConfirm: (grams: Int, note: String) -> Unit
+) {
+    var gramsText by remember(initialGrams, unitWeightGrams) {
+        mutableStateOf(initialGrams.coerceIn(0, unitWeightGrams).toString())
+    }
+    var note by remember(initialNote) { mutableStateOf(initialNote) }
+
+    val parsed = gramsText.toIntOrNull()
+    val isBlank = gramsText.isBlank()
+    val safeGrams = parsed?.coerceIn(0, unitWeightGrams) ?: 0
+    val percent = if (unitWeightGrams > 0) {
+        ((safeGrams.toFloat() / unitWeightGrams) * 100f).roundToInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("调整剩余量") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = brandLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SpoolDial(
+                    hex = colorHex,
+                    grams = safeGrams,
+                    totalGrams = unitWeightGrams,
+                    onGramsChange = { gramsText = it.toString() }
+                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "$safeGrams",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        text = "g / $unitWeightGrams g · $percent%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "拖动料盘快速调整，或在下方精确到克输入",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = gramsText,
+                    onValueChange = { input ->
+                        val digits = input.filter { it.isDigit() }.take(6)
+                        val value = digits.toIntOrNull()
+                        gramsText = when {
+                            digits.isEmpty() -> ""
+                            value == null -> ""
+                            value > unitWeightGrams -> unitWeightGrams.toString()
+                            else -> value.toString()
+                        }
+                    },
+                    label = { Text("精确调整") },
+                    suffix = { Text("g") },
+                    singleLine = true,
+                    isError = isBlank,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isBlank) {
+                    Text(
+                        text = "请输入剩余克数",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(100) },
+                    label = { Text("备注") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(safeGrams, note) },
+                enabled = !isBlank
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}

@@ -3,6 +3,7 @@ package com.materialmate.app.ui.inventory
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -46,8 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +57,7 @@ import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorSwatch
+import com.materialmate.app.ui.components.SpoolAmountDialog
 import com.materialmate.app.ui.components.SpoolGauge
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -67,7 +69,7 @@ fun InventoryScreen(
     val viewModel: InventoryViewModel = viewModel(factory = InventoryViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -80,11 +82,15 @@ fun InventoryScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(top = 0.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
             item {
-                StatsGrid(state.stats)
+                Box(
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
+                ) {
+                    StatsGrid(state.stats)
+                }
             }
 
             item {
@@ -96,7 +102,7 @@ fun InventoryScreen(
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "品牌 / 种类 / 颜色 / 单号 / 备注",
+                            text = "耗材品牌 / 耗材种类 / 耗材颜色 / 单号 / 备注",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -113,13 +119,17 @@ fun InventoryScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                 )
             }
 
             if (state.groups.isEmpty()) {
                 item {
-                    EmptyState(isEmptyInventory = state.isEmpty)
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        EmptyState(isEmptyInventory = state.isEmpty)
+                    }
                 }
             }
 
@@ -139,27 +149,29 @@ fun InventoryScreen(
                     items = group.items,
                     key = { it.id }
                 ) { item ->
-                    RollCard(
-                        item = item,
-                        onEdit = { editingItem = it },
-                        onDelete = { deletingItem = it }
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        RollCard(
+                            item = item,
+                            onAdjust = { adjustingItem = it },
+                            onDelete = { deletingItem = it }
+                        )
+                    }
                 }
             }
         }
     }
 
-    editingItem?.let { item ->
-        EditRollDialog(
-            item = item,
-            onDismiss = { editingItem = null },
-            onConfirm = { remaining, note ->
-                if (viewModel.updateRoll(item, remaining, note)) {
-                    editingItem = null
-                    true
-                } else {
-                    false
-                }
+    adjustingItem?.let { item ->
+        SpoolAmountDialog(
+            brandLine = "${item.brandName} · ${item.typeName} · ${item.colorName}",
+            colorHex = item.colorHex,
+            unitWeightGrams = item.unitWeightGrams,
+            initialGrams = item.remainingGrams,
+            initialNote = item.note,
+            onDismiss = { adjustingItem = null },
+            onConfirm = { grams, note ->
+                viewModel.updateRoll(item, grams, note)
+                adjustingItem = null
             }
         )
     }
@@ -204,7 +216,7 @@ private fun StatsGrid(stats: InventoryStats) {
             )
             StatCard(
                 title = "剩余合计",
-                value = "${Formatters.gramsToKg(stats.remainingGrams)} kg",
+                value = "${stats.remainingGrams} g",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -262,12 +274,26 @@ private fun InventoryGroupHeader(
     onToggle: () -> Unit
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
+    // 分组头改为通栏：左右顶到屏幕边缘，吸顶时顶部也贴边；底部保留 20dp 圆角
+    val headerShape = RoundedCornerShape(
+        topStart = 0.dp,
+        topEnd = 0.dp,
+        bottomStart = 20.dp,
+        bottomEnd = 20.dp
+    )
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .shadow(
+                elevation = 18.dp,
+                shape = headerShape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.62f),
+                spotColor = Color.Black.copy(alpha = 0.62f)
+            )
+            .clip(headerShape)
             .clickable(onClick = onToggle),
-        shape = RoundedCornerShape(20.dp),
+        shape = headerShape,
         // 分组头是「块级」信息：灰底无描边，与下方白色单卷卡形成层级差
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
@@ -296,8 +322,7 @@ private fun InventoryGroupHeader(
                     ColorSwatch(hex = group.colorHex, size = 12.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "${group.colorName} · 单卷 " +
-                            Formatters.gramsToKgWithUnit(group.unitWeightGrams),
+                        text = "${group.colorName} · 单卷 ${group.unitWeightGrams} g",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -306,9 +331,8 @@ private fun InventoryGroupHeader(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${group.rollCount} 卷 · 剩余 " +
-                        "${Formatters.gramsToKg(group.remainingGrams)} / " +
-                        "${Formatters.gramsToKg(group.totalGrams)} kg · $percent%",
+                    text = "${group.rollCount} 卷 · " +
+                        "${group.remainingGrams}/${group.totalGrams} g · $percent%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -349,11 +373,15 @@ private fun InventoryGroupHeader(
 @Composable
 private fun RollCard(
     item: InventoryItemEntity,
-    onEdit: (InventoryItemEntity) -> Unit,
+    onAdjust: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            // 点击整张单卷卡即可打开剩余量调整窗口
+            .clickable { onAdjust(item) },
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(
@@ -362,7 +390,7 @@ private fun RollCard(
         )
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            RollRow(item = item, onEdit = onEdit, onDelete = onDelete)
+            RollRow(item = item, onAdjust = onAdjust, onDelete = onDelete)
         }
     }
 }
@@ -370,7 +398,7 @@ private fun RollCard(
 @Composable
 private fun RollRow(
     item: InventoryItemEntity,
-    onEdit: (InventoryItemEntity) -> Unit,
+    onAdjust: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
     val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
@@ -397,7 +425,7 @@ private fun RollRow(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "单卷 ${Formatters.gramsToKgWithUnit(item.unitWeightGrams)}",
+                text = "单卷 ${item.unitWeightGrams} g",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -421,7 +449,7 @@ private fun RollRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "剩余 ${Formatters.gramsToKg(item.remainingGrams)} kg · $percent%",
+                    text = "剩余 ${item.remainingGrams} g · $percent%",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -434,8 +462,8 @@ private fun RollRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = { onEdit(item) }) {
-                Icon(Icons.Outlined.Edit, contentDescription = "修改")
+            IconButton(onClick = { onAdjust(item) }) {
+                Icon(Icons.Outlined.Edit, contentDescription = "调整剩余量")
             }
             IconButton(onClick = { onDelete(item) }) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
@@ -469,88 +497,4 @@ private fun EmptyState(isEmptyInventory: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-}
-
-@Composable
-private fun EditRollDialog(
-    item: InventoryItemEntity,
-    onDismiss: () -> Unit,
-    onConfirm: (remainingText: String, note: String) -> Boolean
-) {
-    var remaining by remember(item.id) {
-        mutableStateOf(Formatters.gramsToKg(item.remainingGrams))
-    }
-    var note by remember(item.id) { mutableStateOf(item.note) }
-
-    val error = if (remaining.isBlank()) {
-        "请输入剩余重量"
-    } else {
-        val parsed = Formatters.parseKgToGrams(remaining)
-        when {
-            parsed == null -> "请输入正确的数字"
-            parsed > item.unitWeightGrams -> "不能超过单卷重量"
-            else -> null
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("修改库存") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "${item.brandName} · ${item.typeName} · ${item.colorName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "单卷重量 ${Formatters.gramsToKgWithUnit(item.unitWeightGrams)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = remaining,
-                    onValueChange = { input ->
-                        remaining = Formatters.sanitizeDecimalInput(
-                            input = input,
-                            maxDecimals = 3,
-                            maxIntegerDigits = 4
-                        )
-                    },
-                    label = { Text("剩余重量（kg）") },
-                    singleLine = true,
-                    isError = error != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(100) },
-                    label = { Text("备注") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(remaining, note) },
-                enabled = error == null
-            ) {
-                Text("保存")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
 }

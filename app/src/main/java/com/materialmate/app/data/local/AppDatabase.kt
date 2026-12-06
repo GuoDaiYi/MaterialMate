@@ -48,7 +48,7 @@ internal object SeedData {
     val statements: List<String> = listOf(
         """
         INSERT INTO `brand` (`name`, `sortOrder`) VALUES
-        ('拓竹', 0), ('三绿', 1), ('GEEK', 2), ('大简', 3), ('爱乐酷', 4)
+        ('拓竹', 0), ('三绿', 1), ('GEEK', 2), ('爱乐酷', 3)
         """.trimIndent(),
         """
         INSERT INTO `material_type` (`name`, `sortOrder`) VALUES
