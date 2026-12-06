@@ -27,7 +27,7 @@ secrets.properties
 venv/
 __pycache__/
 node_modules/
-.screenshots/.tmp/
+.screenshots/
 .DS_Store
 Thumbs.db
 
@@ -43,4 +43,5 @@ Thumbs.db
 /AI_README.md
 
 # 本地电脑端预览（禁止上传）
+# 含：Android 模拟器 AVD 数据、运行脚本、预览文档、历史 HTML 稿
 /preview/

@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -253,20 +252,25 @@ private fun PreviewCard(
     colorHex: String?,
     unitWeightGrams: Int?
 ) {
+    // 与全应用卡片保持一致：白底 + 描边，不使用高饱和大色块，避免在表单顶部形成突兀色带
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp, bottom = 12.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpoolGauge(
-                hex = colorHex ?: "#9E9E9E",
+                // 未选颜色时用中性占位色，不引入硬编码色值
+                hex = colorHex.orEmpty(),
                 percent = 100,
                 size = 56.dp
             )
@@ -278,6 +282,7 @@ private fun PreviewCard(
                         .ifBlank { "待选择品牌与种类" },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -297,7 +302,7 @@ private fun PreviewCard(
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -307,10 +312,10 @@ private fun PreviewCard(
             Text(
                 text = "待入库",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f))
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
@@ -346,7 +351,7 @@ private fun RollsField(
         leadingIcon = {
             IconButton(
                 onClick = onDecrease,
-                enabled = value.toIntOrNull()?.let { it > 1 } ?: false,
+                enabled = (value.toIntOrNull() ?: 1) > 1,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
@@ -358,7 +363,8 @@ private fun RollsField(
         trailingIcon = {
             IconButton(
                 onClick = onIncrease,
-                enabled = value.toIntOrNull()?.let { it < 99 } ?: false,
+                // 未输入时也要可点：点一次直接填入 1 卷
+                enabled = (value.toIntOrNull() ?: 0) < 99,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
@@ -399,6 +405,7 @@ private fun InboundSummaryBar(
     totalPriceCents: Int,
     onConfirm: () -> Unit
 ) {
+    // 结算条属于「块级」信息（与统计卡、分组标题同级）：灰底、无描边
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceVariant,

@@ -4,16 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -32,7 +27,7 @@ fun parseHexColor(hex: String): Color = try {
     val normalized = if (hex.startsWith("#")) hex else "#$hex"
     Color(android.graphics.Color.parseColor(normalized))
 } catch (_: IllegalArgumentException) {
-    Color(0xFF9AA0A6)
+    Color(0xFF8A9695)
 }
 
 fun colorToHex(color: Color): String =
@@ -51,15 +46,18 @@ fun ColorSwatch(
             .clip(CircleShape)
     ) {
         if (color.alpha < 1f) {
+            // 半透明色的棋盘格跟随主题，深浅色下都能看清底纹
+            val checkerLight = MaterialTheme.colorScheme.surface
+            val checkerDark = MaterialTheme.colorScheme.surfaceVariant
             Canvas(modifier = Modifier.matchParentSize()) {
                 val cells = 4
                 val cellSize = this.size.minDimension / cells
                 for (row in 0 until cells) {
                     for (column in 0 until cells) {
                         val checkerColor = if ((row + column) % 2 == 0) {
-                            Color(0xFFD9D9D9)
+                            checkerDark
                         } else {
-                            Color.White
+                            checkerLight
                         }
                         drawRect(
                             color = checkerColor,
@@ -78,30 +76,8 @@ fun ColorSwatch(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .border(1.dp, Color(0x33000000), CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
         )
-    }
-}
-
-@Composable
-fun SectionHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f)
-        )
-        trailing?.invoke()
     }
 }
 
@@ -115,11 +91,13 @@ fun SpoolGauge(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp
 ) {
-    val filamentColor = remember(hex) {
+    val contrastColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val filamentColor = remember(hex, contrastColor) {
         val base = parseHexColor(hex)
         when {
             base.alpha < 1f -> base.copy(alpha = 0.55f)
-            base.luminance() > 0.8f -> lerp(base, Color(0xFF6F7979), 0.5f)
+            // 过亮的线材色（如白色）压暗一档，否则在浅色背景上看不出刻度
+            base.luminance() > 0.8f -> lerp(base, contrastColor, 0.5f)
             else -> base
         }
     }

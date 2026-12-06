@@ -152,9 +152,14 @@ class InboundViewModel(
 
     fun onRollsStep(delta: Int) {
         _state.update { state ->
-            val current = state.effectiveRolls
-            val next = (current + delta).coerceIn(1, 99)
-            state.copy(rollsInput = next.toString()).recalculated()
+            val next = if (state.rollsInput.isBlank()) {
+                // 尚未输入时：加号直接落到最小合法值 1（而不是按默认值 1 再加到 2）；
+                // 减号没有可减的量，保持为空
+                if (delta > 0) 1 else null
+            } else {
+                (state.effectiveRolls + delta).coerceIn(1, 99)
+            }
+            if (next == null) state else state.copy(rollsInput = next.toString()).recalculated()
         }
     }
 

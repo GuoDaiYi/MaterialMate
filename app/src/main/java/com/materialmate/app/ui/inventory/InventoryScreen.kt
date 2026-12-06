@@ -91,7 +91,16 @@ fun InventoryScreen(
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChange,
-                    label = { Text("搜索品牌 / 种类 / 颜色 / 单号 / 备注") },
+                    // 胶囊形输入框里长标签会被轮廓缺口挤压换行，标签只留「搜索」两字，
+                    // 完整范围提示放到 placeholder（聚焦后才显示）
+                    label = { Text("搜索") },
+                    placeholder = {
+                        Text(
+                            text = "品牌 / 种类 / 颜色 / 单号 / 备注",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     leadingIcon = {
@@ -259,11 +268,8 @@ private fun InventoryGroupHeader(
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onToggle),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
+        // 分组头是「块级」信息：灰底无描边，与下方白色单卷卡形成层级差
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
             modifier = Modifier

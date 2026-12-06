@@ -13,12 +13,27 @@ android {
         applicationId = "com.materialmate.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    // 调试签名固定到项目内的 preview\.android，避免与用户全局 ~/.android 下的
+    // debug.keystore 混用导致签名不一致、覆盖安装失败（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。
+    // 该目录已在 .gitignore 中，不会上传。
+    signingConfigs {
+        getByName("debug") {
+            val localDebugKeystore = rootProject.file("preview/.android/debug.keystore")
+            if (localDebugKeystore.exists()) {
+                storeFile = localDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 

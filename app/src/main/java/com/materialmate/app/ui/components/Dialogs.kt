@@ -82,7 +82,7 @@ fun NameDialog(
 fun ColorDialog(
     title: String,
     initialName: String = "",
-    initialHex: String = "#FF26C6DA",
+    initialHex: String = "#FF00696D",
     confirmText: String = "保存",
     onDismiss: () -> Unit,
     onConfirm: (name: String, hex: String) -> Unit
@@ -200,8 +200,9 @@ fun HsvColorPicker(
     onHexChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // 全透明色值无法直接换算 HSV，回退到品牌主色
     val baseColor = parseHexColor(hex).let {
-        if (it.alpha == 0f) Color(0xFF26C6DA) else it
+        if (it.alpha == 0f) MaterialTheme.colorScheme.primary else it
     }
     val initialState = remember {
         FloatArray(3).also { android.graphics.Color.colorToHSV(baseColor.toArgb(), it) }
