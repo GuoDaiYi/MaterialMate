@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.materialmate.app.data.local.entity.InventoryItemEntity
-import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +44,7 @@ data class InventoryStats(
     val rollCount: Int = 0,
     val remainingGrams: Int = 0,
     val estimatedValueCents: Long = 0,
-    val dictionaryCount: Int = 0
+    val typeCount: Int = 0
 )
 
 data class InventoryUiState(
@@ -58,28 +57,17 @@ data class InventoryUiState(
 }
 
 class InventoryViewModel(
-    private val inventoryRepository: InventoryRepository,
-    dictionaryRepository: DictionaryRepository
+    private val inventoryRepository: InventoryRepository
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
     private val message = MutableStateFlow<String?>(null)
 
-    private val dictionaryCountFlow = combine(
-        dictionaryRepository.brands,
-        dictionaryRepository.types,
-        dictionaryRepository.colors,
-        dictionaryRepository.weights
-    ) { brands, types, colors, weights ->
-        brands.size + types.size + colors.size + weights.size
-    }
-
     val state: StateFlow<InventoryUiState> = combine(
         inventoryRepository.items,
         query,
-        dictionaryCountFlow,
         message
-    ) { items, searchQuery, dictionaryCount, currentMessage ->
+    ) { items, searchQuery, currentMessage ->
         val filtered = filterItems(items, searchQuery)
         InventoryUiState(
             groups = buildGroups(filtered),
@@ -87,7 +75,7 @@ class InventoryViewModel(
                 rollCount = items.size,
                 remainingGrams = items.sumOf { it.remainingGrams },
                 estimatedValueCents = estimateValueCents(items),
-                dictionaryCount = dictionaryCount
+                typeCount = countDistinctTypes(items)
             ),
             query = searchQuery,
             message = currentMessage
@@ -119,6 +107,20 @@ class InventoryViewModel(
         viewModelScope.launch {
             inventoryRepository.delete(item.id)
             postMessage("已删除 ${item.ticketNo}")
+        }
+    }
+
+    fun deleteGroup(group: InventoryGroup) {
+        viewModelScope.launch {
+            val deleted = inventoryRepository.deleteGroup(
+                brandName = group.brandName,
+                typeName = group.typeName,
+                colorName = group.colorName,
+                unitWeightGrams = group.unitWeightGrams
+            )
+            postMessage(
+                "已删除 ${group.brandName} · ${group.typeName} · ${group.colorName} 共 $deleted 卷"
+            )
         }
     }
 
@@ -173,6 +175,17 @@ class InventoryViewModel(
                 )
             )
 
+    // 只有品牌、种类、颜色、单卷重量全部相同，才算同一种耗材
+    private fun countDistinctTypes(items: List<InventoryItemEntity>): Int =
+        items.distinctBy {
+            InventoryGroupKey(
+                brandName = it.brandName,
+                typeName = it.typeName,
+                colorName = it.colorName,
+                unitWeightGrams = it.unitWeightGrams
+            )
+        }.size
+
     private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
         val value = items.fold(BigDecimal.ZERO) { accumulator, item ->
             if (item.unitWeightGrams <= 0) {
@@ -192,8 +205,7 @@ class InventoryViewModel(
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 InventoryViewModel(
-                    inventoryRepository = container.inventoryRepository,
-                    dictionaryRepository = container.dictionaryRepository
+                    inventoryRepository = container.inventoryRepository
                 )
             }
         }

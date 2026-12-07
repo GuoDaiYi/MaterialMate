@@ -22,6 +22,18 @@ interface InventoryDao {
     @Query("DELETE FROM inventory_item WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query(
+        "DELETE FROM inventory_item WHERE brandName = :brandName " +
+            "AND typeName = :typeName AND colorName = :colorName " +
+            "AND unitWeightGrams = :unitWeightGrams"
+    )
+    suspend fun deleteGroup(
+        brandName: String,
+        typeName: String,
+        colorName: String,
+        unitWeightGrams: Int
+    ): Int
+
     @Query("SELECT ticketNo FROM inventory_item WHERE ticketNo LIKE :prefix || '%'")
     suspend fun ticketNumbersWithPrefix(prefix: String): List<String>
 

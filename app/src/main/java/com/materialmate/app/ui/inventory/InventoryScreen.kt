@@ -71,6 +71,7 @@ fun InventoryScreen(
 
     var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(state.message) {
@@ -141,7 +142,8 @@ fun InventoryScreen(
                 InventoryGroupHeader(
                     group = group,
                     expanded = expanded,
-                    onToggle = { expandedGroups[groupKey] = !expanded }
+                    onToggle = { expandedGroups[groupKey] = !expanded },
+                    onDeleteGroup = { deletingGroup = it }
                 )
             }
             if (expanded) {
@@ -172,6 +174,37 @@ fun InventoryScreen(
             onConfirm = { grams, note ->
                 viewModel.updateRoll(item, grams, note)
                 adjustingItem = null
+            }
+        )
+    }
+
+    deletingGroup?.let { group ->
+        AlertDialog(
+            onDismissRequest = { deletingGroup = null },
+            title = { Text("删除整组耗材") },
+            text = {
+                Text(
+                    "确定删除 ${group.brandName} · ${group.typeName} · ${group.colorName} · " +
+                        "单卷 ${group.unitWeightGrams} g 的全部 ${group.rollCount} 卷吗？删除后不可恢复。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteGroup(group)
+                        deletingGroup = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingGroup = null }) {
+                    Text("取消")
+                }
             }
         )
     }
@@ -227,8 +260,8 @@ private fun StatsGrid(stats: InventoryStats) {
                 modifier = Modifier.weight(1f)
             )
             StatCard(
-                title = "选项字典",
-                value = "${stats.dictionaryCount} 项",
+                title = "耗材种类",
+                value = "${stats.typeCount} 项",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -271,7 +304,8 @@ private val InventoryGroup.storageKey: String
 private fun InventoryGroupHeader(
     group: InventoryGroup,
     expanded: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onDeleteGroup: (InventoryGroup) -> Unit
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
     // 分组头改为通栏：左右顶到屏幕边缘，吸顶时顶部也贴边；底部保留 20dp 圆角
@@ -339,33 +373,49 @@ private fun InventoryGroupHeader(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            if (expanded) {
-                // 展开时明确显示「收起」，标题吸顶后随时可点，只收起当前这一种耗材
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ExpandLess,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text("收起", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            } else {
+            Spacer(Modifier.width(4.dp))
+            // 整组删除：品牌 + 种类 + 颜色 + 单卷重量相同的一批耗材一次删掉
+            IconButton(
+                onClick = { onDeleteGroup(group) },
+                modifier = Modifier.size(36.dp)
+            ) {
                 Icon(
-                    imageVector = Icons.Outlined.ExpandMore,
-                    contentDescription = "展开"
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "删除该组耗材",
+                    tint = MaterialTheme.colorScheme.error
                 )
             }
+            // 展开与折叠共用同一个胶囊按钮，只切换图标方向与文字
+            ExpandToggleChip(expanded = expanded)
+        }
+    }
+}
+
+@Composable
+private fun ExpandToggleChip(expanded: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (expanded) {
+                    Icons.Outlined.ExpandLess
+                } else {
+                    Icons.Outlined.ExpandMore
+                },
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = if (expanded) "收起" else "展开",
+                style = MaterialTheme.typography.labelMedium
+            )
         }
     }
 }

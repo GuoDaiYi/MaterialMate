@@ -65,4 +65,16 @@ class InventoryRepository(
     suspend fun delete(id: String) {
         inventoryDao.deleteById(id)
     }
+
+    suspend fun deleteGroup(
+        brandName: String,
+        typeName: String,
+        colorName: String,
+        unitWeightGrams: Int
+    ): Int = inventoryDao.deleteGroup(
+        brandName = brandName,
+        typeName = typeName,
+        colorName = colorName,
+        unitWeightGrams = unitWeightGrams
+    )
 }
