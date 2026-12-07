@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import kotlinx.coroutines.flow.Flow
@@ -59,6 +60,30 @@ interface DictionaryDao {
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM material_type")
     suspend fun nextTypeSortOrder(): Int
+
+    @Query("SELECT * FROM material_subtype ORDER BY sortOrder ASC, id ASC")
+    fun observeSubtypes(): Flow<List<MaterialSubtypeEntity>>
+
+    @Query("SELECT * FROM material_subtype ORDER BY sortOrder ASC, id ASC")
+    suspend fun getSubtypes(): List<MaterialSubtypeEntity>
+
+    @Insert
+    suspend fun insertSubtype(subtype: MaterialSubtypeEntity): Long
+
+    @Query("UPDATE material_subtype SET name = :name WHERE id = :id")
+    suspend fun updateSubtypeName(id: Long, name: String)
+
+    @Query("DELETE FROM material_subtype WHERE id = :id")
+    suspend fun deleteSubtype(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM material_subtype WHERE LOWER(name) = LOWER(:name))")
+    suspend fun subtypeExists(name: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM material_subtype WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
+    suspend fun subtypeExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM material_subtype")
+    suspend fun nextSubtypeSortOrder(): Int
 
     @Query("SELECT * FROM color_label ORDER BY sortOrder ASC, id ASC")
     fun observeColors(): Flow<List<ColorLabelEntity>>

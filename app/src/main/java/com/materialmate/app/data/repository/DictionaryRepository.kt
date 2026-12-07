@@ -6,6 +6,7 @@ import com.materialmate.app.data.local.dao.DictionaryDao
 import com.materialmate.app.data.local.dao.InventoryDao
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.domain.Formatters
@@ -19,6 +20,7 @@ class DictionaryRepository(
 
     val brands: Flow<List<BrandEntity>> = dictionaryDao.observeBrands()
     val types: Flow<List<MaterialTypeEntity>> = dictionaryDao.observeTypes()
+    val subtypes: Flow<List<MaterialSubtypeEntity>> = dictionaryDao.observeSubtypes()
     val colors: Flow<List<ColorLabelEntity>> = dictionaryDao.observeColors()
     val weights: Flow<List<WeightPresetEntity>> = dictionaryDao.observeWeights()
 
@@ -68,6 +70,30 @@ class DictionaryRepository(
 
     suspend fun deleteType(id: Long) {
         dictionaryDao.deleteType(id)
+    }
+
+    suspend fun addSubtype(rawName: String): Result<Unit> = runCatching {
+        val name = validateName(rawName, "子项")
+        require(!dictionaryDao.subtypeExists(name)) { "子项「$name」已存在" }
+        dictionaryDao.insertSubtype(
+            MaterialSubtypeEntity(name = name, sortOrder = dictionaryDao.nextSubtypeSortOrder())
+        )
+        Unit
+    }
+
+    suspend fun renameSubtype(id: Long, oldName: String, rawName: String): Result<Unit> = runCatching {
+        val name = validateName(rawName, "子项")
+        require(!dictionaryDao.subtypeExistsExcept(name, id)) { "子项「$name」已存在" }
+        database.withTransaction {
+            dictionaryDao.updateSubtypeName(id, name)
+            if (name != oldName) {
+                inventoryDao.renameSubtype(oldName, name)
+            }
+        }
+    }
+
+    suspend fun deleteSubtype(id: Long) {
+        dictionaryDao.deleteSubtype(id)
     }
 
     suspend fun addColor(rawName: String, rawHex: String): Result<Unit> = runCatching {

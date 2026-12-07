@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val brands: List<BrandEntity> = emptyList(),
     val types: List<MaterialTypeEntity> = emptyList(),
+    val subtypes: List<MaterialSubtypeEntity> = emptyList(),
     val colors: List<ColorLabelEntity> = emptyList(),
     val items: List<InventoryItemEntity> = emptyList(),
     val message: String? = null
@@ -30,8 +32,17 @@ data class SettingsUiState(
 
     fun typeUsage(name: String): Int = items.count { it.typeName == name }
 
+    fun subtypeUsage(name: String): Int = items.count { it.subtypeName == name }
+
     fun colorUsage(name: String): Int = items.count { it.colorName == name }
 }
+
+private data class DictionarySnapshot(
+    val brands: List<BrandEntity>,
+    val types: List<MaterialTypeEntity>,
+    val subtypes: List<MaterialSubtypeEntity>,
+    val colors: List<ColorLabelEntity>
+)
 
 class SettingsViewModel(
     private val dictionaryRepository: DictionaryRepository,
@@ -40,17 +51,25 @@ class SettingsViewModel(
 
     private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<SettingsUiState> = combine(
+    private val dictionarySnapshot = combine(
         dictionaryRepository.brands,
         dictionaryRepository.types,
-        dictionaryRepository.colors,
+        dictionaryRepository.subtypes,
+        dictionaryRepository.colors
+    ) { brands, types, subtypes, colors ->
+        DictionarySnapshot(brands, types, subtypes, colors)
+    }
+
+    val state: StateFlow<SettingsUiState> = combine(
+        dictionarySnapshot,
         inventoryRepository.items,
         message
-    ) { brands, types, colors, items, currentMessage ->
+    ) { dictionaries, items, currentMessage ->
         SettingsUiState(
-            brands = brands,
-            types = types,
-            colors = colors,
+            brands = dictionaries.brands,
+            types = dictionaries.types,
+            subtypes = dictionaries.subtypes,
+            colors = dictionaries.colors,
             items = items,
             message = currentMessage
         )
@@ -103,6 +122,29 @@ class SettingsViewModel(
         viewModelScope.launch {
             dictionaryRepository.deleteType(type.id)
             postMessage("已删除种类「${type.name}」")
+        }
+    }
+
+    fun addSubtype(name: String) {
+        viewModelScope.launch {
+            dictionaryRepository.addSubtype(name)
+                .onSuccess { postMessage("子项已添加") }
+                .onFailure { postMessage(it.message ?: "添加失败") }
+        }
+    }
+
+    fun renameSubtype(subtype: MaterialSubtypeEntity, newName: String) {
+        viewModelScope.launch {
+            dictionaryRepository.renameSubtype(subtype.id, subtype.name, newName)
+                .onSuccess { postMessage("子项已更新") }
+                .onFailure { postMessage(it.message ?: "更新失败") }
+        }
+    }
+
+    fun deleteSubtype(subtype: MaterialSubtypeEntity) {
+        viewModelScope.launch {
+            dictionaryRepository.deleteSubtype(subtype.id)
+            postMessage("已删除子项「${subtype.name}」")
         }
     }
 

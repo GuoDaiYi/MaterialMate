@@ -24,12 +24,13 @@ interface InventoryDao {
 
     @Query(
         "DELETE FROM inventory_item WHERE brandName = :brandName " +
-            "AND typeName = :typeName AND colorName = :colorName " +
-            "AND unitWeightGrams = :unitWeightGrams"
+            "AND typeName = :typeName AND subtypeName = :subtypeName " +
+            "AND colorName = :colorName AND unitWeightGrams = :unitWeightGrams"
     )
     suspend fun deleteGroup(
         brandName: String,
         typeName: String,
+        subtypeName: String,
         colorName: String,
         unitWeightGrams: Int
     ): Int
@@ -51,6 +52,9 @@ interface InventoryDao {
 
     @Query("UPDATE inventory_item SET typeName = :newName WHERE typeName = :oldName")
     suspend fun renameType(oldName: String, newName: String)
+
+    @Query("UPDATE inventory_item SET subtypeName = :newName WHERE subtypeName = :oldName")
+    suspend fun renameSubtype(oldName: String, newName: String)
 
     @Query("UPDATE inventory_item SET colorName = :newName, colorHex = :newHex WHERE colorName = :oldName")
     suspend fun renameColor(oldName: String, newName: String, newHex: String)

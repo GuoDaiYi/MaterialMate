@@ -19,6 +19,7 @@ class InventoryRepository(
     suspend fun addBatch(
         brandName: String,
         typeName: String,
+        subtypeName: String,
         colorName: String,
         colorHex: String,
         unitWeightGrams: Int,
@@ -41,6 +42,7 @@ class InventoryRepository(
                 ticketNo = TicketNumbers.build(datePrefix, sequence, roll),
                 brandName = brandName,
                 typeName = typeName,
+                subtypeName = subtypeName,
                 colorName = colorName,
                 colorHex = colorHex,
                 unitWeightGrams = unitWeightGrams,
@@ -69,11 +71,13 @@ class InventoryRepository(
     suspend fun deleteGroup(
         brandName: String,
         typeName: String,
+        subtypeName: String,
         colorName: String,
         unitWeightGrams: Int
     ): Int = inventoryDao.deleteGroup(
         brandName = brandName,
         typeName = typeName,
+        subtypeName = subtypeName,
         colorName = colorName,
         unitWeightGrams = unitWeightGrams
     )

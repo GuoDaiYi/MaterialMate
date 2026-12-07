@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.DictionaryRepository
@@ -26,6 +27,7 @@ import java.time.LocalDate
 data class Dictionaries(
     val brands: List<BrandEntity> = emptyList(),
     val types: List<MaterialTypeEntity> = emptyList(),
+    val subtypes: List<MaterialSubtypeEntity> = emptyList(),
     val colors: List<ColorLabelEntity> = emptyList(),
     val weights: List<WeightPresetEntity> = emptyList()
 )
@@ -35,6 +37,7 @@ enum class PriceField { UNIT, TOTAL }
 data class ConfirmPayload(
     val brandName: String,
     val typeName: String,
+    val subtypeName: String,
     val colorName: String,
     val colorHex: String,
     val unitWeightGrams: Int,
@@ -49,6 +52,7 @@ data class InboundUiState(
     val dictionaries: Dictionaries = Dictionaries(),
     val selectedBrandId: Long? = null,
     val selectedTypeId: Long? = null,
+    val selectedSubtypeId: Long? = null,
     val selectedColorId: Long? = null,
     val selectedWeightId: Long? = null,
     val rollsInput: String = "",
@@ -65,6 +69,15 @@ data class InboundUiState(
 
     val selectedType: MaterialTypeEntity?
         get() = dictionaries.types.firstOrNull { it.id == selectedTypeId }
+
+    val selectedSubtype: MaterialSubtypeEntity?
+        get() = dictionaries.subtypes.firstOrNull { it.id == selectedSubtypeId }
+
+    // 摘要卡与库存标题沿用「种类-子项」的组合展示，例如 PLA-Silk
+    val typeLabel: String?
+        get() = selectedType?.let { type ->
+            selectedSubtype?.let { "${type.name}-${it.name}" } ?: type.name
+        }
 
     val selectedColor: ColorLabelEntity?
         get() = dictionaries.colors.firstOrNull { it.id == selectedColorId }
@@ -119,14 +132,18 @@ class InboundViewModel(
             combine(
                 dictionaryRepository.brands,
                 dictionaryRepository.types,
+                dictionaryRepository.subtypes,
                 dictionaryRepository.colors,
                 dictionaryRepository.weights
-            ) { brands, types, colors, weights ->
-                Dictionaries(brands, types, colors, weights)
+            ) { brands, types, subtypes, colors, weights ->
+                Dictionaries(brands, types, subtypes, colors, weights)
             }.collect { dictionaries ->
                 _state.update { current ->
                     current.copy(
                         dictionaries = dictionaries,
+                        selectedSubtypeId = current.selectedSubtypeId
+                            ?.takeIf { id -> dictionaries.subtypes.any { it.id == id } }
+                            ?: defaultSubtypeId(dictionaries),
                         selectedWeightId = current.selectedWeightId
                             ?: defaultWeightId(dictionaries)
                     )
@@ -138,6 +155,8 @@ class InboundViewModel(
     fun onBrandSelected(id: Long) = _state.update { it.copy(selectedBrandId = id) }
 
     fun onTypeSelected(id: Long) = _state.update { it.copy(selectedTypeId = id) }
+
+    fun onSubtypeSelected(id: Long) = _state.update { it.copy(selectedSubtypeId = id) }
 
     fun onColorSelected(id: Long) = _state.update { it.copy(selectedColorId = id) }
 
@@ -225,6 +244,7 @@ class InboundViewModel(
                 confirmPayload = ConfirmPayload(
                     brandName = brand.name,
                     typeName = type.name,
+                    subtypeName = current.selectedSubtype?.name.orEmpty(),
                     colorName = color.name,
                     colorHex = color.hex,
                     unitWeightGrams = weight.grams,
@@ -249,6 +269,7 @@ class InboundViewModel(
             inventoryRepository.addBatch(
                 brandName = payload.brandName,
                 typeName = payload.typeName,
+                subtypeName = payload.subtypeName,
                 colorName = payload.colorName,
                 colorHex = payload.colorHex,
                 unitWeightGrams = payload.unitWeightGrams,
@@ -260,6 +281,7 @@ class InboundViewModel(
                 _state.update {
                     InboundUiState(
                         dictionaries = it.dictionaries,
+                        selectedSubtypeId = defaultSubtypeId(it.dictionaries),
                         selectedWeightId = defaultWeightId(it.dictionaries),
                         message = "入库成功，已生成 ${tickets.size} 条记录"
                     )
@@ -281,6 +303,11 @@ class InboundViewModel(
     private fun defaultWeightId(dictionaries: Dictionaries): Long? =
         dictionaries.weights.firstOrNull { it.grams == 1000 }?.id
             ?: dictionaries.weights.firstOrNull()?.id
+
+    // 子项未主动选择时默认落到 Basic；若 Basic 被删除则使用第一个子项
+    private fun defaultSubtypeId(dictionaries: Dictionaries): Long? =
+        dictionaries.subtypes.firstOrNull { it.name.equals("Basic", ignoreCase = true) }?.id
+            ?: dictionaries.subtypes.firstOrNull()?.id
 
     private fun InboundUiState.recalculated(): InboundUiState {
         if (rollsInput.trim().toBigDecimalOrNull() == null) return this

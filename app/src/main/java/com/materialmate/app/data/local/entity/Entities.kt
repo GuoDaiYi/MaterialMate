@@ -1,5 +1,6 @@
 package com.materialmate.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -9,6 +10,7 @@ data class InventoryItemEntity(
     val ticketNo: String,
     val brandName: String,
     val typeName: String,
+    @ColumnInfo(defaultValue = "") val subtypeName: String,
     val colorName: String,
     val colorHex: String,
     val unitWeightGrams: Int,
@@ -28,6 +30,13 @@ data class BrandEntity(
 
 @Entity(tableName = "material_type")
 data class MaterialTypeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sortOrder: Int
+)
+
+@Entity(tableName = "material_subtype")
+data class MaterialSubtypeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val sortOrder: Int

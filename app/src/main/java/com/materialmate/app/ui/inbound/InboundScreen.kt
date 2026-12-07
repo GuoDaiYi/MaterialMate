@@ -82,7 +82,7 @@ fun InboundScreen(
     ) {
         PreviewCard(
             brandName = state.selectedBrand?.name,
-            typeName = state.selectedType?.name,
+            typeName = state.typeLabel,
             colorName = state.selectedColor?.name,
             colorHex = state.selectedColor?.hex,
             unitWeightGrams = state.selectedWeight?.grams
@@ -102,20 +102,6 @@ fun InboundScreen(
                 modifier = Modifier.weight(1f)
             )
             PickerField(
-                label = "耗材种类",
-                options = state.dictionaries.types,
-                selectedText = state.selectedType?.name,
-                optionText = { it.name },
-                onSelect = { viewModel.onTypeSelected(it.id) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PickerField(
                 label = "耗材颜色",
                 options = state.dictionaries.colors,
                 selectedText = state.selectedColor?.name,
@@ -127,6 +113,36 @@ fun InboundScreen(
                 },
                 optionLeading = { color -> ColorSwatch(hex = color.hex, size = 18.dp) }
             )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PickerField(
+                label = "耗材种类",
+                options = state.dictionaries.types,
+                selectedText = state.selectedType?.name,
+                optionText = { it.name },
+                onSelect = { viewModel.onTypeSelected(it.id) },
+                modifier = Modifier.weight(1f)
+            )
+            PickerField(
+                label = "耗材子项",
+                options = state.dictionaries.subtypes,
+                selectedText = state.selectedSubtype?.name,
+                optionText = { it.name },
+                onSelect = { viewModel.onSubtypeSelected(it.id) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        SectionLabel("数量与价格")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             PickerField(
                 label = "单卷重量",
                 options = state.dictionaries.weights,
@@ -137,26 +153,12 @@ fun InboundScreen(
                 onSelect = { viewModel.onWeightSelected(it.id) },
                 modifier = Modifier.weight(1f)
             )
-        }
-
-        SectionLabel("数量与价格")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
             RollsField(
                 value = state.rollsInput,
                 isError = state.rollsError != null,
                 onValueChange = viewModel::onRollsChange,
                 onDecrease = { viewModel.onRollsStep(-1) },
                 onIncrease = { viewModel.onRollsStep(1) },
-                modifier = Modifier.weight(1f)
-            )
-            PriceField(
-                label = "单卷价",
-                value = state.unitPriceInput,
-                isError = state.unitPriceError,
-                onValueChange = viewModel::onUnitPriceChange,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -166,21 +168,29 @@ fun InboundScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             PriceField(
+                label = "单卷价",
+                value = state.unitPriceInput,
+                isError = state.unitPriceError,
+                onValueChange = viewModel::onUnitPriceChange,
+                modifier = Modifier.weight(1f)
+            )
+            PriceField(
                 label = "总价",
                 value = state.totalPriceInput,
                 isError = state.totalPriceError,
                 onValueChange = viewModel::onTotalPriceChange,
                 modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
-                value = state.note,
-                onValueChange = viewModel::onNoteChange,
-                label = { Text("备注") },
-                placeholder = { Text("可选") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
         }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = state.note,
+            onValueChange = viewModel::onNoteChange,
+            label = { Text("备注") },
+            placeholder = { Text("可选") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Spacer(Modifier.weight(1f))
 
@@ -203,6 +213,7 @@ fun InboundScreen(
                 ) {
                     ConfirmRow("耗材品牌", payload.brandName)
                     ConfirmRow("耗材种类", payload.typeName)
+                    ConfirmRow("耗材子项", payload.subtypeName.ifBlank { "—" })
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "耗材颜色",

@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.components.ColorDialog
@@ -67,6 +68,10 @@ fun SettingsScreen(
     var editingType by remember { mutableStateOf<MaterialTypeEntity?>(null) }
     var deletingType by remember { mutableStateOf<MaterialTypeEntity?>(null) }
 
+    var addingSubtype by remember { mutableStateOf(false) }
+    var editingSubtype by remember { mutableStateOf<MaterialSubtypeEntity?>(null) }
+    var deletingSubtype by remember { mutableStateOf<MaterialSubtypeEntity?>(null) }
+
     var addingColor by remember { mutableStateOf(false) }
     var editingColor by remember { mutableStateOf<ColorLabelEntity?>(null) }
     var deletingColor by remember { mutableStateOf<ColorLabelEntity?>(null) }
@@ -85,7 +90,7 @@ fun SettingsScreen(
     ) {
         item {
             Text(
-                text = "在这里统一管理入库时可选的耗材品牌、耗材种类和耗材颜色。修改名称会同步更新已有库存。",
+                text = "在这里统一管理入库时可选的耗材品牌、耗材种类、耗材子项和耗材颜色。修改名称会同步更新已有库存。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -116,6 +121,21 @@ fun SettingsScreen(
                         name = type.name,
                         onEdit = { editingType = type },
                         onDelete = { deletingType = type }
+                    )
+                }
+            }
+        }
+
+        item {
+            DictionarySection(title = "耗材子项", onAdd = { addingSubtype = true }) {
+                state.subtypes.forEachIndexed { index, subtype ->
+                    if (index > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    DictionaryRow(
+                        name = subtype.name,
+                        onEdit = { editingSubtype = subtype },
+                        onDelete = { deletingSubtype = subtype }
                     )
                 }
             }
@@ -212,6 +232,45 @@ fun SettingsScreen(
             onConfirm = {
                 deletingType = null
                 viewModel.deleteType(type)
+            }
+        )
+    }
+
+    if (addingSubtype) {
+        NameDialog(
+            title = "新增耗材子项",
+            label = "耗材子项名称",
+            onDismiss = { addingSubtype = false },
+            onConfirm = { name ->
+                addingSubtype = false
+                viewModel.addSubtype(name)
+            }
+        )
+    }
+
+    editingSubtype?.let { subtype ->
+        NameDialog(
+            title = "修改耗材子项",
+            label = "耗材子项名称",
+            initialValue = subtype.name,
+            onDismiss = { editingSubtype = null },
+            onConfirm = { name ->
+                editingSubtype = null
+                viewModel.renameSubtype(subtype, name)
+            }
+        )
+    }
+
+    deletingSubtype?.let { subtype ->
+        DeleteDialog(
+            title = "删除耗材子项",
+            name = subtype.name,
+            usageCount = state.subtypeUsage(subtype.name),
+            usageLabel = "卷库存使用了该子项",
+            onDismiss = { deletingSubtype = null },
+            onConfirm = {
+                deletingSubtype = null
+                viewModel.deleteSubtype(subtype)
             }
         )
     }

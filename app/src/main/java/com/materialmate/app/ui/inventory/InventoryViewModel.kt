@@ -23,6 +23,7 @@ import java.math.RoundingMode
 data class InventoryGroup(
     val brandName: String,
     val typeName: String,
+    val subtypeName: String,
     val colorName: String,
     val colorHex: String,
     val unitWeightGrams: Int,
@@ -31,11 +32,16 @@ data class InventoryGroup(
     val rollCount: Int = items.size
     val remainingGrams: Int = items.sumOf { it.remainingGrams }
     val totalGrams: Int = unitWeightGrams * items.size
+
+    // 种类与子项合并展示，例如 PLA-Basic；历史库存没有子项时只显示种类
+    val typeLabel: String
+        get() = if (subtypeName.isBlank()) typeName else "$typeName-$subtypeName"
 }
 
 private data class InventoryGroupKey(
     val brandName: String,
     val typeName: String,
+    val subtypeName: String,
     val colorName: String,
     val unitWeightGrams: Int
 )
@@ -115,11 +121,12 @@ class InventoryViewModel(
             val deleted = inventoryRepository.deleteGroup(
                 brandName = group.brandName,
                 typeName = group.typeName,
+                subtypeName = group.subtypeName,
                 colorName = group.colorName,
                 unitWeightGrams = group.unitWeightGrams
             )
             postMessage(
-                "已删除 ${group.brandName} · ${group.typeName} · ${group.colorName} 共 $deleted 卷"
+                "已删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} 共 $deleted 卷"
             )
         }
     }
@@ -141,6 +148,7 @@ class InventoryViewModel(
         return items.filter { item ->
             item.brandName.contains(text, ignoreCase = true) ||
                 item.typeName.contains(text, ignoreCase = true) ||
+                item.subtypeName.contains(text, ignoreCase = true) ||
                 item.colorName.contains(text, ignoreCase = true) ||
                 item.ticketNo.contains(text, ignoreCase = true) ||
                 item.note.contains(text, ignoreCase = true)
@@ -152,6 +160,7 @@ class InventoryViewModel(
             InventoryGroupKey(
                 brandName = it.brandName,
                 typeName = it.typeName,
+                subtypeName = it.subtypeName,
                 colorName = it.colorName,
                 unitWeightGrams = it.unitWeightGrams
             )
@@ -160,6 +169,7 @@ class InventoryViewModel(
                 InventoryGroup(
                     brandName = key.brandName,
                     typeName = key.typeName,
+                    subtypeName = key.subtypeName,
                     colorName = key.colorName,
                     colorHex = groupItems.first().colorHex,
                     unitWeightGrams = key.unitWeightGrams,
@@ -170,17 +180,19 @@ class InventoryViewModel(
                 compareBy(
                     { it.brandName },
                     { it.typeName },
+                    { it.subtypeName },
                     { it.colorName },
                     { it.unitWeightGrams }
                 )
             )
 
-    // 只有品牌、种类、颜色、单卷重量全部相同，才算同一种耗材
+    // 只有品牌、种类、子项、颜色、单卷重量全部相同，才算同一种耗材
     private fun countDistinctTypes(items: List<InventoryItemEntity>): Int =
         items.distinctBy {
             InventoryGroupKey(
                 brandName = it.brandName,
                 typeName = it.typeName,
+                subtypeName = it.subtypeName,
                 colorName = it.colorName,
                 unitWeightGrams = it.unitWeightGrams
             )

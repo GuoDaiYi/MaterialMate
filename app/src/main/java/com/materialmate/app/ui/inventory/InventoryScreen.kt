@@ -103,7 +103,7 @@ fun InventoryScreen(
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "耗材品牌 / 耗材种类 / 耗材颜色 / 单号 / 备注",
+                            text = "耗材品牌 / 耗材种类 / 耗材子项 / 耗材颜色 / 单号 / 备注",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -165,7 +165,7 @@ fun InventoryScreen(
 
     adjustingItem?.let { item ->
         SpoolAmountDialog(
-            brandLine = "${item.brandName} · ${item.typeName} · ${item.colorName}",
+            brandLine = "${item.brandName} · ${item.typeLabel} · ${item.colorName}",
             colorHex = item.colorHex,
             unitWeightGrams = item.unitWeightGrams,
             initialGrams = item.remainingGrams,
@@ -184,7 +184,7 @@ fun InventoryScreen(
             title = { Text("删除整组耗材") },
             text = {
                 Text(
-                    "确定删除 ${group.brandName} · ${group.typeName} · ${group.colorName} · " +
+                    "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
                         "单卷 ${group.unitWeightGrams} g 的全部 ${group.rollCount} 卷吗？删除后不可恢复。"
                 )
             },
@@ -298,7 +298,10 @@ private fun StatCard(
 }
 
 private val InventoryGroup.storageKey: String
-    get() = "$brandName|$typeName|$colorName|$unitWeightGrams"
+    get() = "$brandName|$typeName|$subtypeName|$colorName|$unitWeightGrams"
+
+private val InventoryItemEntity.typeLabel: String
+    get() = if (subtypeName.isBlank()) typeName else "$typeName-$subtypeName"
 
 @Composable
 private fun InventoryGroupHeader(
@@ -345,7 +348,7 @@ private fun InventoryGroupHeader(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${group.brandName} · ${group.typeName}",
+                    text = "${group.brandName} · ${group.typeLabel}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -374,7 +377,7 @@ private fun InventoryGroupHeader(
                 )
             }
             Spacer(Modifier.width(4.dp))
-            // 整组删除：品牌 + 种类 + 颜色 + 单卷重量相同的一批耗材一次删掉
+            // 整组删除：品牌 + 种类 + 子项 + 颜色 + 单卷重量相同的一批耗材一次删掉
             IconButton(
                 onClick = { onDeleteGroup(group) },
                 modifier = Modifier.size(36.dp)
