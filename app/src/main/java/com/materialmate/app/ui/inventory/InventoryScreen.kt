@@ -56,9 +56,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolAmountDialog
 import com.materialmate.app.ui.components.SpoolGauge
+import com.materialmate.app.ui.components.StatusDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -72,6 +74,7 @@ fun InventoryScreen(
     var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
+    var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(state.message) {
@@ -155,6 +158,7 @@ fun InventoryScreen(
                         RollCard(
                             item = item,
                             onAdjust = { adjustingItem = it },
+                            onChangeStatus = { statusItem = it },
                             onDelete = { deletingItem = it }
                         )
                     }
@@ -174,6 +178,19 @@ fun InventoryScreen(
             onConfirm = { grams, note ->
                 viewModel.updateRoll(item, grams, note)
                 adjustingItem = null
+            }
+        )
+    }
+
+    statusItem?.let { item ->
+        StatusDialog(
+            ticketNo = item.ticketNo,
+            initialStatus = MaterialStatus.fromStorage(item.status),
+            initialReason = item.discardReason,
+            onDismiss = { statusItem = null },
+            onConfirm = { status, reason ->
+                viewModel.updateStatus(item, status, reason)
+                statusItem = null
             }
         )
     }
@@ -427,6 +444,7 @@ private fun ExpandToggleChip(expanded: Boolean) {
 private fun RollCard(
     item: InventoryItemEntity,
     onAdjust: (InventoryItemEntity) -> Unit,
+    onChangeStatus: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
     Surface(
@@ -443,7 +461,12 @@ private fun RollCard(
         )
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            RollRow(item = item, onAdjust = onAdjust, onDelete = onDelete)
+            RollRow(
+                item = item,
+                onAdjust = onAdjust,
+                onChangeStatus = onChangeStatus,
+                onDelete = onDelete
+            )
         }
     }
 }
@@ -452,9 +475,11 @@ private fun RollCard(
 private fun RollRow(
     item: InventoryItemEntity,
     onAdjust: (InventoryItemEntity) -> Unit,
+    onChangeStatus: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
     val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
+    val status = MaterialStatus.fromStorage(item.status)
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -464,6 +489,11 @@ private fun RollRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            StatusChip(
+                status = status,
+                onClick = { onChangeStatus(item) }
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -514,6 +544,15 @@ private fun RollRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (status == MaterialStatus.DISCARDED && item.discardReason.isNotBlank()) {
+                    Text(
+                        text = "废弃原因：${item.discardReason}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IconButton(onClick = { onAdjust(item) }) {
                 Icon(Icons.Outlined.Edit, contentDescription = "调整剩余量")
@@ -522,6 +561,37 @@ private fun RollRow(
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
             }
         }
+    }
+}
+
+@Composable
+private fun StatusChip(
+    status: MaterialStatus,
+    onClick: () -> Unit
+) {
+    val containerColor = when (status) {
+        MaterialStatus.IN_STOCK -> MaterialTheme.colorScheme.secondaryContainer
+        MaterialStatus.USED_UP -> MaterialTheme.colorScheme.surfaceVariant
+        MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.errorContainer
+    }
+    val contentColor = when (status) {
+        MaterialStatus.IN_STOCK -> MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialStatus.USED_UP -> MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.onErrorContainer
+    }
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        contentColor = contentColor
+    ) {
+        Text(
+            text = status.label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 

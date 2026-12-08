@@ -6,6 +6,7 @@ import com.materialmate.app.data.local.dao.InventoryDao
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
+import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.TicketNumbers
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
@@ -61,6 +62,8 @@ class InventoryRepository(
                 unitPriceCents = unitPriceCents,
                 inboundDate = displayDate,
                 note = note.trim(),
+                status = MaterialStatus.IN_STOCK.storageValue,
+                discardReason = "",
                 createdAt = timestamp + roll
             )
         }
@@ -71,8 +74,17 @@ class InventoryRepository(
         newItems.map { it.ticketNo }
     }
 
-    suspend fun updateRoll(id: String, remainingGrams: Int, note: String) {
-        inventoryDao.updateRoll(id, remainingGrams, note.trim())
+    suspend fun updateRoll(
+        id: String,
+        remainingGrams: Int,
+        note: String,
+        status: MaterialStatus
+    ) {
+        inventoryDao.updateRoll(id, remainingGrams, note.trim(), status.storageValue)
+    }
+
+    suspend fun updateStatus(id: String, status: MaterialStatus, discardReason: String) {
+        inventoryDao.updateStatus(id, status.storageValue, discardReason.trim())
     }
 
     suspend fun delete(id: String) {

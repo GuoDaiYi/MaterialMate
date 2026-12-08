@@ -16,8 +16,17 @@ interface InventoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<InventoryItemEntity>)
 
-    @Query("UPDATE inventory_item SET remainingGrams = :remainingGrams, note = :note WHERE id = :id")
-    suspend fun updateRoll(id: String, remainingGrams: Int, note: String)
+    @Query(
+        "UPDATE inventory_item SET remainingGrams = :remainingGrams, note = :note, " +
+            "status = :status WHERE id = :id"
+    )
+    suspend fun updateRoll(id: String, remainingGrams: Int, note: String, status: String)
+
+    @Query(
+        "UPDATE inventory_item SET status = :status, discardReason = :discardReason " +
+            "WHERE id = :id"
+    )
+    suspend fun updateStatus(id: String, status: String, discardReason: String)
 
     @Query("DELETE FROM inventory_item WHERE id = :id")
     suspend fun deleteById(id: String)

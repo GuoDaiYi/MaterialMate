@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.MaterialStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -103,9 +104,33 @@ class InventoryViewModel(
         note: String
     ) {
         val safeGrams = remainingGrams.coerceIn(0, item.unitWeightGrams)
+        // 废弃状态是带理由的人工终态，调整克数时保持不变；
+        // 其余状态下让状态跟随剩余量：0 g 自动记为已用尽，有剩余则回到已入库。
+        val nextStatus = when {
+            MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED ->
+                MaterialStatus.DISCARDED
+            safeGrams == 0 -> MaterialStatus.USED_UP
+            else -> MaterialStatus.IN_STOCK
+        }
         viewModelScope.launch {
-            inventoryRepository.updateRoll(item.id, safeGrams, note)
+            inventoryRepository.updateRoll(item.id, safeGrams, note, nextStatus)
             postMessage("已更新 ${item.ticketNo}")
+        }
+    }
+
+    fun updateStatus(item: InventoryItemEntity, status: MaterialStatus, reason: String) {
+        val trimmedReason = reason.trim()
+        if (status == MaterialStatus.DISCARDED && trimmedReason.isEmpty()) {
+            postMessage("请填写废弃理由")
+            return
+        }
+        viewModelScope.launch {
+            inventoryRepository.updateStatus(
+                id = item.id,
+                status = status,
+                discardReason = if (status == MaterialStatus.DISCARDED) trimmedReason else ""
+            )
+            postMessage("已将 ${item.ticketNo} 标记为${status.label}")
         }
     }
 

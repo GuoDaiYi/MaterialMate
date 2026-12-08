@@ -1,6 +1,7 @@
 package com.materialmate.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
+import com.materialmate.app.domain.MaterialStatus
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -505,4 +508,104 @@ fun SpoolAmountDialog(
             }
         }
     )
+}
+
+/**
+ * 单卷耗材状态调整窗口：三选一，选择「已废弃」时必须填写废弃理由。
+ */
+@Composable
+fun StatusDialog(
+    ticketNo: String,
+    initialStatus: MaterialStatus,
+    initialReason: String,
+    onDismiss: () -> Unit,
+    onConfirm: (status: MaterialStatus, reason: String) -> Unit
+) {
+    var selected by remember(initialStatus) { mutableStateOf(initialStatus) }
+    var reason by remember(initialReason) { mutableStateOf(initialReason) }
+    val reasonMissing = selected == MaterialStatus.DISCARDED && reason.isBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("调整耗材状态") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = ticketNo,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MaterialStatus.entries.forEach { status ->
+                    StatusOptionRow(
+                        status = status,
+                        selected = selected == status,
+                        onSelect = { selected = status }
+                    )
+                }
+                if (selected == MaterialStatus.DISCARDED) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it.take(100) },
+                        label = { Text("废弃理由（必填）") },
+                        minLines = 2,
+                        isError = reason.isBlank(),
+                        supportingText = {
+                            if (reason.isBlank()) {
+                                Text("请说明废弃原因")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(selected, reason.trim()) },
+                enabled = !reasonMissing
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StatusOptionRow(
+    status: MaterialStatus,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onSelect)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column {
+            Text(
+                text = status.label,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = status.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
