@@ -22,8 +22,8 @@ interface DictionaryDao {
     @Insert
     suspend fun insertBrand(brand: BrandEntity): Long
 
-    @Query("UPDATE brand SET name = :name WHERE id = :id")
-    suspend fun updateBrandName(id: Long, name: String)
+    @Query("UPDATE brand SET name = :name, code = :code WHERE id = :id")
+    suspend fun updateBrand(id: Long, name: String, code: String)
 
     @Query("DELETE FROM brand WHERE id = :id")
     suspend fun deleteBrand(id: Long)
@@ -33,6 +33,12 @@ interface DictionaryDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM brand WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
     suspend fun brandExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM brand WHERE LOWER(code) = LOWER(:code))")
+    suspend fun brandCodeExists(code: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM brand WHERE LOWER(code) = LOWER(:code) AND id <> :id)")
+    suspend fun brandCodeExistsExcept(code: String, id: Long): Boolean
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM brand")
     suspend fun nextBrandSortOrder(): Int
@@ -94,8 +100,8 @@ interface DictionaryDao {
     @Insert
     suspend fun insertColor(color: ColorLabelEntity): Long
 
-    @Query("UPDATE color_label SET name = :name, hex = :hex WHERE id = :id")
-    suspend fun updateColor(id: Long, name: String, hex: String)
+    @Query("UPDATE color_label SET name = :name, hex = :hex, code = :code WHERE id = :id")
+    suspend fun updateColor(id: Long, name: String, hex: String, code: String)
 
     @Query("DELETE FROM color_label WHERE id = :id")
     suspend fun deleteColor(id: Long)
@@ -105,6 +111,12 @@ interface DictionaryDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM color_label WHERE LOWER(name) = LOWER(:name) AND id <> :id)")
     suspend fun colorExistsExcept(name: String, id: Long): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM color_label WHERE LOWER(code) = LOWER(:code))")
+    suspend fun colorCodeExists(code: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM color_label WHERE LOWER(code) = LOWER(:code) AND id <> :id)")
+    suspend fun colorCodeExistsExcept(code: String, id: Long): Boolean
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM color_label")
     suspend fun nextColorSortOrder(): Int

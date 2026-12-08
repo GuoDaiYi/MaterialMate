@@ -79,17 +79,17 @@ class SettingsViewModel(
         initialValue = SettingsUiState()
     )
 
-    fun addBrand(name: String) {
+    fun addBrand(name: String, code: String) {
         viewModelScope.launch {
-            dictionaryRepository.addBrand(name)
+            dictionaryRepository.addBrand(name, code)
                 .onSuccess { postMessage("品牌已添加") }
                 .onFailure { postMessage(it.message ?: "添加失败") }
         }
     }
 
-    fun renameBrand(brand: BrandEntity, newName: String) {
+    fun renameBrand(brand: BrandEntity, newName: String, code: String) {
         viewModelScope.launch {
-            dictionaryRepository.renameBrand(brand.id, brand.name, newName)
+            dictionaryRepository.renameBrand(brand.id, brand.name, newName, code)
                 .onSuccess { postMessage("品牌已更新") }
                 .onFailure { postMessage(it.message ?: "更新失败") }
         }
@@ -148,17 +148,17 @@ class SettingsViewModel(
         }
     }
 
-    fun addColor(name: String, hex: String) {
+    fun addColor(name: String, hex: String, code: String) {
         viewModelScope.launch {
-            dictionaryRepository.addColor(name, hex)
+            dictionaryRepository.addColor(name, hex, code)
                 .onSuccess { postMessage("颜色已添加") }
                 .onFailure { postMessage(it.message ?: "添加失败") }
         }
     }
 
-    fun renameColor(color: ColorLabelEntity, name: String, hex: String) {
+    fun renameColor(color: ColorLabelEntity, name: String, hex: String, code: String) {
         viewModelScope.launch {
-            dictionaryRepository.renameColor(color.id, color.name, name, hex)
+            dictionaryRepository.renameColor(color.id, color.name, name, hex, code)
                 .onSuccess { postMessage("颜色已更新") }
                 .onFailure { postMessage(it.message ?: "更新失败") }
         }

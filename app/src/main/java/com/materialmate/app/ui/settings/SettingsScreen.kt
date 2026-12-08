@@ -47,6 +47,7 @@ import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.ui.components.BrandDialog
 import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.NameDialog
@@ -104,6 +105,7 @@ fun SettingsScreen(
                     }
                     DictionaryRow(
                         name = brand.name,
+                        code = brand.code,
                         onEdit = { editingBrand = brand },
                         onDelete = { deletingBrand = brand }
                     )
@@ -150,6 +152,7 @@ fun SettingsScreen(
                     DictionaryRow(
                         name = color.name,
                         hex = color.hex,
+                        code = color.code,
                         onEdit = { editingColor = color },
                         onDelete = { deletingColor = color }
                     )
@@ -159,26 +162,31 @@ fun SettingsScreen(
     }
 
     if (addingBrand) {
-        NameDialog(
+        BrandDialog(
             title = "新增耗材品牌",
-            label = "耗材品牌名称",
+            codesInUse = state.brands.map { it.code }.filter { it.isNotBlank() }.toSet(),
             onDismiss = { addingBrand = false },
-            onConfirm = { name ->
+            onConfirm = { name, code ->
                 addingBrand = false
-                viewModel.addBrand(name)
+                viewModel.addBrand(name, code)
             }
         )
     }
 
     editingBrand?.let { brand ->
-        NameDialog(
+        BrandDialog(
             title = "修改耗材品牌",
-            label = "耗材品牌名称",
-            initialValue = brand.name,
+            initialName = brand.name,
+            initialCode = brand.code,
+            codesInUse = state.brands
+                .filter { it.id != brand.id }
+                .map { it.code }
+                .filter { it.isNotBlank() }
+                .toSet(),
             onDismiss = { editingBrand = null },
-            onConfirm = { name ->
+            onConfirm = { name, code ->
                 editingBrand = null
-                viewModel.renameBrand(brand, name)
+                viewModel.renameBrand(brand, name, code)
             }
         )
     }
@@ -278,10 +286,11 @@ fun SettingsScreen(
     if (addingColor) {
         ColorDialog(
             title = "新增耗材颜色",
+            codesInUse = state.colors.map { it.code }.filter { it.isNotBlank() }.toSet(),
             onDismiss = { addingColor = false },
-            onConfirm = { name, hex ->
+            onConfirm = { name, hex, code ->
                 addingColor = false
-                viewModel.addColor(name, hex)
+                viewModel.addColor(name, hex, code)
             }
         )
     }
@@ -291,10 +300,16 @@ fun SettingsScreen(
             title = "修改耗材颜色",
             initialName = color.name,
             initialHex = color.hex,
+            initialCode = color.code,
+            codesInUse = state.colors
+                .filter { it.id != color.id }
+                .map { it.code }
+                .filter { it.isNotBlank() }
+                .toSet(),
             onDismiss = { editingColor = null },
-            onConfirm = { name, hex ->
+            onConfirm = { name, hex, code ->
                 editingColor = null
-                viewModel.renameColor(color, name, hex)
+                viewModel.renameColor(color, name, hex, code)
             }
         )
     }
@@ -360,7 +375,8 @@ private fun DictionaryRow(
     name: String,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    hex: String? = null
+    hex: String? = null,
+    code: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -379,6 +395,15 @@ private fun DictionaryRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        if (!code.isNullOrBlank()) {
+            Text(
+                text = code,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
         IconButton(onClick = onEdit) {
             Icon(Icons.Outlined.Edit, contentDescription = "修改")
         }

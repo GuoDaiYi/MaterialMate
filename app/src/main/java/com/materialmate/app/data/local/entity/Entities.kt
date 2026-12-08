@@ -25,6 +25,7 @@ data class InventoryItemEntity(
 data class BrandEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
+    @ColumnInfo(defaultValue = "") val code: String = "",
     val sortOrder: Int
 )
 
@@ -47,6 +48,7 @@ data class ColorLabelEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val hex: String,
+    @ColumnInfo(defaultValue = "") val code: String = "",
     val sortOrder: Int
 )
 

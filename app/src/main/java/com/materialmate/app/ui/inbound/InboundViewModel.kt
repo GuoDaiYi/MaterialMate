@@ -36,9 +36,11 @@ enum class PriceField { UNIT, TOTAL }
 
 data class ConfirmPayload(
     val brandName: String,
+    val brandCode: String,
     val typeName: String,
     val subtypeName: String,
     val colorName: String,
+    val colorCode: String,
     val colorHex: String,
     val unitWeightGrams: Int,
     val rolls: Int,
@@ -243,9 +245,11 @@ class InboundViewModel(
             it.copy(
                 confirmPayload = ConfirmPayload(
                     brandName = brand.name,
+                    brandCode = brand.code,
                     typeName = type.name,
                     subtypeName = current.selectedSubtype?.name.orEmpty(),
                     colorName = color.name,
+                    colorCode = color.code,
                     colorHex = color.hex,
                     unitWeightGrams = weight.grams,
                     rolls = rolls,
@@ -268,9 +272,11 @@ class InboundViewModel(
         viewModelScope.launch {
             inventoryRepository.addBatch(
                 brandName = payload.brandName,
+                brandCode = payload.brandCode,
                 typeName = payload.typeName,
                 subtypeName = payload.subtypeName,
                 colorName = payload.colorName,
+                colorCode = payload.colorCode,
                 colorHex = payload.colorHex,
                 unitWeightGrams = payload.unitWeightGrams,
                 rollCount = payload.rolls,

@@ -35,6 +35,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import com.materialmate.app.domain.BrandCodes
+import com.materialmate.app.domain.ColorCodes
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -81,16 +83,94 @@ fun NameDialog(
 }
 
 @Composable
+fun BrandDialog(
+    title: String,
+    initialName: String = "",
+    initialCode: String = "",
+    codesInUse: Set<String> = emptySet(),
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, code: String) -> Unit
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var code by remember(initialCode) { mutableStateOf(initialCode) }
+    val suggestedCode = BrandCodes.of(name)
+    val codeTrimmed = code.trim()
+    val codeMissing = codeTrimmed.isEmpty()
+    val codeTaken = !codeMissing && codesInUse.any { it.equals(codeTrimmed, ignoreCase = true) }
+    val isBlank = name.isBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(30) },
+                    label = { Text("耗材品牌名称") },
+                    singleLine = true,
+                    isError = isBlank,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { input ->
+                        code = input.filter { it in 'A'..'Z' || it in 'a'..'z' }.take(3)
+                    },
+                    label = { Text("字母标识（必填）") },
+                    placeholder = { Text(suggestedCode) },
+                    singleLine = true,
+                    isError = codeTaken,
+                    supportingText = {
+                        Text(
+                            when {
+                                codeTaken -> "该标识已被其他品牌使用"
+                                codeMissing -> "不能留空：请填 1–3 个英文字母，可参考 $suggestedCode"
+                                else -> "用于入库单号"
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim(), codeTrimmed) },
+                enabled = !isBlank && !codeMissing && !codeTaken
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
 fun ColorDialog(
     title: String,
     initialName: String = "",
     initialHex: String = "#FF00696D",
+    initialCode: String = "",
+    codesInUse: Set<String> = emptySet(),
     confirmText: String = "保存",
     onDismiss: () -> Unit,
-    onConfirm: (name: String, hex: String) -> Unit
+    onConfirm: (name: String, hex: String, code: String) -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var hex by remember(initialHex) { mutableStateOf(initialHex) }
+    var code by remember(initialCode) { mutableStateOf(initialCode) }
+    val suggestedCode = ColorCodes.of(name)
+    val codeTrimmed = code.trim()
+    val codeMissing = codeTrimmed.isEmpty()
+    val codeTaken = !codeMissing && codesInUse.any { it.equals(codeTrimmed, ignoreCase = true) }
     val isBlank = name.isBlank()
 
     AlertDialog(
@@ -111,6 +191,26 @@ fun ColorDialog(
                     isError = isBlank,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { input ->
+                        code = input.filter { it in 'A'..'Z' || it in 'a'..'z' }.take(3)
+                    },
+                    label = { Text("字母标识（必填）") },
+                    placeholder = { Text(suggestedCode) },
+                    singleLine = true,
+                    isError = codeTaken,
+                    supportingText = {
+                        Text(
+                            when {
+                                codeTaken -> "该标识已被其他颜色使用"
+                                codeMissing -> "不能留空：请填 1–3 个英文字母，可参考 $suggestedCode"
+                                else -> "用于入库单号，建议 2 个字母（IEC 60757）"
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 HsvColorPicker(hex = hex, onHexChange = { hex = it })
                 OutlinedTextField(
                     value = hex,
@@ -128,8 +228,8 @@ fun ColorDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(name.trim(), hex) },
-                enabled = !isBlank
+                onClick = { onConfirm(name.trim(), hex, codeTrimmed) },
+                enabled = !isBlank && !codeMissing && !codeTaken
             ) {
                 Text(confirmText)
             }

@@ -14,6 +14,8 @@ import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.domain.BrandCodes
+import com.materialmate.app.domain.ColorCodes
 
 @Database(
     entities = [
@@ -24,7 +26,7 @@ import com.materialmate.app.data.local.entity.WeightPresetEntity
         ColorLabelEntity::class,
         WeightPresetEntity::class
     ],
-    version = 2,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -55,9 +57,57 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 颜色字典新增「字母标识」，用于入库单号；历史颜色按名称自动回填
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `color_label` ADD COLUMN `code` TEXT NOT NULL DEFAULT ''"
+                )
+                db.query("SELECT `id`, `name` FROM `color_label`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        db.execSQL(
+                            "UPDATE `color_label` SET `code` = ? WHERE `id` = ?",
+                            arrayOf(ColorCodes.of(cursor.getString(1)), cursor.getLong(0))
+                        )
+                    }
+                }
+            }
+        }
+
+        // 颜色代号由自定的三字母改为 IEC 60757 / GB/T 13534 两字母代号
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.query("SELECT `id`, `name` FROM `color_label`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        db.execSQL(
+                            "UPDATE `color_label` SET `code` = ? WHERE `id` = ?",
+                            arrayOf(ColorCodes.of(cursor.getString(1)), cursor.getLong(0))
+                        )
+                    }
+                }
+            }
+        }
+
+        // 品牌字典新增「字母标识」，用于入库单号；历史品牌按名称自动回填
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `brand` ADD COLUMN `code` TEXT NOT NULL DEFAULT ''"
+                )
+                db.query("SELECT `id`, `name` FROM `brand`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        db.execSQL(
+                            "UPDATE `brand` SET `code` = ? WHERE `id` = ?",
+                            arrayOf(BrandCodes.of(cursor.getString(1)), cursor.getLong(0))
+                        )
+                    }
+                }
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
@@ -72,8 +122,8 @@ internal object SeedData {
 
     val statements: List<String> = listOf(
         """
-        INSERT INTO `brand` (`name`, `sortOrder`) VALUES
-        ('拓竹', 0), ('三绿', 1), ('GEEK', 2), ('爱乐酷', 3)
+        INSERT INTO `brand` (`name`, `code`, `sortOrder`) VALUES
+        ('拓竹', 'BAM', 0), ('三绿', 'SUN', 1), ('GEEK', 'GEK', 2), ('爱乐酷', 'ELE', 3)
         """.trimIndent(),
         """
         INSERT INTO `material_type` (`name`, `sortOrder`) VALUES
@@ -84,22 +134,22 @@ internal object SeedData {
         ('Basic', 0), ('Silk', 1)
         """.trimIndent(),
         """
-        INSERT INTO `color_label` (`name`, `hex`, `sortOrder`) VALUES
-        ('白', '#FFFFFF', 0),
-        ('黑', '#1E1E1E', 1),
-        ('透明', '#00FFFFFF', 2),
-        ('金', '#D4AF37', 3),
-        ('银', '#B8C0C8', 4),
-        ('蓝', '#2F6FED', 5),
-        ('灰', '#9AA0A6', 6),
-        ('红', '#E53935', 7),
-        ('绿', '#43A047', 8),
-        ('橙', '#FB8C00', 9),
-        ('黄', '#FDD835', 10),
-        ('紫', '#8E24AA', 11),
-        ('粉', '#F06292', 12),
-        ('青', '#26C6DA', 13),
-        ('棕', '#8D6E63', 14)
+        INSERT INTO `color_label` (`name`, `hex`, `code`, `sortOrder`) VALUES
+        ('白', '#FFFFFF', 'WH', 0),
+        ('黑', '#1E1E1E', 'BK', 1),
+        ('透明', '#00FFFFFF', 'CL', 2),
+        ('金', '#D4AF37', 'GD', 3),
+        ('银', '#B8C0C8', 'SR', 4),
+        ('蓝', '#2F6FED', 'BU', 5),
+        ('灰', '#9AA0A6', 'GY', 6),
+        ('红', '#E53935', 'RD', 7),
+        ('绿', '#43A047', 'GN', 8),
+        ('橙', '#FB8C00', 'OG', 9),
+        ('黄', '#FDD835', 'YE', 10),
+        ('紫', '#8E24AA', 'VT', 11),
+        ('粉', '#F06292', 'PK', 12),
+        ('青', '#26C6DA', 'TQ', 13),
+        ('棕', '#8D6E63', 'BN', 14)
         """.trimIndent(),
         """
         INSERT INTO `weight_preset` (`grams`, `sortOrder`) VALUES

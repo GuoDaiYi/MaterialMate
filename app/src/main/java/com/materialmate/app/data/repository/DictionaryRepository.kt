@@ -24,18 +24,33 @@ class DictionaryRepository(
     val colors: Flow<List<ColorLabelEntity>> = dictionaryDao.observeColors()
     val weights: Flow<List<WeightPresetEntity>> = dictionaryDao.observeWeights()
 
-    suspend fun addBrand(rawName: String): Result<Unit> = runCatching {
+    suspend fun addBrand(rawName: String, rawCode: String): Result<Unit> = runCatching {
         val name = validateName(rawName, "品牌")
+        val code = normalizeBrandCode(rawCode)
         require(!dictionaryDao.brandExists(name)) { "品牌「$name」已存在" }
-        dictionaryDao.insertBrand(BrandEntity(name = name, sortOrder = dictionaryDao.nextBrandSortOrder()))
+        require(!dictionaryDao.brandCodeExists(code)) { "品牌标识「$code」已被使用" }
+        dictionaryDao.insertBrand(
+            BrandEntity(
+                name = name,
+                code = code,
+                sortOrder = dictionaryDao.nextBrandSortOrder()
+            )
+        )
         Unit
     }
 
-    suspend fun renameBrand(id: Long, oldName: String, rawName: String): Result<Unit> = runCatching {
+    suspend fun renameBrand(
+        id: Long,
+        oldName: String,
+        rawName: String,
+        rawCode: String
+    ): Result<Unit> = runCatching {
         val name = validateName(rawName, "品牌")
+        val code = normalizeBrandCode(rawCode)
         require(!dictionaryDao.brandExistsExcept(name, id)) { "品牌「$name」已存在" }
+        require(!dictionaryDao.brandCodeExistsExcept(code, id)) { "品牌标识「$code」已被使用" }
         database.withTransaction {
-            dictionaryDao.updateBrandName(id, name)
+            dictionaryDao.updateBrand(id, name, code)
             if (name != oldName) {
                 inventoryDao.renameBrand(oldName, name)
             }
@@ -96,12 +111,19 @@ class DictionaryRepository(
         dictionaryDao.deleteSubtype(id)
     }
 
-    suspend fun addColor(rawName: String, rawHex: String): Result<Unit> = runCatching {
+    suspend fun addColor(rawName: String, rawHex: String, rawCode: String): Result<Unit> = runCatching {
         val name = validateName(rawName, "颜色")
         val hex = normalizeHex(rawHex)
+        val code = normalizeColorCode(rawCode)
         require(!dictionaryDao.colorExists(name)) { "颜色「$name」已存在" }
+        require(!dictionaryDao.colorCodeExists(code)) { "颜色标识「$code」已被使用" }
         dictionaryDao.insertColor(
-            ColorLabelEntity(name = name, hex = hex, sortOrder = dictionaryDao.nextColorSortOrder())
+            ColorLabelEntity(
+                name = name,
+                hex = hex,
+                code = code,
+                sortOrder = dictionaryDao.nextColorSortOrder()
+            )
         )
         Unit
     }
@@ -110,13 +132,16 @@ class DictionaryRepository(
         id: Long,
         oldName: String,
         rawName: String,
-        rawHex: String
+        rawHex: String,
+        rawCode: String
     ): Result<Unit> = runCatching {
         val name = validateName(rawName, "颜色")
         val hex = normalizeHex(rawHex)
+        val code = normalizeColorCode(rawCode)
         require(!dictionaryDao.colorExistsExcept(name, id)) { "颜色「$name」已存在" }
+        require(!dictionaryDao.colorCodeExistsExcept(code, id)) { "颜色标识「$code」已被使用" }
         database.withTransaction {
-            dictionaryDao.updateColor(id, name, hex)
+            dictionaryDao.updateColor(id, name, hex, code)
             inventoryDao.renameColor(oldName, name, hex)
         }
     }
@@ -152,5 +177,21 @@ class DictionaryRepository(
         val hex = rawHex.trim().uppercase()
         require(Regex("^#([0-9A-F]{6}|[0-9A-F]{8})$").matches(hex)) { "颜色值格式不正确" }
         return hex
+    }
+
+    // 品牌标识用于入库单号，必填且限定 1–3 个英文字母
+    private fun normalizeBrandCode(rawCode: String): String {
+        val code = rawCode.trim()
+        require(code.isNotEmpty()) { "请输入品牌标识" }
+        require(Regex("^[A-Za-z]{1,3}$").matches(code)) { "品牌标识需为 1–3 个英文字母" }
+        return code
+    }
+
+    // 颜色标识用于入库单号，必填且限定 1–3 个英文字母
+    private fun normalizeColorCode(rawCode: String): String {
+        val code = rawCode.trim()
+        require(code.isNotEmpty()) { "请输入颜色标识" }
+        require(Regex("^[A-Za-z]{1,3}$").matches(code)) { "颜色标识需为 1–3 个英文字母" }
+        return code
     }
 }
