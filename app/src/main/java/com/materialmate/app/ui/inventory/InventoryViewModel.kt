@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -70,8 +71,15 @@ class InventoryViewModel(
     private val query = MutableStateFlow("")
     private val message = MutableStateFlow<String?>(null)
 
+    /**
+     * 库存观察流异常（例如 SQLite 异常）不能逃逸 stateIn(viewModelScope) 杀掉整个进程，
+     * 这里降级为空列表并提示用户。
+     */
     val state: StateFlow<InventoryUiState> = combine(
-        inventoryRepository.items,
+        inventoryRepository.items.catch { error ->
+            postMessage("读取库存失败：${error.message ?: "数据库异常"}")
+            emit(emptyList())
+        },
         query,
         message
     ) { items, searchQuery, currentMessage ->

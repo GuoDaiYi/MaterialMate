@@ -18,6 +18,7 @@ import com.materialmate.app.domain.PriceMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -139,7 +140,13 @@ class InboundViewModel(
                 dictionaryRepository.weights
             ) { brands, types, subtypes, colors, weights ->
                 Dictionaries(brands, types, subtypes, colors, weights)
-            }.collect { dictionaries ->
+            }
+                // 字典观察流异常不能杀掉整个进程，降级为空字典并提示用户
+                .catch { error ->
+                    postMessage("读取字典失败：${error.message ?: "数据库异常"}")
+                    emit(Dictionaries())
+                }
+                .collect { dictionaries ->
                 _state.update { current ->
                     current.copy(
                         dictionaries = dictionaries,

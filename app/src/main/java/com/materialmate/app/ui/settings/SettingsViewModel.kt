@@ -13,9 +13,11 @@ import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -51,18 +53,33 @@ class SettingsViewModel(
 
     private val message = MutableStateFlow<String?>(null)
 
-    private val dictionarySnapshot = combine(
+    /**
+     * 设置页同时订阅品牌 / 种类 / 子项 / 颜色 / 库存共 5 个数据库流，
+     * 是全应用流图最复杂的一页。任何一条观察流抛出异常（例如 SQLite 异常），
+     * 异常都会逃逸 stateIn(viewModelScope) 并杀掉整个进程，
+     * 因此这里统一做上游异常兜底：降级为空数据并提示用户，而不是让应用崩溃。
+     */
+    private val dictionarySnapshot: Flow<DictionarySnapshot> = combine(
         dictionaryRepository.brands,
         dictionaryRepository.types,
         dictionaryRepository.subtypes,
         dictionaryRepository.colors
     ) { brands, types, subtypes, colors ->
         DictionarySnapshot(brands, types, subtypes, colors)
+    }.catch { error ->
+        postMessage("读取字典失败：${error.message ?: "数据库异常"}")
+        emit(DictionarySnapshot(emptyList(), emptyList(), emptyList(), emptyList()))
     }
+
+    private val inventoryItems: Flow<List<InventoryItemEntity>> = inventoryRepository.items
+        .catch { error ->
+            postMessage("读取库存失败：${error.message ?: "数据库异常"}")
+            emit(emptyList())
+        }
 
     val state: StateFlow<SettingsUiState> = combine(
         dictionarySnapshot,
-        inventoryRepository.items,
+        inventoryItems,
         message
     ) { dictionaries, items, currentMessage ->
         SettingsUiState(
