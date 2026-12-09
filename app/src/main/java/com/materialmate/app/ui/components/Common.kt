@@ -20,7 +20,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -93,7 +92,8 @@ fun ColorSwatch(
 }
 
 /**
- * 耗材圆盘：黑色线材弧按剩余比例顺时针填充，盘面上固定三个点阵观察窗。
+ * 耗材圆盘：六个带筋条的观察窗 + 轴孔 + 细外圈，剩余量由筋条染色表达
+ * （从正上方开始顺时针，剩余部分筋条取线材色，已用掉部分筋条保持中性灰）。
  */
 @Composable
 fun SpoolGauge(
@@ -112,7 +112,7 @@ fun SpoolGauge(
             // 深色主题下过暗的线材提亮，避免和深色盘面糊在一起
             isDark && base.luminance() < 0.12f -> lerp(base, scheme.onSurface, 0.35f)
             // 浅色主题下过亮的线材压暗，保证在浅色盘面上可见
-            base.luminance() > 0.8f -> lerp(base, contrastColor, 0.5f)
+            base.luminance() > 0.8f -> lerp(base, contrastColor, 0.62f)
             else -> base
         }
     }
@@ -124,10 +124,11 @@ fun SpoolGauge(
         lerp(scheme.surface, scheme.surfaceVariant, 0.3f)
     }
     val windowOutline = scheme.outline.copy(alpha = if (isDark) 0.7f else 0.55f)
-    val dotColor = if (isDark) {
-        scheme.onSurfaceVariant.copy(alpha = 0.45f)
+    // 未剩余部分的筋条略压淡，与染色的剩余部分拉开明度差（白色线材染色后偏灰，靠明度差才读得出）
+    val ribColor = if (isDark) {
+        scheme.onSurfaceVariant.copy(alpha = 0.42f)
     } else {
-        scheme.outline.copy(alpha = 0.6f)
+        scheme.outline.copy(alpha = 0.55f)
     }
     val hubColor = scheme.surface
     val holeColor = scheme.surfaceVariant
@@ -136,40 +137,60 @@ fun SpoolGauge(
     Spacer(
         modifier = modifier
             .size(size)
-            // 料盘几何（三个观察窗路径、点阵坐标与半径）只与尺寸有关，
-            // 用 drawWithCache 缓存，滚动时不再每帧重建 Path 与点阵列表。
+            // 料盘几何（六个观察窗路径、筋条路径与半径）只与尺寸、剩余量有关，
+            // 用 drawWithCache 缓存，滚动时不重复构建 Path。
             .drawWithCache {
                 val dimension = this.size.minDimension
                 val center = Offset(dimension / 2f, dimension / 2f)
                 fun radius(value: Float) = dimension * value / 100f
 
-                // 三个点阵观察窗，120° 等分；窗中心不再画定位点
-                val windows = listOf(60f, 180f, 300f).map { windowCenter ->
+                // 六个观察窗沿 60° 等分排布，每个窗 44°、窗间留 16°，内外缘与四角均做圆角
+                val windowSweep = 44f
+                val ribInset = 5f
+                val windows = List(6) { index ->
                     buildWindowPath(
                         center = center,
-                        outerRadius = radius(36f),
-                        innerRadius = radius(18.5f),
-                        startAngleFromTop = windowCenter - 32f,
-                        sweep = 64f
+                        outerRadius = radius(40.2f),
+                        innerRadius = radius(19.3f),
+                        startAngleFromTop = index * 60f - windowSweep / 2f,
+                        sweep = windowSweep,
+                        cornerRadius = radius(1.4f)
                     )
                 }
-                val spacing = max(2.5f, dimension * 0.055f)
-                val dotRadius = max(0.6f, dimension * 0.009f)
-                // 点阵位置与半径保持不变，只是把逐个 drawCircle 合并为一次 drawPoints：
-                // 圆头 + 线宽 = 2×半径 画出的圆与原 drawCircle 完全等价，但绘制调用从上百次降到 1 次。
-                val windowDots = windows.map { window ->
-                    val bounds = window.getBounds()
-                    val points = ArrayList<Offset>(96)
-                    var y = bounds.top + spacing / 2f
-                    while (y < bounds.bottom) {
-                        var x = bounds.left + spacing / 2f
-                        while (x < bounds.right) {
-                            points.add(Offset(x, y))
-                            x += spacing
-                        }
-                        y += spacing
+
+                // 窗内四条同心筋条合成一条 Path，中性灰底稿只画一次
+                val ribRadii = listOf(22.8f, 27.6f, 32.4f, 37.2f).map(::radius)
+                val ribRects = ribRadii.map { r ->
+                    Rect(center.x - r, center.y - r, center.x + r, center.y + r)
+                }
+                val ribPath = Path()
+                for (index in 0 until 6) {
+                    val start = index * 60f - windowSweep / 2f + ribInset
+                    ribRects.forEach { rect ->
+                        ribPath.addArc(rect, start - 90f, windowSweep - ribInset * 2f)
                     }
-                    points
+                }
+
+                // 剩余量扇区：从正上方顺时针增长，用于把「未剩余」的筋条裁回中性灰
+                val fillSlice = if (safePercent in 1..99) {
+                    val sliceRadius = radius(41f)
+                    Path().apply {
+                        moveTo(center.x, center.y)
+                        arcTo(
+                            Rect(
+                                center.x - sliceRadius,
+                                center.y - sliceRadius,
+                                center.x + sliceRadius,
+                                center.y + sliceRadius
+                            ),
+                            -90f,
+                            360f * safePercent / 100f,
+                            false
+                        )
+                        close()
+                    }
+                } else {
+                    null
                 }
 
                 onDrawBehind {
@@ -180,42 +201,39 @@ fun SpoolGauge(
                         center = center
                     )
 
-                    // 黑色线材弧：从正上方开始顺时针增长
+                    // 观察窗底 + 中性灰筋条
+                    for (window in windows) {
+                        drawPath(window, color = windowBase)
+                    }
+                    drawPath(
+                        path = ribPath,
+                        color = ribColor,
+                        style = Stroke(
+                            width = max(radius(1.05f), 0.62f),
+                            cap = StrokeCap.Round
+                        )
+                    )
+
+                    // 剩余部分的筋条染成线材色；未剩余部分保持中性灰
+                    val filledRibStroke = Stroke(
+                        width = max(radius(1.75f), 0.92f),
+                        cap = StrokeCap.Round
+                    )
                     if (safePercent >= 100) {
-                        drawCircle(
-                            color = filamentColor,
-                            radius = radius(28.75f),
-                            center = center,
-                            style = Stroke(width = radius(29.5f))
-                        )
-                    } else if (safePercent > 0) {
-                        drawArc(
-                            color = filamentColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f * safePercent / 100f,
-                            useCenter = false,
-                            topLeft = Offset(center.x - radius(28.75f), center.y - radius(28.75f)),
-                            size = Size(radius(28.75f) * 2f, radius(28.75f) * 2f),
-                            style = Stroke(width = radius(29.5f), cap = StrokeCap.Butt)
-                        )
+                        drawPath(ribPath, color = filamentColor, style = filledRibStroke)
+                    } else if (fillSlice != null) {
+                        clipPath(fillSlice) {
+                            drawPath(ribPath, color = filamentColor, style = filledRibStroke)
+                        }
                     }
 
-                    windows.forEachIndexed { index, window ->
-                        drawPath(window, color = windowBase)
-                        clipPath(window) {
-                            drawPoints(
-                                points = windowDots[index],
-                                pointMode = PointMode.Points,
-                                color = dotColor,
-                                strokeWidth = dotRadius * 2f,
-                                cap = StrokeCap.Round
-                            )
-                        }
+                    // 窗框
+                    for (window in windows) {
                         drawPath(
                             path = window,
                             color = windowOutline,
                             style = Stroke(
-                                width = max(radius(1.4f), 0.8f),
+                                width = max(radius(1.31f), 0.72f),
                                 join = StrokeJoin.Round
                             )
                         )
@@ -254,7 +272,8 @@ private fun buildWindowPath(
     outerRadius: Float,
     innerRadius: Float,
     startAngleFromTop: Float,
-    sweep: Float
+    sweep: Float,
+    cornerRadius: Float
 ): Path {
     fun point(radius: Float, angleFromTop: Float): Offset {
         val radians = Math.toRadians(angleFromTop.toDouble())
@@ -264,7 +283,6 @@ private fun buildWindowPath(
         )
     }
 
-    val startAngle = startAngleFromTop - 90f
     val outerRect = Rect(
         left = center.x - outerRadius,
         top = center.y - outerRadius,
@@ -277,14 +295,40 @@ private fun buildWindowPath(
         right = center.x + innerRadius,
         bottom = center.y + innerRadius
     )
+    // 把圆角长度换算成角度，四个角在视觉上保持一致
+    val outerInset = Math.toDegrees((cornerRadius / outerRadius).toDouble()).toFloat()
+    val innerInset = Math.toDegrees((cornerRadius / innerRadius).toDouble()).toFloat()
+    val start = startAngleFromTop
+    val end = startAngleFromTop + sweep
+    val outerSweep = sweep - outerInset * 2f
+    val innerSweep = sweep - innerInset * 2f
 
     return Path().apply {
-        val outerStart = point(outerRadius, startAngleFromTop)
+        val outerStart = point(outerRadius, start + outerInset)
         moveTo(outerStart.x, outerStart.y)
-        arcTo(outerRect, startAngle, sweep, false)
-        val innerEnd = point(innerRadius, startAngleFromTop + sweep)
-        lineTo(innerEnd.x, innerEnd.y)
-        arcTo(innerRect, startAngle + sweep, -sweep, false)
+        arcTo(outerRect, start + outerInset - 90f, outerSweep, false)
+
+        // 外缘终点角上的圆角 → 沿半径向内
+        val outerCorner = point(outerRadius, end)
+        val outerCornerIn = point(outerRadius - cornerRadius, end)
+        quadraticTo(outerCorner.x, outerCorner.y, outerCornerIn.x, outerCornerIn.y)
+        val innerTop = point(innerRadius + cornerRadius, end)
+        lineTo(innerTop.x, innerTop.y)
+
+        // 内缘终点角上的圆角 → 沿内弧逆时针回到起点侧
+        val innerCorner = point(innerRadius, end)
+        val innerCornerIn = point(innerRadius, end - innerInset)
+        quadraticTo(innerCorner.x, innerCorner.y, innerCornerIn.x, innerCornerIn.y)
+        arcTo(innerRect, end - innerInset - 90f, -innerSweep, false)
+
+        val innerStartCorner = point(innerRadius, start)
+        val innerStartIn = point(innerRadius + cornerRadius, start)
+        quadraticTo(innerStartCorner.x, innerStartCorner.y, innerStartIn.x, innerStartIn.y)
+        val outerStartIn = point(outerRadius - cornerRadius, start)
+        lineTo(outerStartIn.x, outerStartIn.y)
+
+        val outerStartCorner = point(outerRadius, start)
+        quadraticTo(outerStartCorner.x, outerStartCorner.y, outerStart.x, outerStart.y)
         close()
     }
 }
