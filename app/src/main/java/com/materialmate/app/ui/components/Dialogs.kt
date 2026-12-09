@@ -246,60 +246,6 @@ fun ColorDialog(
 }
 
 @Composable
-fun WeightDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var value by remember { mutableStateOf("") }
-    val isValid = value.trim().toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("新增重量") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { input ->
-                        val filtered = input.filter { it.isDigit() || it == '.' }.take(10)
-                        val dot = filtered.indexOf('.')
-                        value = if (dot >= 0) {
-                            filtered.substring(0, dot + 1) +
-                                filtered.substring(dot + 1).filter { it.isDigit() }.take(3)
-                        } else {
-                            filtered
-                        }
-                    },
-                    label = { Text("重量（kg）") },
-                    singleLine = true,
-                    isError = value.isNotBlank() && !isValid,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "按 kg 填写，例如 0.75，最多三位小数",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(value.trim()) },
-                enabled = isValid
-            ) {
-                Text("添加")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
 fun HsvColorPicker(
     hex: String,
     onHexChange: (String) -> Unit,

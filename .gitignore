@@ -34,6 +34,12 @@ Thumbs.db
 # IDE 插件临时产物
 .trae-html-share-packages/
 
+# Kotlin 编译守护进程缓存（含会话与错误日志）
+.kotlin/
+
+# 本地 AI 工作记忆（内部笔记，禁止上传）
+.workbuddy/
+
 # 日志
 *.log
 
