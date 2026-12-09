@@ -23,10 +23,15 @@ interface InventoryDao {
     suspend fun updateRoll(id: String, remainingGrams: Int, note: String, status: String)
 
     @Query(
-        "UPDATE inventory_item SET status = :status, discardReason = :discardReason " +
-            "WHERE id = :id"
+        "UPDATE inventory_item SET status = :status, discardReason = :discardReason, " +
+            "remainingGrams = :remainingGrams WHERE id = :id"
     )
-    suspend fun updateStatus(id: String, status: String, discardReason: String)
+    suspend fun updateStatus(
+        id: String,
+        status: String,
+        discardReason: String,
+        remainingGrams: Int
+    )
 
     @Query("DELETE FROM inventory_item WHERE id = :id")
     suspend fun deleteById(id: String)

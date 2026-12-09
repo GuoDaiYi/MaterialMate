@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -131,108 +133,120 @@ fun SpoolGauge(
     val holeColor = scheme.surfaceVariant
     val hubOutline = scheme.outline.copy(alpha = 0.8f)
 
-    Canvas(modifier = modifier.size(size)) {
-        val dimension = this.size.minDimension
-        val center = Offset(dimension / 2f, dimension / 2f)
-        fun radius(value: Float) = dimension * value / 100f
+    Spacer(
+        modifier = modifier
+            .size(size)
+            // 料盘几何（三个观察窗路径、点阵坐标与半径）只与尺寸有关，
+            // 用 drawWithCache 缓存，滚动时不再每帧重建 Path 与点阵列表。
+            .drawWithCache {
+                val dimension = this.size.minDimension
+                val center = Offset(dimension / 2f, dimension / 2f)
+                fun radius(value: Float) = dimension * value / 100f
 
-        // 盘面
-        drawCircle(
-            color = faceColor,
-            radius = radius(45.5f),
-            center = center
-        )
-
-        // 黑色线材弧：从正上方开始顺时针增长
-        if (safePercent >= 100) {
-            drawCircle(
-                color = filamentColor,
-                radius = radius(28.75f),
-                center = center,
-                style = Stroke(width = radius(29.5f))
-            )
-        } else if (safePercent > 0) {
-            drawArc(
-                color = filamentColor,
-                startAngle = -90f,
-                sweepAngle = 360f * safePercent / 100f,
-                useCenter = false,
-                topLeft = Offset(center.x - radius(28.75f), center.y - radius(28.75f)),
-                size = Size(radius(28.75f) * 2f, radius(28.75f) * 2f),
-                style = Stroke(width = radius(29.5f), cap = StrokeCap.Butt)
-            )
-        }
-
-        // 三个点阵观察窗，120° 等分；窗中心不再画定位点
-        val windowPaths = listOf(60f, 180f, 300f).map { windowCenter ->
-            buildWindowPath(
-                center = center,
-                outerRadius = radius(36f),
-                innerRadius = radius(18.5f),
-                startAngleFromTop = windowCenter - 32f,
-                sweep = 64f
-            )
-        }
-        windowPaths.forEach { window ->
-            drawPath(window, color = windowBase)
-            clipPath(window) {
-                val bounds = window.getBounds()
+                // 三个点阵观察窗，120° 等分；窗中心不再画定位点
+                val windows = listOf(60f, 180f, 300f).map { windowCenter ->
+                    buildWindowPath(
+                        center = center,
+                        outerRadius = radius(36f),
+                        innerRadius = radius(18.5f),
+                        startAngleFromTop = windowCenter - 32f,
+                        sweep = 64f
+                    )
+                }
                 val spacing = max(2.5f, dimension * 0.055f)
                 val dotRadius = max(0.6f, dimension * 0.009f)
                 // 点阵位置与半径保持不变，只是把逐个 drawCircle 合并为一次 drawPoints：
                 // 圆头 + 线宽 = 2×半径 画出的圆与原 drawCircle 完全等价，但绘制调用从上百次降到 1 次。
-                val points = ArrayList<Offset>(96)
-                var y = bounds.top + spacing / 2f
-                while (y < bounds.bottom) {
-                    var x = bounds.left + spacing / 2f
-                    while (x < bounds.right) {
-                        points.add(Offset(x, y))
-                        x += spacing
+                val windowDots = windows.map { window ->
+                    val bounds = window.getBounds()
+                    val points = ArrayList<Offset>(96)
+                    var y = bounds.top + spacing / 2f
+                    while (y < bounds.bottom) {
+                        var x = bounds.left + spacing / 2f
+                        while (x < bounds.right) {
+                            points.add(Offset(x, y))
+                            x += spacing
+                        }
+                        y += spacing
                     }
-                    y += spacing
+                    points
                 }
-                drawPoints(
-                    points = points,
-                    pointMode = PointMode.Points,
-                    color = dotColor,
-                    strokeWidth = dotRadius * 2f,
-                    cap = StrokeCap.Round
-                )
+
+                onDrawBehind {
+                    // 盘面
+                    drawCircle(
+                        color = faceColor,
+                        radius = radius(45.5f),
+                        center = center
+                    )
+
+                    // 黑色线材弧：从正上方开始顺时针增长
+                    if (safePercent >= 100) {
+                        drawCircle(
+                            color = filamentColor,
+                            radius = radius(28.75f),
+                            center = center,
+                            style = Stroke(width = radius(29.5f))
+                        )
+                    } else if (safePercent > 0) {
+                        drawArc(
+                            color = filamentColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * safePercent / 100f,
+                            useCenter = false,
+                            topLeft = Offset(center.x - radius(28.75f), center.y - radius(28.75f)),
+                            size = Size(radius(28.75f) * 2f, radius(28.75f) * 2f),
+                            style = Stroke(width = radius(29.5f), cap = StrokeCap.Butt)
+                        )
+                    }
+
+                    windows.forEachIndexed { index, window ->
+                        drawPath(window, color = windowBase)
+                        clipPath(window) {
+                            drawPoints(
+                                points = windowDots[index],
+                                pointMode = PointMode.Points,
+                                color = dotColor,
+                                strokeWidth = dotRadius * 2f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawPath(
+                            path = window,
+                            color = windowOutline,
+                            style = Stroke(
+                                width = max(radius(1.4f), 0.8f),
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+
+                    // 轴孔
+                    drawCircle(color = hubColor, radius = radius(12f), center = center)
+                    drawCircle(
+                        color = hubOutline,
+                        radius = radius(12f),
+                        center = center,
+                        style = Stroke(width = max(radius(1.5f), 0.8f))
+                    )
+                    drawCircle(color = holeColor, radius = radius(5f), center = center)
+                    drawCircle(
+                        color = hubOutline,
+                        radius = radius(5f),
+                        center = center,
+                        style = Stroke(width = max(radius(0.9f), 0.6f))
+                    )
+
+                    // 最外圈细线
+                    drawCircle(
+                        color = scheme.onSurface.copy(alpha = 0.9f),
+                        radius = radius(46.5f),
+                        center = center,
+                        style = Stroke(width = max(radius(1.1f), 0.7f))
+                    )
+                }
             }
-            drawPath(
-                path = window,
-                color = windowOutline,
-                style = Stroke(
-                    width = max(radius(1.4f), 0.8f),
-                    join = StrokeJoin.Round
-                )
-            )
-        }
-
-        // 轴孔
-        drawCircle(color = hubColor, radius = radius(12f), center = center)
-        drawCircle(
-            color = hubOutline,
-            radius = radius(12f),
-            center = center,
-            style = Stroke(width = max(radius(1.5f), 0.8f))
-        )
-        drawCircle(color = holeColor, radius = radius(5f), center = center)
-        drawCircle(
-            color = hubOutline,
-            radius = radius(5f),
-            center = center,
-            style = Stroke(width = max(radius(0.9f), 0.6f))
-        )
-
-        // 最外圈细线
-        drawCircle(
-            color = scheme.onSurface.copy(alpha = 0.9f),
-            radius = radius(46.5f),
-            center = center,
-            style = Stroke(width = max(radius(1.1f), 0.7f))
-        )
-    }
+    )
 }
 
 private fun buildWindowPath(

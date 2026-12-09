@@ -83,8 +83,18 @@ class InventoryRepository(
         inventoryDao.updateRoll(id, remainingGrams, note.trim(), status.storageValue)
     }
 
-    suspend fun updateStatus(id: String, status: MaterialStatus, discardReason: String) {
-        inventoryDao.updateStatus(id, status.storageValue, discardReason.trim())
+    suspend fun updateStatus(
+        id: String,
+        status: MaterialStatus,
+        discardReason: String,
+        remainingGrams: Int
+    ) {
+        inventoryDao.updateStatus(
+            id = id,
+            status = status.storageValue,
+            discardReason = discardReason.trim(),
+            remainingGrams = remainingGrams
+        )
     }
 
     suspend fun delete(id: String) {

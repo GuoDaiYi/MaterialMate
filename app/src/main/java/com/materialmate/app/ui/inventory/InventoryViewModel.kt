@@ -17,10 +17,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
-import java.math.RoundingMode
 
 data class InventoryGroup(
     val brandName: String,
@@ -132,11 +129,19 @@ class InventoryViewModel(
             postMessage("请填写废弃理由")
             return
         }
+        // 状态与克数必须保持一致：已用尽即剩余 0 g，手动切换时同步把克数归零；
+        // 从 0 g 切回已入库时还原为整卷重量，避免出现「已入库但剩余 0 g」的矛盾状态。
+        val nextGrams = when {
+            status == MaterialStatus.USED_UP -> 0
+            status == MaterialStatus.IN_STOCK && item.remainingGrams <= 0 -> item.unitWeightGrams
+            else -> item.remainingGrams
+        }
         viewModelScope.launch {
             inventoryRepository.updateStatus(
                 id = item.id,
                 status = status,
-                discardReason = if (status == MaterialStatus.DISCARDED) trimmedReason else ""
+                discardReason = if (status == MaterialStatus.DISCARDED) trimmedReason else "",
+                remainingGrams = nextGrams
             )
             postMessage("已将 ${item.ticketNo} 标记为${status.label}")
         }
@@ -231,19 +236,18 @@ class InventoryViewModel(
             )
         }.size
 
+    /**
+     * 估算价值（分）：单卷价值 = 单价 × 剩余克数 ÷ 单卷克数，按 4 位小数四舍五入后累加，最后取整。
+     * 用整数运算替代 BigDecimal，去掉库存每次变更时为每卷分配的临时对象，结果与原实现逐分一致。
+     */
     private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
-        val value = items.fold(BigDecimal.ZERO) { accumulator, item ->
-            if (item.unitWeightGrams <= 0) {
-                accumulator
-            } else {
-                accumulator.add(
-                    BigDecimal(item.unitPriceCents)
-                        .multiply(BigDecimal(item.remainingGrams))
-                        .divide(BigDecimal(item.unitWeightGrams), 4, RoundingMode.HALF_UP)
-                )
-            }
+        var scaled = 0L // 单位：1/10000 分
+        for (item in items) {
+            if (item.unitWeightGrams <= 0) continue
+            val numerator = item.unitPriceCents.toLong() * item.remainingGrams * 10_000L
+            scaled += (numerator * 2 + item.unitWeightGrams) / (2L * item.unitWeightGrams)
         }
-        return value.setScale(0, RoundingMode.HALF_UP).toLong()
+        return (scaled + 5_000) / 10_000
     }
 
     companion object {
