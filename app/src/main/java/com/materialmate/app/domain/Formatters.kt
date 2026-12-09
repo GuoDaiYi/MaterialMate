@@ -10,9 +10,21 @@ object Formatters {
     private val THOUSAND = BigDecimal(1000)
     private val HUNDRED = BigDecimal(100)
 
+    /**
+     * 克 → 千克字符串，保留最多三位小数并去掉末尾 0。
+     *
+     * 用整数运算替代 BigDecimal：原实现每次都要 divide + stripTrailingZeros + toPlainString，
+     * 库存页每个单卷卡、分组标题、统计卡都会调用，滚动时是可见的开销。
+     * 输出与原实现逐字符一致（含负数与整数情形）。
+     */
     fun gramsToKg(grams: Int): String {
-        val value = BigDecimal(grams).divide(THOUSAND).stripTrailingZeros()
-        return if (value.scale() < 0) value.setScale(0).toPlainString() else value.toPlainString()
+        val sign = if (grams < 0) "-" else ""
+        val abs = kotlin.math.abs(grams.toLong())
+        val whole = abs / 1000
+        val frac = (abs % 1000).toInt()
+        if (frac == 0) return "$sign$whole"
+        val fracText = frac.toString().padStart(3, '0').trimEnd('0')
+        return "$sign$whole.$fracText"
     }
 
     fun gramsToKgWithUnit(grams: Int): String = "${gramsToKg(grams)} kg"
@@ -25,11 +37,14 @@ object Formatters {
             .toInt()
     }
 
-    fun centsToYuan(cents: Int): String =
-        BigDecimal(cents).divide(HUNDRED).setScale(2, RoundingMode.HALF_UP).toPlainString()
+    // 分 → 元字符串，固定两位小数。整数运算替代 BigDecimal，输出逐字符一致。
+    fun centsToYuan(cents: Int): String = centsToYuan(cents.toLong())
 
-    fun centsToYuan(cents: Long): String =
-        BigDecimal(cents).divide(HUNDRED).setScale(2, RoundingMode.HALF_UP).toPlainString()
+    fun centsToYuan(cents: Long): String {
+        val sign = if (cents < 0) "-" else ""
+        val abs = kotlin.math.abs(cents)
+        return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
+    }
 
     fun centsToYuanWithSymbol(cents: Int): String = "¥${centsToYuan(cents)}"
 

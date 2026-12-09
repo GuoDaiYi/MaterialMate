@@ -18,17 +18,16 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -39,12 +38,9 @@ import kotlin.math.sqrt
 fun parseHexColor(hex: String): Color = try {
     val normalized = if (hex.startsWith("#")) hex else "#$hex"
     Color(android.graphics.Color.parseColor(normalized))
-} catch (_: IllegalArgumentException) {
-    Color(0xFF8A9695)
+} catch (_: Exception) {
+    Color(0xFF8B93A3)
 }
-
-fun colorToHex(color: Color): String =
-    String.format(Locale.US, "#%08X", color.toArgb())
 
 @Composable
 fun ColorSwatch(
@@ -183,19 +179,25 @@ fun SpoolGauge(
                 val bounds = window.getBounds()
                 val spacing = max(2.5f, dimension * 0.055f)
                 val dotRadius = max(0.6f, dimension * 0.009f)
+                // 点阵位置与半径保持不变，只是把逐个 drawCircle 合并为一次 drawPoints：
+                // 圆头 + 线宽 = 2×半径 画出的圆与原 drawCircle 完全等价，但绘制调用从上百次降到 1 次。
+                val points = ArrayList<Offset>(96)
                 var y = bounds.top + spacing / 2f
                 while (y < bounds.bottom) {
                     var x = bounds.left + spacing / 2f
                     while (x < bounds.right) {
-                        drawCircle(
-                            color = dotColor,
-                            radius = dotRadius,
-                            center = Offset(x, y)
-                        )
+                        points.add(Offset(x, y))
                         x += spacing
                     }
                     y += spacing
                 }
+                drawPoints(
+                    points = points,
+                    pointMode = PointMode.Points,
+                    color = dotColor,
+                    strokeWidth = dotRadius * 2f,
+                    cap = StrokeCap.Round
+                )
             }
             drawPath(
                 path = window,
