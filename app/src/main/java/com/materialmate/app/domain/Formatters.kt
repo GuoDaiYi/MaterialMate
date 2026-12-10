@@ -27,7 +27,19 @@ object Formatters {
         return "$sign$whole.$fracText"
     }
 
+    fun gramsToKg(grams: Long): String {
+        val sign = if (grams < 0) "-" else ""
+        val abs = kotlin.math.abs(grams)
+        val whole = abs / 1000
+        val frac = (abs % 1000).toInt()
+        if (frac == 0) return "$sign$whole"
+        val fracText = frac.toString().padStart(3, '0').trimEnd('0')
+        return "$sign$whole.$fracText"
+    }
+
     fun gramsToKgWithUnit(grams: Int): String = "${gramsToKg(grams)} kg"
+
+    fun gramsToKgWithUnit(grams: Long): String = "${gramsToKg(grams)} kg"
 
     fun parseKgToGrams(text: String): Int? {
         val value = text.trim().toBigDecimalOrNull() ?: return null

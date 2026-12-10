@@ -3,6 +3,7 @@ package com.materialmate.app.ui
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Inventory2
@@ -33,6 +34,7 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.inbound.InboundScreen
 import com.materialmate.app.ui.inventory.InventoryScreen
 import com.materialmate.app.ui.settings.SettingsScreen
+import com.materialmate.app.ui.stats.StatsScreen
 
 private enum class AppDestination(
     val route: String,
@@ -42,6 +44,7 @@ private enum class AppDestination(
 ) {
     Inbound("inbound", "入库", "登记入库", Icons.Outlined.AddCircleOutline),
     Inventory("inventory", "库存", "库存管理", Icons.Outlined.Inventory2),
+    Stats("stats", "数据", "数据统计", Icons.Outlined.BarChart),
     Settings("settings", "设置", "设置", Icons.Outlined.Settings)
 }
 
@@ -116,6 +119,9 @@ fun MaterialMateApp(
             }
             composable(AppDestination.Inventory.route) {
                 InventoryScreen(container = container, snackbarHostState = snackbarHostState)
+            }
+            composable(AppDestination.Stats.route) {
+                StatsScreen(container = container, snackbarHostState = snackbarHostState)
             }
             composable(AppDestination.Settings.route) {
                 SettingsScreen(container = container, snackbarHostState = snackbarHostState)
