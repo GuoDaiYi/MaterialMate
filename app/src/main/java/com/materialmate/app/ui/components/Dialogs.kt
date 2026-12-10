@@ -400,7 +400,7 @@ fun SpoolAmountDialog(
                     )
                 }
                 Text(
-                    text = "拖动料盘快速调整，或在下方精确到克输入",
+                    text = "拖动料盘快速调整（接近 50 g 整档 ±10 g 时自动吸附），或在下方精确到克输入",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

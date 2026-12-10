@@ -151,6 +151,8 @@ fun InboundScreen(
                 },
                 optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
                 onSelect = { viewModel.onWeightSelected(it.id) },
+                // 与同为数字的「卷数」保持一致，重量文字居中显示
+                centerValue = true,
                 modifier = Modifier.weight(1f)
             )
             RollsField(
@@ -479,6 +481,7 @@ private fun <T> PickerField(
     optionText: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    centerValue: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     optionLeading: (@Composable (T) -> Unit)? = null
 ) {
@@ -499,6 +502,9 @@ private fun <T> PickerField(
             trailingIcon = {
                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
             },
+            textStyle = LocalTextStyle.current.copy(
+                textAlign = if (centerValue) TextAlign.Center else TextAlign.Start
+            ),
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                 .fillMaxWidth()

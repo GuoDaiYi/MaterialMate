@@ -16,26 +16,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,18 +56,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.PriceMath
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolAmountDialog
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.StatusDialog
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -72,6 +83,7 @@ fun InventoryScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
     var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
@@ -158,6 +170,7 @@ fun InventoryScreen(
                         RollCard(
                             item = item,
                             onAdjust = { adjustingItem = it },
+                            onEditInfo = { editingItem = it },
                             onChangeStatus = { statusItem = it },
                             onDelete = { deletingItem = it }
                         )
@@ -182,6 +195,18 @@ fun InventoryScreen(
         )
     }
 
+    editingItem?.let { item ->
+        MaterialInfoDialog(
+            item = item,
+            dictionaries = state.dictionaries,
+            onDismiss = { editingItem = null },
+            onConfirm = { info ->
+                viewModel.updateMaterial(item, info)
+                editingItem = null
+            }
+        )
+    }
+
     statusItem?.let { item ->
         StatusDialog(
             ticketNo = item.ticketNo,
@@ -201,8 +226,9 @@ fun InventoryScreen(
             title = { Text("删除整组耗材") },
             text = {
                 Text(
-                    "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
-                        "单卷 ${group.unitWeightGrams} g 的全部 ${group.rollCount} 卷吗？删除后不可恢复。"
+                    "确定删除 ${group.brandName} · ${group.typeName} · ${group.colorName} · " +
+                        "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg 的全部 " +
+                        "${group.rollCount} 卷吗？删除后不可恢复。"
                 )
             },
             confirmButton = {
@@ -365,7 +391,8 @@ private fun InventoryGroupHeader(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${group.brandName} · ${group.typeLabel}",
+                    // 大标题只保留品牌与种类，子项移到副标题，避免组合名过长
+                    text = "${group.brandName} · ${group.typeName}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -376,7 +403,11 @@ private fun InventoryGroupHeader(
                     ColorSwatch(hex = group.colorHex, size = 12.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "${group.colorName} · 单卷 ${group.unitWeightGrams} g",
+                        text = listOfNotNull(
+                            group.colorName,
+                            group.subtypeName.ifBlank { null },
+                            "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
+                        ).joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -444,6 +475,7 @@ private fun ExpandToggleChip(expanded: Boolean) {
 private fun RollCard(
     item: InventoryItemEntity,
     onAdjust: (InventoryItemEntity) -> Unit,
+    onEditInfo: (InventoryItemEntity) -> Unit,
     onChangeStatus: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
@@ -464,6 +496,7 @@ private fun RollCard(
             RollRow(
                 item = item,
                 onAdjust = onAdjust,
+                onEditInfo = onEditInfo,
                 onChangeStatus = onChangeStatus,
                 onDelete = onDelete
             )
@@ -475,6 +508,7 @@ private fun RollCard(
 private fun RollRow(
     item: InventoryItemEntity,
     onAdjust: (InventoryItemEntity) -> Unit,
+    onEditInfo: (InventoryItemEntity) -> Unit,
     onChangeStatus: (InventoryItemEntity) -> Unit,
     onDelete: (InventoryItemEntity) -> Unit
 ) {
@@ -508,7 +542,7 @@ private fun RollRow(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "单卷 ${item.unitWeightGrams} g",
+                text = "单卷 ${Formatters.gramsToKg(item.unitWeightGrams)} kg",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -554,8 +588,8 @@ private fun RollRow(
                     )
                 }
             }
-            IconButton(onClick = { onAdjust(item) }) {
-                Icon(Icons.Outlined.Edit, contentDescription = "调整剩余量")
+            IconButton(onClick = { onEditInfo(item) }) {
+                Icon(Icons.Outlined.Tune, contentDescription = "编辑耗材信息")
             }
             IconButton(onClick = { onDelete(item) }) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
@@ -570,12 +604,14 @@ private fun StatusChip(
     onClick: () -> Unit
 ) {
     val containerColor = when (status) {
-        MaterialStatus.IN_STOCK -> MaterialTheme.colorScheme.secondaryContainer
+        MaterialStatus.UNOPENED -> MaterialTheme.colorScheme.secondaryContainer
+        MaterialStatus.IN_USE -> MaterialTheme.colorScheme.tertiaryContainer
         MaterialStatus.USED_UP -> MaterialTheme.colorScheme.surfaceVariant
         MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.errorContainer
     }
     val contentColor = when (status) {
-        MaterialStatus.IN_STOCK -> MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialStatus.UNOPENED -> MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialStatus.IN_USE -> MaterialTheme.colorScheme.onTertiaryContainer
         MaterialStatus.USED_UP -> MaterialTheme.colorScheme.onSurfaceVariant
         MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.onErrorContainer
     }
@@ -619,5 +655,218 @@ private fun EmptyState(isEmptyInventory: Boolean) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+/**
+ * 编辑单卷耗材的全部信息：品牌 / 种类 / 子项 / 颜色 / 单卷重量 / 单卷价 / 入库日期 / 备注。
+ * 品牌、种类、子项、颜色、日期变化时会按新组合重新生成入库单号。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MaterialInfoDialog(
+    item: InventoryItemEntity,
+    dictionaries: InventoryDictionaries,
+    onDismiss: () -> Unit,
+    onConfirm: (MaterialInfo) -> Unit
+) {
+    var brand by remember(item.id, dictionaries.brands) {
+        mutableStateOf(dictionaries.brands.firstOrNull { it.name == item.brandName })
+    }
+    var type by remember(item.id, dictionaries.types) {
+        mutableStateOf(dictionaries.types.firstOrNull { it.name == item.typeName })
+    }
+    var subtype by remember(item.id, dictionaries.subtypes) {
+        mutableStateOf(
+            dictionaries.subtypes.firstOrNull { it.name == item.subtypeName }
+                ?: dictionaries.subtypes.firstOrNull()
+        )
+    }
+    var color by remember(item.id, dictionaries.colors) {
+        mutableStateOf(dictionaries.colors.firstOrNull { it.name == item.colorName })
+    }
+    var weight by remember(item.id, dictionaries.weights) {
+        mutableStateOf(
+            dictionaries.weights.firstOrNull { it.grams == item.unitWeightGrams }
+                ?: dictionaries.weights.firstOrNull()
+        )
+    }
+    var priceText by remember(item.id) {
+        mutableStateOf(PriceMath.centsToInput(item.unitPriceCents))
+    }
+    var dateText by remember(item.id) { mutableStateOf(item.inboundDate) }
+    var note by remember(item.id) { mutableStateOf(item.note) }
+
+    val priceCents = PriceMath.parseInputToCents(priceText)
+    val dateValid = runCatching { LocalDate.parse(dateText.trim()) }.isSuccess
+    val canSave = brand != null && type != null && color != null && weight != null &&
+        priceCents != null && dateValid
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑耗材信息") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "当前单号：${item.ticketNo}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                DialogPicker(
+                    label = "耗材品牌",
+                    options = dictionaries.brands,
+                    selected = brand,
+                    optionText = { it.name },
+                    onSelect = { brand = it }
+                )
+                DialogPicker(
+                    label = "耗材种类",
+                    options = dictionaries.types,
+                    selected = type,
+                    optionText = { it.name },
+                    onSelect = { type = it }
+                )
+                DialogPicker(
+                    label = "耗材子项",
+                    options = dictionaries.subtypes,
+                    selected = subtype,
+                    optionText = { it.name },
+                    onSelect = { subtype = it }
+                )
+                DialogPicker(
+                    label = "耗材颜色",
+                    options = dictionaries.colors,
+                    selected = color,
+                    optionText = { it.name },
+                    onSelect = { color = it },
+                    leading = color?.let { selected -> { ColorSwatch(hex = selected.hex, size = 18.dp) } },
+                    optionLeading = { option -> ColorSwatch(hex = option.hex, size = 18.dp) }
+                )
+                DialogPicker(
+                    label = "单卷重量",
+                    options = dictionaries.weights,
+                    selected = weight,
+                    optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
+                    onSelect = { weight = it }
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = {
+                        priceText = Formatters.sanitizeDecimalInput(it, maxDecimals = 2)
+                    },
+                    label = { Text("单卷价") },
+                    prefix = { Text("¥") },
+                    singleLine = true,
+                    isError = priceCents == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dateText,
+                    onValueChange = { dateText = it.take(10) },
+                    label = { Text("入库日期") },
+                    placeholder = { Text("yyyy-MM-dd") },
+                    singleLine = true,
+                    isError = !dateValid,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(100) },
+                    label = { Text("备注") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedBrand = brand ?: return@TextButton
+                    val selectedType = type ?: return@TextButton
+                    val selectedColor = color ?: return@TextButton
+                    val selectedWeight = weight ?: return@TextButton
+                    onConfirm(
+                        MaterialInfo(
+                            brandName = selectedBrand.name,
+                            brandCode = selectedBrand.code,
+                            typeName = selectedType.name,
+                            subtypeName = subtype?.name.orEmpty(),
+                            colorName = selectedColor.name,
+                            colorCode = selectedColor.code,
+                            colorHex = selectedColor.hex,
+                            unitWeightGrams = selectedWeight.grams,
+                            unitPriceCents = priceCents ?: return@TextButton,
+                            inboundDate = dateText.trim(),
+                            note = note
+                        )
+                    )
+                },
+                enabled = canSave
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> DialogPicker(
+    label: String,
+    options: List<T>,
+    selected: T?,
+    optionText: (T) -> String,
+    onSelect: (T) -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    optionLeading: (@Composable (T) -> Unit)? = null
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it }
+    ) {
+        OutlinedTextField(
+            value = selected?.let(optionText) ?: "",
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            leadingIcon = leading,
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionText(option)) },
+                    leadingIcon = optionLeading?.let { content -> { content(option) } },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
     }
 }

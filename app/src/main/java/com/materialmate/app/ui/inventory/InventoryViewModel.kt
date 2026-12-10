@@ -5,8 +5,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.materialmate.app.data.local.entity.BrandEntity
+import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
+import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
+import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.MaterialStatus
 import kotlinx.coroutines.Dispatchers
@@ -52,21 +59,43 @@ data class InventoryStats(
     val typeCount: Int = 0
 )
 
+// 库存页编辑耗材信息时可选的全部字典项
+data class InventoryDictionaries(
+    val brands: List<BrandEntity> = emptyList(),
+    val types: List<MaterialTypeEntity> = emptyList(),
+    val subtypes: List<MaterialSubtypeEntity> = emptyList(),
+    val colors: List<ColorLabelEntity> = emptyList(),
+    val weights: List<WeightPresetEntity> = emptyList()
+)
+
 data class InventoryUiState(
     val groups: List<InventoryGroup> = emptyList(),
     val stats: InventoryStats = InventoryStats(),
     val query: String = "",
-    val message: String? = null
+    val message: String? = null,
+    val dictionaries: InventoryDictionaries = InventoryDictionaries()
 ) {
     val isEmpty: Boolean get() = stats.rollCount == 0
 }
 
 class InventoryViewModel(
-    private val inventoryRepository: InventoryRepository
+    private val inventoryRepository: InventoryRepository,
+    dictionaryRepository: DictionaryRepository
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
     private val message = MutableStateFlow<String?>(null)
+
+    // 字典观察流同样需要兜底，任一异常都不能逃逸到 viewModelScope
+    private val dictionaries = combine(
+        dictionaryRepository.brands,
+        dictionaryRepository.types,
+        dictionaryRepository.subtypes,
+        dictionaryRepository.colors,
+        dictionaryRepository.weights
+    ) { brands, types, subtypes, colors, weights ->
+        InventoryDictionaries(brands, types, subtypes, colors, weights)
+    }.catch { emit(InventoryDictionaries()) }
 
     /**
      * 库存观察流异常（例如 SQLite 异常）不能逃逸 stateIn(viewModelScope) 杀掉整个进程，
@@ -78,8 +107,9 @@ class InventoryViewModel(
             emit(emptyList())
         },
         query,
-        message
-    ) { items, searchQuery, currentMessage ->
+        message,
+        dictionaries
+    ) { items, searchQuery, currentMessage, dictionary ->
         val filtered = filterItems(items, searchQuery)
         InventoryUiState(
             groups = buildGroups(filtered),
@@ -90,7 +120,8 @@ class InventoryViewModel(
                 typeCount = countDistinctTypes(items)
             ),
             query = searchQuery,
-            message = currentMessage
+            message = currentMessage,
+            dictionaries = dictionary
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -110,12 +141,13 @@ class InventoryViewModel(
     ) {
         val safeGrams = remainingGrams.coerceIn(0, item.unitWeightGrams)
         // 废弃状态是带理由的人工终态，调整克数时保持不变；
-        // 其余状态下让状态跟随剩余量：0 g 自动记为已用尽，有剩余则回到已入库。
+        // 其余状态下让状态跟随剩余量：0 g 自动记为已用尽，整卷未动为未拆封，其余为已使用。
         val nextStatus = when {
             MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED ->
                 MaterialStatus.DISCARDED
-            safeGrams == 0 -> MaterialStatus.USED_UP
-            else -> MaterialStatus.IN_STOCK
+            safeGrams <= 0 -> MaterialStatus.USED_UP
+            safeGrams >= item.unitWeightGrams -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
         }
         viewModelScope.launch {
             inventoryRepository.updateRoll(item.id, safeGrams, note, nextStatus)
@@ -129,11 +161,11 @@ class InventoryViewModel(
             postMessage("请填写废弃理由")
             return
         }
-        // 状态与克数必须保持一致：已用尽即剩余 0 g，手动切换时同步把克数归零；
-        // 从 0 g 切回已入库时还原为整卷重量，避免出现「已入库但剩余 0 g」的矛盾状态。
-        val nextGrams = when {
-            status == MaterialStatus.USED_UP -> 0
-            status == MaterialStatus.IN_STOCK && item.remainingGrams <= 0 -> item.unitWeightGrams
+        // 状态与克数必须保持一致：未拆封即整卷重量，已用尽即剩余 0 g；
+        // 已使用与已废弃保留当前克数。
+        val nextGrams = when (status) {
+            MaterialStatus.UNOPENED -> item.unitWeightGrams
+            MaterialStatus.USED_UP -> 0
             else -> item.remainingGrams
         }
         viewModelScope.launch {
@@ -144,6 +176,13 @@ class InventoryViewModel(
                 remainingGrams = nextGrams
             )
             postMessage("已将 ${item.ticketNo} 标记为${status.label}")
+        }
+    }
+
+    fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo) {
+        viewModelScope.launch {
+            val ticketNo = inventoryRepository.updateMaterial(item, info)
+            postMessage("已更新耗材信息：$ticketNo")
         }
     }
 
@@ -254,7 +293,8 @@ class InventoryViewModel(
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 InventoryViewModel(
-                    inventoryRepository = container.inventoryRepository
+                    inventoryRepository = container.inventoryRepository,
+                    dictionaryRepository = container.dictionaryRepository
                 )
             }
         }

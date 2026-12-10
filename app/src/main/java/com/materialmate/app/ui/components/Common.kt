@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -36,8 +39,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-fun parseHexColor(hex: String): Color = try {
-    val normalized = if (hex.startsWith("#")) hex else "#$hex"
+// 料盘拖动吸附：落在 50 g 整档 ±10 g 内时磁吸到整档
+private const val SNAP_RANGE_GRAMS = 10
+
+fun parseHexColor(hex: String): Color = try {    val normalized = if (hex.startsWith("#")) hex else "#$hex"
     Color(android.graphics.Color.parseColor(normalized))
 } catch (_: Exception) {
     Color(0xFF8B93A3)
@@ -335,6 +340,10 @@ private fun buildWindowPath(
 
 /**
  * 可拖动的料盘调节盘：直接拖动圆盘，按角度快速设定剩余克数。
+ *
+ * - 接近 [stepGrams] 整档 ±[SNAP_RANGE_GRAMS] g 时磁吸过去，其余位置保持精确到克，不会把拖动限制成只能停在整档；
+ * - 不允许跨越正上方的 0° / 360° 分界：从右上角（接近 0 g）滑到左上角（接近满重量），
+ *   或反向从左上角滑到右上角，都会被拒绝，避免剩余量瞬间跳变。
  */
 @Composable
 fun SpoolDial(
@@ -343,37 +352,71 @@ fun SpoolDial(
     totalGrams: Int,
     onGramsChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 196.dp
+    size: Dp = 196.dp,
+    stepGrams: Int = 50
 ) {
     val safeTotal = totalGrams.coerceAtLeast(1)
     val safeGrams = grams.coerceIn(0, safeTotal)
     val percent = ((safeGrams.toFloat() / safeTotal) * 100f)
         .roundToInt()
         .coerceIn(0, 100)
+    // 吸附后与当前值相同就不回调，减少无意义的重组
+    val currentGrams by rememberUpdatedState(safeGrams)
+    val step = stepGrams.coerceAtLeast(1)
+    // 只有落在整档 ±10 g 内才磁吸，偏离更多时按实际角度精确取值
+    val snapRange = SNAP_RANGE_GRAMS
 
     Box(
         modifier = modifier
             .size(size)
-            .pointerInput(safeTotal) {
-                fun update(position: Offset) {
+            .pointerInput(safeTotal, step) {
+                // 连续角度（0° 为正上方，顺时针增大），跨过 0°/360° 的位置不合法
+                var lastAngle = Float.NaN
+
+                fun angleAt(position: Offset): Float? {
                     val cx = this.size.width / 2f
                     val cy = this.size.height / 2f
                     val dx = position.x - cx
                     val dy = position.y - cy
                     val minSide = minOf(this.size.width, this.size.height).toFloat()
-                    if (sqrt(dx * dx + dy * dy) < minSide * 0.12f) return
-                    // 以正上方为 0°，顺时针增大，对应剩余量从 0 → 满
+                    if (sqrt(dx * dx + dy * dy) < minSide * 0.12f) return null
                     var degrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
                     degrees = (degrees + 90f + 360f) % 360f
-                    onGramsChange(
-                        (degrees / 360f * safeTotal).roundToInt().coerceIn(0, safeTotal)
-                    )
+                    return degrees
                 }
+
+                fun emit(angle: Float) {
+                    val raw = (angle / 360f * safeTotal).roundToInt().coerceIn(0, safeTotal)
+                    val nearest = ((raw + step / 2) / step) * step
+                    val snapped = if (abs(raw - nearest) <= snapRange) nearest else raw
+                    val value = snapped.coerceIn(0, safeTotal)
+                    if (value != currentGrams) onGramsChange(value)
+                }
+
                 detectDragGestures(
-                    onDragStart = { update(it) },
+                    onDragStart = { position ->
+                        angleAt(position)?.let { angle ->
+                            lastAngle = angle
+                            emit(angle)
+                        }
+                    },
                     onDrag = { change, _ ->
                         change.consume()
-                        update(change.position)
+                        val angle = angleAt(change.position) ?: return@detectDragGestures
+                        if (lastAngle.isNaN()) {
+                            lastAngle = angle
+                            emit(angle)
+                            return@detectDragGestures
+                        }
+                        // 把角度差归一化到 (-180, 180]，再累加成连续角度
+                        var delta = angle - lastAngle
+                        if (delta > 180f) delta -= 360f
+                        if (delta < -180f) delta += 360f
+                        val next = lastAngle + delta
+                        // 越过正上方（<0° 或 >360°）直接忽略本次移动
+                        if (next < 0f || next > 360f) return@detectDragGestures
+                        lastAngle = next
+                        emit(next)
                     }
                 )
             },

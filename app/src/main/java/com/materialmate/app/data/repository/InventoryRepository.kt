@@ -12,6 +12,21 @@ import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.util.UUID
 
+// 库存页「编辑耗材信息」提交的全部可编辑字段
+data class MaterialInfo(
+    val brandName: String,
+    val brandCode: String,
+    val typeName: String,
+    val subtypeName: String,
+    val colorName: String,
+    val colorCode: String,
+    val colorHex: String,
+    val unitWeightGrams: Int,
+    val unitPriceCents: Int,
+    val inboundDate: String,
+    val note: String
+)
+
 class InventoryRepository(
     private val inventoryDao: InventoryDao,
     private val database: AppDatabase
@@ -62,7 +77,7 @@ class InventoryRepository(
                 unitPriceCents = unitPriceCents,
                 inboundDate = displayDate,
                 note = note.trim(),
-                status = MaterialStatus.IN_STOCK.storageValue,
+                status = MaterialStatus.UNOPENED.storageValue,
                 discardReason = "",
                 createdAt = timestamp + roll
             )
@@ -99,6 +114,64 @@ class InventoryRepository(
 
     suspend fun delete(id: String) {
         inventoryDao.deleteById(id)
+    }
+
+    /**
+     * 编辑单卷耗材的全部信息。品牌 / 种类 / 子项 / 颜色 / 日期发生变化时，
+     * 按新组合重新生成入库单号（同一前缀内继续递增），其余情况保留原单号。
+     */
+    suspend fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo): String {
+        val newDate = runCatching { LocalDate.parse(info.inboundDate.trim()) }
+            .getOrElse { LocalDate.parse(item.inboundDate) }
+        val inboundDate = newDate.toString()
+
+        val identityChanged = info.brandName != item.brandName ||
+            info.typeName != item.typeName ||
+            info.subtypeName != item.subtypeName ||
+            info.colorName != item.colorName ||
+            inboundDate != item.inboundDate
+
+        val ticketNo = if (identityChanged) {
+            val prefix = TicketNumbers.prefix(
+                datePrefix = TicketNumbers.datePrefix(newDate),
+                brandCode = info.brandCode.ifBlank { BrandCodes.of(info.brandName) },
+                colorCode = info.colorCode.ifBlank { ColorCodes.of(info.colorName) },
+                typeName = info.typeName,
+                subtypeName = info.subtypeName
+            )
+            val existing = inventoryDao.ticketNumbersWithPrefix(prefix)
+                .filter { it != item.ticketNo }
+            TicketNumbers.build(prefix, TicketNumbers.nextSequence(existing, prefix))
+        } else {
+            item.ticketNo
+        }
+
+        // 单卷重量改小后剩余量不能超过整卷；状态跟随克数保持不变的人工终态除外
+        val remaining = item.remainingGrams.coerceIn(0, info.unitWeightGrams)
+        val status = when {
+            MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED ->
+                MaterialStatus.DISCARDED
+            remaining <= 0 -> MaterialStatus.USED_UP
+            remaining >= info.unitWeightGrams -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
+        }
+
+        inventoryDao.updateMaterial(
+            id = item.id,
+            ticketNo = ticketNo,
+            brandName = info.brandName,
+            typeName = info.typeName,
+            subtypeName = info.subtypeName,
+            colorName = info.colorName,
+            colorHex = info.colorHex,
+            unitWeightGrams = info.unitWeightGrams,
+            remainingGrams = remaining,
+            unitPriceCents = info.unitPriceCents,
+            inboundDate = inboundDate,
+            note = info.note.trim(),
+            status = status.storageValue
+        )
+        return ticketNo
     }
 
     suspend fun deleteGroup(

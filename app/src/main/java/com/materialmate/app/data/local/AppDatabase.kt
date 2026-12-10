@@ -26,7 +26,7 @@ import com.materialmate.app.domain.ColorCodes
         ColorLabelEntity::class,
         WeightPresetEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -120,9 +120,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 耗材状态由「已入库 / 已用尽 / 已废弃」改为「未拆封 / 已使用 / 已用尽 / 已废弃」：
+        // 旧的 IN_STOCK 按克数细分，整卷未动的记为未拆封，其余记为已使用
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE `inventory_item` SET `status` = " +
+                        "CASE WHEN `remainingGrams` >= `unitWeightGrams` " +
+                        "THEN 'UNOPENED' ELSE 'IN_USE' END " +
+                        "WHERE `status` = 'IN_STOCK'"
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7
+                )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

@@ -58,7 +58,7 @@ data class InboundUiState(
     val selectedSubtypeId: Long? = null,
     val selectedColorId: Long? = null,
     val selectedWeightId: Long? = null,
-    val rollsInput: String = "",
+    val rollsInput: String = "1",
     val unitPriceInput: String = "",
     val totalPriceInput: String = "",
     val lastEditedPrice: PriceField? = null,

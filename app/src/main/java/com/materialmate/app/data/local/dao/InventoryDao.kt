@@ -37,6 +37,29 @@ interface InventoryDao {
     suspend fun deleteById(id: String)
 
     @Query(
+        "UPDATE inventory_item SET ticketNo = :ticketNo, brandName = :brandName, " +
+            "typeName = :typeName, subtypeName = :subtypeName, colorName = :colorName, " +
+            "colorHex = :colorHex, unitWeightGrams = :unitWeightGrams, " +
+            "remainingGrams = :remainingGrams, unitPriceCents = :unitPriceCents, " +
+            "inboundDate = :inboundDate, note = :note, status = :status WHERE id = :id"
+    )
+    suspend fun updateMaterial(
+        id: String,
+        ticketNo: String,
+        brandName: String,
+        typeName: String,
+        subtypeName: String,
+        colorName: String,
+        colorHex: String,
+        unitWeightGrams: Int,
+        remainingGrams: Int,
+        unitPriceCents: Int,
+        inboundDate: String,
+        note: String,
+        status: String
+    )
+
+    @Query(
         "DELETE FROM inventory_item WHERE brandName = :brandName " +
             "AND typeName = :typeName AND subtypeName = :subtypeName " +
             "AND colorName = :colorName AND unitWeightGrams = :unitWeightGrams"
