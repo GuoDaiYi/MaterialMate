@@ -44,11 +44,12 @@ class InventoryRepository(
         colorHex: String,
         unitWeightGrams: Int,
         rollCount: Int,
-        unitPriceCents: Int,
+        totalPriceCents: Long,
         inboundDate: LocalDate,
         note: String
     ): Result<List<String>> = runCatching {
         require(rollCount in 1..99) { "卷数需在 1–99 之间" }
+        require(totalPriceCents in 0..(Int.MAX_VALUE.toLong() * rollCount)) { "价格超出范围" }
 
         val datePrefix = TicketNumbers.datePrefix(inboundDate)
         val ticketPrefix = TicketNumbers.prefix(
@@ -58,35 +59,35 @@ class InventoryRepository(
             typeName = typeName,
             subtypeName = subtypeName
         )
-        val existing = inventoryDao.ticketNumbersWithPrefix(ticketPrefix)
-        val firstSequence = TicketNumbers.nextSequence(existing, ticketPrefix)
-        val timestamp = System.currentTimeMillis()
-        val displayDate = inboundDate.toString()
-
-        val newItems = (1..rollCount).map { roll ->
-            InventoryItemEntity(
-                id = UUID.randomUUID().toString(),
-                ticketNo = TicketNumbers.build(ticketPrefix, firstSequence + roll - 1),
-                brandName = brandName,
-                typeName = typeName,
-                subtypeName = subtypeName,
-                colorName = colorName,
-                colorHex = colorHex,
-                unitWeightGrams = unitWeightGrams,
-                remainingGrams = unitWeightGrams,
-                unitPriceCents = unitPriceCents,
-                inboundDate = displayDate,
-                note = note.trim(),
-                status = MaterialStatus.UNOPENED.storageValue,
-                discardReason = "",
-                createdAt = timestamp + roll
-            )
-        }
-
         database.withTransaction {
+            val existing = inventoryDao.ticketNumbersWithPrefix(ticketPrefix)
+            val firstSequence = TicketNumbers.nextSequence(existing, ticketPrefix)
+            val timestamp = System.currentTimeMillis()
+            val displayDate = inboundDate.toString()
+            val trimmedNote = note.trim()
+            val unitPrice = totalPriceCents / rollCount
+            val extraCents = totalPriceCents % rollCount
+            val newItems = (1..rollCount).map { roll ->
+                InventoryItemEntity(
+                    id = UUID.randomUUID().toString(),
+                    ticketNo = TicketNumbers.build(ticketPrefix, firstSequence + roll - 1),
+                    brandName = brandName,
+                    typeName = typeName,
+                    subtypeName = subtypeName,
+                    colorName = colorName,
+                    colorHex = colorHex,
+                    unitWeightGrams = unitWeightGrams,
+                    remainingGrams = unitWeightGrams,
+                    unitPriceCents = (unitPrice + if (roll <= extraCents) 1 else 0).toInt(),
+                    inboundDate = displayDate,
+                    note = trimmedNote,
+                    status = MaterialStatus.UNOPENED.storageValue,
+                    createdAt = timestamp + roll
+                )
+            }
             inventoryDao.insertAll(newItems)
+            newItems.map { it.ticketNo }
         }
-        newItems.map { it.ticketNo }
     }
 
     suspend fun updateRoll(
@@ -120,7 +121,7 @@ class InventoryRepository(
      * 编辑单卷耗材的全部信息。品牌 / 种类 / 子项 / 颜色 / 日期发生变化时，
      * 按新组合重新生成入库单号（同一前缀内继续递增），其余情况保留原单号。
      */
-    suspend fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo): String {
+    suspend fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo): String = database.withTransaction {
         val newDate = runCatching { LocalDate.parse(info.inboundDate.trim()) }
             .getOrElse { LocalDate.parse(item.inboundDate) }
         val inboundDate = newDate.toString()
@@ -171,7 +172,7 @@ class InventoryRepository(
             note = info.note.trim(),
             status = status.storageValue
         )
-        return ticketNo
+        ticketNo
     }
 
     suspend fun deleteGroup(

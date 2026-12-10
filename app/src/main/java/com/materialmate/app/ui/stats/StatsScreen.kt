@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingFlat
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -52,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.CategoryPriceTrend
@@ -92,6 +95,8 @@ fun StatsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var metric by rememberSaveable { mutableStateOf(TrendMetric.USAGE_GRAMS) }
 
+    LaunchedEffect(Unit) { viewModel.refreshDate() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshDate() }
     LaunchedEffect(state.message) {
         state.message?.let { message ->
             snackbarHostState.showSnackbar(message)
@@ -100,6 +105,16 @@ fun StatsScreen(
     }
 
     val summary = state.summary
+    if (summary == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+    val palette = chartPalette()
+    val colorMap = remember(summary.chartOrder, palette) {
+        summary.chartOrder.mapIndexed { index, name -> name to palette[index % palette.size] }.toMap()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -128,14 +143,18 @@ fun StatsScreen(
             item {
                 TrendCard(
                     summary = summary,
+                    colorMap = colorMap,
                     metric = metric,
                     onMetricChange = { metric = it }
                 )
             }
 
-            item { ShareCard(summary = summary) }
+            item { ShareCard(summary = summary, colorMap = colorMap) }
 
-            item { PriceTrendCard(summary = summary) }
+            item {
+                val priceColors = state.category?.let { mapOf(it to palette.first()) } ?: colorMap
+                PriceTrendCard(summary = summary, colorMap = priceColors)
+            }
 
             item { MonthlyTableCard(summary = summary) }
 
@@ -519,6 +538,7 @@ private fun StructureRow(
 @Composable
 private fun TrendCard(
     summary: UsageSummary,
+    colorMap: Map<String, Color>,
     metric: TrendMetric,
     onMetricChange: (TrendMetric) -> Unit
 ) {
@@ -531,14 +551,10 @@ private fun TrendCard(
         TrendMetric.USAGE_GRAMS -> { grams -> grams / 1000.0 }
         TrendMetric.USAGE_COST -> { cents -> cents / 100.0 }
     }
-    val colorMap = chartColorMap(summary)
-    val series = buildStackedSeries(
-        months = summary.months,
-        selector = selector,
-        toValue = toValue,
-        colorMap = colorMap,
-        fallbackColor = MaterialTheme.colorScheme.outline
-    )
+    val fallbackColor = MaterialTheme.colorScheme.outline
+    val series = remember(summary.months, metric, colorMap, fallbackColor) {
+        buildStackedSeries(summary.months, selector, toValue, colorMap, fallbackColor)
+    }
     val unit = if (metric == TrendMetric.USAGE_GRAMS) "kg" else "元"
 
     SectionCard(
@@ -618,10 +634,9 @@ private fun buildStackedSeries(
 /* ────────────────────────── 占比 ────────────────────────── */
 
 @Composable
-private fun ShareCard(summary: UsageSummary) {
-    val palette = chartPalette()
+private fun ShareCard(summary: UsageSummary, colorMap: Map<String, Color>) {
     val shares = summary.shares
-    val colorMap = chartColorMap(summary)
+    val fallbackColor = MaterialTheme.colorScheme.outline
 
     SectionCard(
         title = "各${summary.shareDimensionLabel}使用占比",
@@ -639,14 +654,14 @@ private fun ShareCard(summary: UsageSummary) {
             DonutSlice(
                 name = share.name,
                 value = share.grams.toDouble(),
-                color = colorMap[share.name] ?: MaterialTheme.colorScheme.outline
+                color = colorMap[share.name] ?: fallbackColor
             )
         }.toMutableList()
         if (rest.isNotEmpty()) {
             slices += DonutSlice(
                 name = "其他",
                 value = rest.sumOf { it.grams }.toDouble(),
-                color = palette[6 % palette.size]
+                color = fallbackColor
             )
         }
 
@@ -663,7 +678,7 @@ private fun ShareCard(summary: UsageSummary) {
         top.forEach { share ->
             ShareRow(
                 share = share,
-                color = colorMap[share.name] ?: MaterialTheme.colorScheme.outline
+                color = colorMap[share.name] ?: fallbackColor
             )
         }
         if (rest.isNotEmpty()) {
@@ -676,7 +691,7 @@ private fun ShareCard(summary: UsageSummary) {
                     costCents = cost,
                     sharePercent = rest.sumOf { it.sharePercent }
                 ),
-                color = palette[6 % palette.size]
+                color = fallbackColor
             )
         }
     }
@@ -724,10 +739,9 @@ private fun ShareRow(share: CategoryShare, color: Color) {
 /* ────────────────────────── 品类价格变化 ────────────────────────── */
 
 @Composable
-private fun PriceTrendCard(summary: UsageSummary) {
+private fun PriceTrendCard(summary: UsageSummary, colorMap: Map<String, Color>) {
     val trends = summary.priceTrends.take(6)
     val axisMonths = summary.months
-    val colorMap = chartColorMap(summary)
 
     SectionCard(
         title = "各品类购入均价变化",
@@ -1029,32 +1043,6 @@ private fun StatsEmptyState() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-/**
- * 系列色映射：按整份数据的使用量从大到小排一次序，再依次取色，
- * 趋势图、占比图、价格图共用同一份映射——同一品类在三张图里永远是同一个颜色，
- * 切换时间范围也不会变色（用量最大的那个固定拿到品牌主色）。
- */
-@Composable
-private fun chartColorMap(summary: UsageSummary): Map<String, Color> {
-    val palette = chartPalette()
-    val totals = LinkedHashMap<String, Long>()
-    summary.months.forEach { month ->
-        month.usageByShare.forEach { (name, value) ->
-            totals[name] = (totals[name] ?: 0L) + value
-        }
-    }
-    // 只有采购、没有消耗的品类也要有稳定颜色
-    summary.priceTrends.forEach { trend ->
-        if (!totals.containsKey(trend.name)) totals[trend.name] = 0L
-    }
-    val ordered = totals.entries
-        .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-        .map { it.key }
-    return remember(ordered, palette) {
-        ordered.withIndex().associate { (index, name) -> name to palette[index % palette.size] }
     }
 }
 

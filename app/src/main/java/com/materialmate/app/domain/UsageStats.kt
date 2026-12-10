@@ -48,9 +48,6 @@ data class MonthlyUsage(
     val purchaseRolls: Int
 ) {
     val fullLabel: String get() = "${month.year} 年 ${month.monthValue} 月"
-
-    val hasAny: Boolean
-        get() = usageGrams > 0 || purchaseRolls > 0
 }
 
 /** 占比维度中的一项（品类或品牌）。 */
@@ -139,6 +136,7 @@ data class UsageSummary(
     val previousMonth: MonthlyUsage? = null,
     val shares: List<CategoryShare> = emptyList(),
     val shareDimensionLabel: String = "品类",
+    val chartOrder: List<String> = emptyList(),
     val priceTrends: List<CategoryPriceTrend> = emptyList(),
     val stock: StockBreakdown = StockBreakdown(),
     val totalUsageGrams: Long = 0,
@@ -157,8 +155,6 @@ data class UsageSummary(
             if (previous <= 0) return null
             return ((current - previous) * 100.0 / previous).roundToInt()
         }
-
-    val totalUsageKgLabel: String get() = Formatters.gramsToKg(totalUsageGrams)
 }
 
 /**
@@ -199,6 +195,9 @@ object UsageStats {
         if (scoped.isEmpty()) return UsageSummary()
 
         val currentMonth = YearMonth.from(today)
+        // 上月环比还需要上上月；最短筛选范围正好覆盖这两个月。
+        val firstMonth = currentMonth.minusMonths((range.months.takeIf { it > 0 } ?: MAX_ALL_MONTHS) - 1L)
+        val firstDay = firstMonth.atDay(1)
         // 已限定某个品类时，占比维度改为品牌，否则品类占比只剩一项
         val shareKey: (InventoryItemEntity) -> String = if (category.isNullOrBlank()) {
             { item -> item.typeName }
@@ -208,6 +207,7 @@ object UsageStats {
 
         val buckets = HashMap<YearMonth, MonthBucket>()
         val priceBuckets = HashMap<PriceBucketKey, LongArray>()
+        val chartTotals = HashMap<String, Long>()
         val recentWindowStart = today.minusDays(RECENT_WINDOW_DAYS - 1)
 
         var recentUsageGrams = 0.0
@@ -216,29 +216,34 @@ object UsageStats {
         var totalPurchaseGrams = 0L
         var totalPurchaseAmount = 0L
         var totalPurchaseRolls = 0
+        var earliestMonth = currentMonth
 
         for (item in scoped) {
             val unitWeight = item.unitWeightGrams.coerceAtLeast(1)
             val purchaseDate = parseDate(item.inboundDate) ?: today
             val purchaseMonth = YearMonth.from(purchaseDate)
+            earliestMonth = minOf(earliestMonth, purchaseMonth)
 
             // 采购侧：完全按入库记录归月，不做任何估算
-            buckets.bucket(purchaseMonth).apply {
-                purchaseGrams += item.unitWeightGrams.toLong()
-                purchaseAmountCents += item.unitPriceCents.toLong()
-                purchaseRolls += 1
-            }
-            priceBuckets.getOrPut(PriceBucketKey(item.typeName, purchaseMonth)) { LongArray(2) }
-                .let { bucket ->
+            if (purchaseMonth in firstMonth..currentMonth) {
+                buckets.bucket(purchaseMonth).apply {
+                    purchaseGrams += item.unitWeightGrams.toLong()
+                    purchaseAmountCents += item.unitPriceCents.toLong()
+                    purchaseRolls += 1
+                }
+                priceBuckets.getOrPut(PriceBucketKey(item.typeName, purchaseMonth)) { LongArray(2) }.let { bucket ->
                     bucket[0] += item.unitWeightGrams.toLong()
                     bucket[1] += item.unitPriceCents.toLong()
                 }
+            }
 
             totalPurchaseGrams += item.unitWeightGrams.toLong()
             totalPurchaseAmount += item.unitPriceCents.toLong()
             totalPurchaseRolls += 1
 
             val usedGrams = (item.unitWeightGrams - item.remainingGrams).coerceAtLeast(0)
+            val key = shareKey(item)
+            chartTotals[key] = (chartTotals[key] ?: 0L) + usedGrams
             totalUsageGrams += usedGrams.toLong()
             if (usedGrams <= 0) continue
 
@@ -251,7 +256,8 @@ object UsageStats {
             recentUsageGrams += usedGrams.toDouble() *
                 overlapDays(startDate, today, recentWindowStart, today) / totalDays
 
-            var month = YearMonth.from(startDate)
+            // 旧月份无需建桶，当前范围仍按完整入库至今的天数摊分。
+            var month = YearMonth.from(maxOf(startDate, firstDay))
             while (!month.isAfter(currentMonth)) {
                 val overlap = overlapDays(
                     startDate,
@@ -262,7 +268,6 @@ object UsageStats {
                 if (overlap > 0) {
                     val share = overlap / totalDays
                     val bucket = buckets.bucket(month)
-                    val key = shareKey(item)
                     bucket.usageGrams += usedGrams * share
                     bucket.usageCostCents += usedCost * share
                     bucket.usageByShare[key] = (bucket.usageByShare[key] ?: 0.0) + usedGrams * share
@@ -272,14 +277,16 @@ object UsageStats {
             }
         }
 
-        val monthKeys = monthKeysFor(range, currentMonth, buckets.keys)
+        val startMonth = if (range == StatsRange.ALL) maxOf(earliestMonth, firstMonth) else firstMonth
+        val monthKeys = (0..ChronoUnit.MONTHS.between(startMonth, currentMonth).toInt())
+            .map { startMonth.plusMonths(it.toLong()) }
         val crossYear = monthKeys.first().year != monthKeys.last().year
         val months = monthKeys.map { month ->
             monthUsage(month, buckets[month], crossYear)
         }
 
         val shares = buildShares(months)
-        val priceTrends = buildPriceTrends(priceBuckets, monthKeys.toSet(), crossYear)
+        val priceTrends = buildPriceTrends(priceBuckets, crossYear)
         val stock = buildStock(scoped, recentUsageGrams)
 
         return UsageSummary(
@@ -288,6 +295,9 @@ object UsageStats {
             previousMonth = monthUsage(currentMonth.minusMonths(2), buckets[currentMonth.minusMonths(2)], crossYear),
             shares = shares,
             shareDimensionLabel = if (category.isNullOrBlank()) "品类" else "品牌",
+            chartOrder = chartTotals.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+                .map { it.key },
             priceTrends = priceTrends,
             stock = stock,
             totalUsageGrams = totalUsageGrams,
@@ -302,27 +312,6 @@ object UsageStats {
             },
             hasData = true
         )
-    }
-
-    private fun monthKeysFor(
-        range: StatsRange,
-        currentMonth: YearMonth,
-        dataMonths: Set<YearMonth>
-    ): List<YearMonth> {
-        val earliest = dataMonths.minOrNull()
-        val start = when {
-            range.months > 0 -> currentMonth.minusMonths(range.months - 1L)
-            earliest != null -> maxOf(earliest, currentMonth.minusMonths(MAX_ALL_MONTHS - 1L))
-            else -> currentMonth
-        }
-        val safeStart = if (start.isAfter(currentMonth)) currentMonth else start
-        return buildList {
-            var month = safeStart
-            while (!month.isAfter(currentMonth)) {
-                add(month)
-                month = month.plusMonths(1)
-            }
-        }
     }
 
     private fun monthUsage(
@@ -369,7 +358,6 @@ object UsageStats {
 
     private fun buildPriceTrends(
         priceBuckets: Map<PriceBucketKey, LongArray>,
-        months: Set<YearMonth>,
         crossYear: Boolean
     ): List<CategoryPriceTrend> {
         val points = HashMap<String, MutableList<PricePoint>>()
@@ -377,7 +365,7 @@ object UsageStats {
         val amount = HashMap<String, Long>()
 
         for ((key, value) in priceBuckets) {
-            if (key.month !in months || value[0] <= 0) continue
+            if (value[0] <= 0) continue
             points.getOrPut(key.category) { mutableListOf() }.add(
                 PricePoint(
                     month = key.month,

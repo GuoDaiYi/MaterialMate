@@ -81,6 +81,9 @@ interface InventoryDao {
     @Query("SELECT COUNT(*) FROM inventory_item WHERE typeName = :name")
     suspend fun countByType(name: String): Int
 
+    @Query("SELECT COUNT(*) FROM inventory_item WHERE subtypeName = :name")
+    suspend fun countBySubtype(name: String): Int
+
     @Query("SELECT COUNT(*) FROM inventory_item WHERE colorName = :name")
     suspend fun countByColor(name: String): Int
 

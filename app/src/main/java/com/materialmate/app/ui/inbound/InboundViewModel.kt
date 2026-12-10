@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 
@@ -46,7 +47,7 @@ data class ConfirmPayload(
     val unitWeightGrams: Int,
     val rolls: Int,
     val unitPriceCents: Int,
-    val totalPriceCents: Int,
+    val totalPriceCents: Long,
     val inboundDate: String,
     val note: String
 )
@@ -90,35 +91,44 @@ data class InboundUiState(
 
     val effectiveRolls: Int
         get() {
-            val value = rollsInput.trim().toBigDecimalOrNull() ?: return 1
-            return value.setScale(0, RoundingMode.HALF_UP).toInt().coerceIn(1, 99)
+            val value = parsedRolls ?: return 1
+            return value.coerceIn(BigDecimal.ONE, BigDecimal.valueOf(99))
+                .setScale(0, RoundingMode.HALF_UP).toInt()
         }
+
+    private val parsedRolls: BigDecimal?
+        get() = rollsInput.trim().takeIf { text -> text.all { it.isDigit() || it == '.' } }
+            ?.toBigDecimalOrNull()
 
     val rollsError: String?
         get() {
             val text = rollsInput.trim()
             if (text.isEmpty()) return null
-            val value = text.toBigDecimalOrNull() ?: return "请输入正确的卷数"
+            val value = parsedRolls ?: return "请输入正确的卷数"
             if (value.stripTrailingZeros().scale() > 0) return "卷数必须为整数"
-            return if (value.toInt() in 1..99) null else "卷数需在 1–99 之间"
+            return if (value in BigDecimal.ONE..BigDecimal.valueOf(99)) null else "卷数需在 1–99 之间"
         }
 
     val unitPriceError: Boolean
-        get() = unitPriceInput.isNotBlank() && PriceMath.parseInputToCents(unitPriceInput) == null
+        get() = lastEditedPrice == PriceField.UNIT && PriceMath.parseInputToCents(unitPriceInput) == null
 
     val totalPriceError: Boolean
-        get() = totalPriceInput.isNotBlank() && PriceMath.parseInputToCents(totalPriceInput) == null
+        get() = lastEditedPrice == PriceField.TOTAL && parsedTotalPrice == null
+
+    internal val parsedTotalPrice: Long?
+        get() = PriceMath.parseTotalInputToCents(totalPriceInput)
+            ?.takeIf { it <= PriceMath.totalFromUnit(Int.MAX_VALUE, effectiveRolls) }
 
     val totalWeightGrams: Int
         get() = (selectedWeight?.grams ?: 0) * effectiveRolls
 
-    val totalPriceCents: Int
-        get() {
-            val unit = PriceMath.parseInputToCents(unitPriceInput)
-            if (unit != null) {
-                return PriceMath.totalFromUnit(unit, effectiveRolls)
-            }
-            return PriceMath.parseInputToCents(totalPriceInput) ?: 0
+    val totalPriceCents: Long
+        get() = when (lastEditedPrice) {
+            PriceField.UNIT -> PriceMath.totalFromUnit(
+                PriceMath.parseInputToCents(unitPriceInput) ?: 0, effectiveRolls
+            )
+            PriceField.TOTAL -> parsedTotalPrice ?: 0L
+            null -> 0L
         }
 }
 
@@ -172,9 +182,8 @@ class InboundViewModel(
     fun onWeightSelected(id: Long) = _state.update { it.copy(selectedWeightId = id) }
 
     fun onRollsChange(input: String) {
-        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2, maxIntegerDigits = 3)
         _state.update { state ->
-            state.copy(rollsInput = sanitized).recalculated()
+            state.copy(rollsInput = input.take(32)).recalculated()
         }
     }
 
@@ -192,36 +201,20 @@ class InboundViewModel(
     }
 
     fun onUnitPriceChange(input: String) {
-        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2)
-        _state.update { state ->
-            val unitCents = PriceMath.parseInputToCents(sanitized)
-            val totalInput = if (unitCents == null) {
-                ""
-            } else {
-                PriceMath.centsToInput(PriceMath.totalFromUnit(unitCents, state.effectiveRolls))
-            }
-            state.copy(
-                unitPriceInput = sanitized,
-                totalPriceInput = totalInput,
-                lastEditedPrice = if (sanitized.isBlank()) null else PriceField.UNIT
-            )
+        _state.update {
+            it.copy(
+                unitPriceInput = input.take(32),
+                lastEditedPrice = PriceField.UNIT
+            ).recalculated()
         }
     }
 
     fun onTotalPriceChange(input: String) {
-        val sanitized = Formatters.sanitizeDecimalInput(input, maxDecimals = 2)
-        _state.update { state ->
-            val totalCents = PriceMath.parseInputToCents(sanitized)
-            val unitInput = if (totalCents == null) {
-                ""
-            } else {
-                PriceMath.centsToInput(PriceMath.unitFromTotal(totalCents, state.effectiveRolls))
-            }
-            state.copy(
-                totalPriceInput = sanitized,
-                unitPriceInput = unitInput,
-                lastEditedPrice = if (sanitized.isBlank()) null else PriceField.TOTAL
-            )
+        _state.update {
+            it.copy(
+                totalPriceInput = input.take(32),
+                lastEditedPrice = PriceField.TOTAL
+            ).recalculated()
         }
     }
 
@@ -231,22 +224,13 @@ class InboundViewModel(
         val current = _state.value
         val brand = current.selectedBrand ?: return postMessage("请先选择品牌")
         val type = current.selectedType ?: return postMessage("请先选择种类")
+        val subtype = current.selectedSubtype ?: return postMessage("请先选择子项")
         val color = current.selectedColor ?: return postMessage("请先选择颜色")
         val weight = current.selectedWeight ?: return postMessage("请先选择单卷重量")
 
-        val rollsText = current.rollsInput.trim()
-        if (rollsText.isEmpty()) return postMessage("请填写卷数")
-        val rollsDecimal = rollsText.toBigDecimalOrNull()
-            ?: return postMessage("请输入正确的卷数")
-        if (rollsDecimal.stripTrailingZeros().scale() > 0) {
-            return postMessage("卷数必须是整数，请修改后再入库")
-        }
-        val rolls = rollsDecimal.toInt()
-        if (rolls !in 1..99) return postMessage("卷数需在 1–99 之间")
-
-        val unitCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0
-        val totalCents = PriceMath.parseInputToCents(current.totalPriceInput)
-            ?: PriceMath.totalFromUnit(unitCents, rolls)
+        if (current.rollsInput.isBlank()) return postMessage("请填写卷数")
+        current.rollsError?.let { return postMessage(it) }
+        if (current.unitPriceError || current.totalPriceError) return
 
         _state.update {
             it.copy(
@@ -254,14 +238,14 @@ class InboundViewModel(
                     brandName = brand.name,
                     brandCode = brand.code,
                     typeName = type.name,
-                    subtypeName = current.selectedSubtype?.name.orEmpty(),
+                    subtypeName = subtype.name,
                     colorName = color.name,
                     colorCode = color.code,
                     colorHex = color.hex,
                     unitWeightGrams = weight.grams,
-                    rolls = rolls,
-                    unitPriceCents = unitCents,
-                    totalPriceCents = totalCents,
+                    rolls = current.effectiveRolls,
+                    unitPriceCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0,
+                    totalPriceCents = current.totalPriceCents,
                     inboundDate = LocalDate.now().toString(),
                     note = it.note.trim()
                 )
@@ -269,7 +253,11 @@ class InboundViewModel(
         }
     }
 
-    fun dismissConfirm() = _state.update { it.copy(confirmPayload = null) }
+    fun dismissConfirm() = _state.update { if (it.isSaving) it else it.copy(confirmPayload = null) }
+
+    fun resetDraft() = _state.update {
+        if (it.isSaving) it else it.cleared()
+    }
 
     fun confirmInbound() {
         val payload = _state.value.confirmPayload ?: return
@@ -287,17 +275,12 @@ class InboundViewModel(
                 colorHex = payload.colorHex,
                 unitWeightGrams = payload.unitWeightGrams,
                 rollCount = payload.rolls,
-                unitPriceCents = payload.unitPriceCents,
+                totalPriceCents = payload.totalPriceCents,
                 inboundDate = LocalDate.parse(payload.inboundDate),
                 note = payload.note
             ).onSuccess { tickets ->
                 _state.update {
-                    InboundUiState(
-                        dictionaries = it.dictionaries,
-                        selectedSubtypeId = defaultSubtypeId(it.dictionaries),
-                        selectedWeightId = defaultWeightId(it.dictionaries),
-                        message = "入库成功，已生成 ${tickets.size} 条记录"
-                    )
+                    it.cleared().copy(message = "入库成功，已生成 ${tickets.size} 条记录")
                 }
             }.onFailure { error ->
                 _state.update {
@@ -322,34 +305,32 @@ class InboundViewModel(
         dictionaries.subtypes.firstOrNull { it.name.equals("Basic", ignoreCase = true) }?.id
             ?: dictionaries.subtypes.firstOrNull()?.id
 
-    private fun InboundUiState.recalculated(): InboundUiState {
-        if (rollsInput.trim().toBigDecimalOrNull() == null) return this
-        val rolls = effectiveRolls
-        return when (lastEditedPrice) {
-            PriceField.UNIT -> {
-                val unitCents = PriceMath.parseInputToCents(unitPriceInput)
-                if (unitCents == null) {
-                    copy(totalPriceInput = "")
-                } else {
-                    copy(totalPriceInput = PriceMath.centsToInput(
-                        PriceMath.totalFromUnit(unitCents, rolls)
-                    ))
-                }
-            }
+    private fun InboundUiState.cleared() = InboundUiState(
+        dictionaries = dictionaries,
+        selectedSubtypeId = defaultSubtypeId(dictionaries),
+        selectedWeightId = defaultWeightId(dictionaries)
+    )
 
-            PriceField.TOTAL -> {
-                val totalCents = PriceMath.parseInputToCents(totalPriceInput)
-                if (totalCents == null) {
-                    copy(unitPriceInput = "")
-                } else {
-                    copy(unitPriceInput = PriceMath.centsToInput(
-                        PriceMath.unitFromTotal(totalCents, rolls)
-                    ))
-                }
+    private fun InboundUiState.recalculated(): InboundUiState = when (lastEditedPrice) {
+        PriceField.UNIT -> {
+            val total = PriceMath.parseInputToCents(unitPriceInput)?.let {
+                Formatters.centsToYuan(PriceMath.totalFromUnit(it, effectiveRolls))
             }
-
-            null -> this
+            copy(
+                totalPriceInput = total.orEmpty(),
+                lastEditedPrice = PriceField.UNIT.takeIf { unitPriceInput.isNotBlank() }
+            )
         }
+        PriceField.TOTAL -> {
+            val unit = parsedTotalPrice?.let {
+                Formatters.centsToYuan(PriceMath.unitFromTotal(it, effectiveRolls))
+            }
+            copy(
+                unitPriceInput = unit.orEmpty(),
+                lastEditedPrice = PriceField.TOTAL.takeIf { totalPriceInput.isNotBlank() }
+            )
+        }
+        null -> this
     }
 
     companion object {

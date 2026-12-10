@@ -1,32 +1,20 @@
 package com.materialmate.app.domain
 
-import java.math.BigDecimal
-import java.math.RoundingMode
-
 object PriceMath {
 
-    fun parseInputToCents(text: String): Int? {
+    private val pricePattern = Regex("(?:[0-9]+(?:\\.[0-9]{0,2})?|\\.[0-9]{1,2})")
+
+    fun parseInputToCents(text: String): Int? =
+        parseTotalInputToCents(text)?.takeIf { it <= Int.MAX_VALUE }?.toInt()
+
+    fun parseTotalInputToCents(text: String): Long? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return null
-        val value = trimmed.toBigDecimalOrNull() ?: return null
-        if (value < BigDecimal.ZERO) return null
-        return value.setScale(2, RoundingMode.HALF_UP)
-            .multiply(BigDecimal(100))
-            .toInt()
+        if (!pricePattern.matches(trimmed)) return null
+        return trimmed.toBigDecimal().movePointRight(2).toPlainString().toLongOrNull()
     }
 
-    fun centsToInput(cents: Int): String =
-        BigDecimal(cents).divide(BigDecimal(100)).setScale(2, RoundingMode.HALF_UP).toPlainString()
+    fun totalFromUnit(unitPriceCents: Int, rolls: Int): Long = unitPriceCents.toLong() * rolls
 
-    fun totalFromUnit(unitPriceCents: Int, rolls: Int): Int =
-        (unitPriceCents.toLong() * rolls)
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
-
-    fun unitFromTotal(totalPriceCents: Int, rolls: Int): Int {
-        if (rolls <= 0) return 0
-        return BigDecimal(totalPriceCents)
-            .divide(BigDecimal(rolls), 0, RoundingMode.HALF_UP)
-            .toInt()
-    }
+    fun unitFromTotal(totalPriceCents: Long, rolls: Int): Int =
+        ((totalPriceCents + rolls / 2) / rolls).toInt()
 }

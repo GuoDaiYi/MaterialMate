@@ -9,7 +9,6 @@ import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
-import com.materialmate.app.domain.Formatters
 import kotlinx.coroutines.flow.Flow
 
 class DictionaryRepository(
@@ -23,6 +22,11 @@ class DictionaryRepository(
     val subtypes: Flow<List<MaterialSubtypeEntity>> = dictionaryDao.observeSubtypes()
     val colors: Flow<List<ColorLabelEntity>> = dictionaryDao.observeColors()
     val weights: Flow<List<WeightPresetEntity>> = dictionaryDao.observeWeights()
+
+    suspend fun countByBrand(name: String): Int = inventoryDao.countByBrand(name)
+    suspend fun countByType(name: String): Int = inventoryDao.countByType(name)
+    suspend fun countBySubtype(name: String): Int = inventoryDao.countBySubtype(name)
+    suspend fun countByColor(name: String): Int = inventoryDao.countByColor(name)
 
     suspend fun addBrand(rawName: String, rawCode: String): Result<Unit> = runCatching {
         val name = validateName(rawName, "品牌")
@@ -148,19 +152,6 @@ class DictionaryRepository(
 
     suspend fun deleteColor(id: Long) {
         dictionaryDao.deleteColor(id)
-    }
-
-    suspend fun addWeight(rawKg: String): Result<Unit> = runCatching {
-        val grams = Formatters.parseKgToGrams(rawKg)
-            ?: throw IllegalArgumentException("请输入正确的重量")
-        require(grams > 0) { "重量必须大于 0" }
-        require(!dictionaryDao.weightExists(grams)) {
-            "重量 ${Formatters.gramsToKgWithUnit(grams)} 已存在"
-        }
-        dictionaryDao.insertWeight(
-            WeightPresetEntity(grams = grams, sortOrder = dictionaryDao.nextWeightSortOrder())
-        )
-        Unit
     }
 
     private fun validateName(rawName: String, label: String): String {

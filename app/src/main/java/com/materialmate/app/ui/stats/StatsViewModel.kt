@@ -25,7 +25,7 @@ data class StatsUiState(
     val range: StatsRange = StatsRange.LAST_6,
     val category: String? = null,
     val categories: List<String> = emptyList(),
-    val summary: UsageSummary = UsageSummary(),
+    val summary: UsageSummary? = null,
     /** 「上月」的完整文案，例如 2026 年 11 月 */
     val lastMonthLabel: String = "",
     val message: String? = null
@@ -37,6 +37,7 @@ class StatsViewModel(
 
     private val range = MutableStateFlow(StatsRange.LAST_6)
     private val category = MutableStateFlow<String?>(null)
+    private val date = MutableStateFlow(LocalDate.now())
     private val message = MutableStateFlow<String?>(null)
 
     /**
@@ -45,14 +46,13 @@ class StatsViewModel(
      */
     val state: StateFlow<StatsUiState> = combine(
         inventoryRepository.items.catch { error ->
-            postMessage("读取库存失败：${error.message ?: "数据库异常"}")
+            message.value = "读取库存失败：${error.message ?: "数据库异常"}"
             emit(emptyList())
         },
         range,
         category,
-        message
-    ) { items, currentRange, currentCategory, currentMessage ->
-        val today = LocalDate.now()
+        date
+    ) { items, currentRange, currentCategory, today ->
         val categories = UsageStats.categoryOptions(items)
         // 品类被删除或改名后，原来的筛选值不再有效，自动回落到「全部品类」
         val safeCategory = currentCategory?.takeIf { it in categories }
@@ -61,17 +61,15 @@ class StatsViewModel(
             category = safeCategory,
             categories = categories,
             summary = UsageStats.analyze(items, today, currentRange, safeCategory),
-            lastMonthLabel = monthLabel(YearMonth.from(today).minusMonths(1)),
-            message = currentMessage
+            lastMonthLabel = monthLabel(YearMonth.from(today).minusMonths(1))
         )
     }
         .flowOn(Dispatchers.Default)
+        .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage) }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = StatsUiState(
-                lastMonthLabel = monthLabel(YearMonth.now().minusMonths(1))
-            )
+            started = SharingStarted.Lazily,
+            initialValue = StatsUiState()
         )
 
     fun onRangeChange(value: StatsRange) {
@@ -87,8 +85,8 @@ class StatsViewModel(
         message.value = null
     }
 
-    private fun postMessage(text: String) {
-        message.value = text
+    fun refreshDate() {
+        date.value = LocalDate.now()
     }
 
     private fun monthLabel(month: YearMonth): String =

@@ -1,5 +1,7 @@
 package com.materialmate.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
@@ -21,31 +23,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.inbound.InboundScreen
+import com.materialmate.app.ui.inbound.InboundViewModel
 import com.materialmate.app.ui.inventory.InventoryScreen
 import com.materialmate.app.ui.settings.SettingsScreen
 import com.materialmate.app.ui.stats.StatsScreen
 
 private enum class AppDestination(
-    val route: String,
     val label: String,
     val title: String,
     val icon: ImageVector
 ) {
-    Inbound("inbound", "入库", "登记入库", Icons.Outlined.AddCircleOutline),
-    Inventory("inventory", "库存", "库存管理", Icons.Outlined.Inventory2),
-    Stats("stats", "数据", "数据统计", Icons.Outlined.BarChart),
-    Settings("settings", "设置", "设置", Icons.Outlined.Settings)
+    Inbound("入库", "登记入库", Icons.Outlined.AddCircleOutline),
+    Inventory("库存", "库存管理", Icons.Outlined.Inventory2),
+    Stats("数据", "数据统计", Icons.Outlined.BarChart),
+    Settings("设置", "设置", Icons.Outlined.Settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,13 +57,14 @@ fun MaterialMateApp(
     themeMode: ThemeMode,
     onToggleTheme: () -> Unit
 ) {
-    val navController = rememberNavController()
+    val inboundViewModel: InboundViewModel = viewModel(factory = InboundViewModel.factory(container))
     val snackbarHostState = remember { SnackbarHostState() }
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = backStackEntry?.destination
-    val currentRoute = currentDestination?.route ?: AppDestination.Inbound.route
-    val currentScreen = AppDestination.entries.firstOrNull { it.route == currentRoute }
-        ?: AppDestination.Inbound
+    var currentScreen by rememberSaveable { mutableStateOf(AppDestination.Inbound) }
+    val pageState = rememberSaveableStateHolder()
+
+    BackHandler(enabled = currentScreen != AppDestination.Inbound) {
+        currentScreen = AppDestination.Inbound
+    }
 
     Scaffold(
         topBar = {
@@ -80,25 +83,12 @@ fun MaterialMateApp(
         bottomBar = {
             NavigationBar {
                 AppDestination.entries.forEach { destination ->
-                    val selected = currentDestination?.hierarchy?.any {
-                        it.route == destination.route
-                    } == true
                     NavigationBarItem(
-                        selected = selected,
+                        selected = destination == currentScreen,
                         onClick = {
-                            if (!selected) {
-                                if (destination == AppDestination.Inbound) {
-                                    navController.navigate(destination.route) {
-                                        popUpTo(AppDestination.Inbound.route) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                } else {
-                                    navController.navigate(destination.route) {
-                                        popUpTo(AppDestination.Inbound.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
+                            if (destination != currentScreen) {
+                                if (currentScreen == AppDestination.Inbound) inboundViewModel.resetDraft()
+                                currentScreen = destination
                             }
                         },
                         icon = { Icon(destination.icon, contentDescription = destination.label) },
@@ -109,22 +99,14 @@ fun MaterialMateApp(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = AppDestination.Inbound.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(AppDestination.Inbound.route) {
-                InboundScreen(container = container, snackbarHostState = snackbarHostState)
-            }
-            composable(AppDestination.Inventory.route) {
-                InventoryScreen(container = container, snackbarHostState = snackbarHostState)
-            }
-            composable(AppDestination.Stats.route) {
-                StatsScreen(container = container, snackbarHostState = snackbarHostState)
-            }
-            composable(AppDestination.Settings.route) {
-                SettingsScreen(container = container, snackbarHostState = snackbarHostState)
+        Box(Modifier.padding(innerPadding)) {
+            pageState.SaveableStateProvider(currentScreen.name) {
+                when (currentScreen) {
+                    AppDestination.Inbound -> InboundScreen(inboundViewModel, snackbarHostState)
+                    AppDestination.Inventory -> InventoryScreen(container, snackbarHostState)
+                    AppDestination.Stats -> StatsScreen(container, snackbarHostState)
+                    AppDestination.Settings -> SettingsScreen(container, snackbarHostState)
+                }
             }
         }
     }

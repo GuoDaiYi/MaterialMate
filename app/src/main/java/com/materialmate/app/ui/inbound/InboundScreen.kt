@@ -53,8 +53,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
@@ -62,10 +60,9 @@ import com.materialmate.app.ui.components.SpoolGauge
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboundScreen(
-    container: AppContainer,
+    viewModel: InboundViewModel,
     snackbarHostState: SnackbarHostState
 ) {
-    val viewModel: InboundViewModel = viewModel(factory = InboundViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(state.message) {
@@ -157,6 +154,7 @@ fun InboundScreen(
             )
             RollsField(
                 value = state.rollsInput,
+                rolls = state.effectiveRolls,
                 isError = state.rollsError != null,
                 onValueChange = viewModel::onRollsChange,
                 onDecrease = { viewModel.onRollsStep(-1) },
@@ -233,7 +231,10 @@ fun InboundScreen(
                         "总重量",
                         Formatters.gramsToKgWithUnit(payload.unitWeightGrams * payload.rolls)
                     )
-                    ConfirmRow("单卷价格", Formatters.centsToYuanWithSymbol(payload.unitPriceCents))
+                    ConfirmRow(
+                        if (payload.totalPriceCents % payload.rolls == 0L) "单卷价格" else "单卷均价",
+                        Formatters.centsToYuanWithSymbol(payload.unitPriceCents)
+                    )
                     ConfirmRow("总价", Formatters.centsToYuanWithSymbol(payload.totalPriceCents))
                     ConfirmRow("入库日期", payload.inboundDate)
                     ConfirmRow("备注", payload.note.ifBlank { "—" })
@@ -350,6 +351,7 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun RollsField(
     value: String,
+    rolls: Int,
     isError: Boolean,
     onValueChange: (String) -> Unit,
     onDecrease: () -> Unit,
@@ -368,7 +370,7 @@ private fun RollsField(
         leadingIcon = {
             IconButton(
                 onClick = onDecrease,
-                enabled = (value.toIntOrNull() ?: 1) > 1,
+                enabled = value.isNotBlank() && rolls > 1,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
@@ -381,7 +383,7 @@ private fun RollsField(
             IconButton(
                 onClick = onIncrease,
                 // 未输入时也要可点：点一次直接填入 1 卷
-                enabled = (value.toIntOrNull() ?: 0) < 99,
+                enabled = rolls < 99,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
@@ -419,7 +421,7 @@ private fun PriceField(
 private fun InboundSummaryBar(
     rolls: Int,
     totalWeightGrams: Int,
-    totalPriceCents: Int,
+    totalPriceCents: Long,
     onConfirm: () -> Unit
 ) {
     // 结算条属于「块级」信息（与统计卡、分组标题同级）：灰底、无描边

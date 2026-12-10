@@ -87,4 +87,36 @@ class UsageStatsTest {
         assertEquals(1, trend.points.size)
         assertEquals(false, trend.hasChange)
     }
+
+    @Test
+    fun shorterRangeKeepsRecentUsageAndAllTimeIndicators() {
+        val items = listOf(
+            roll(id = "old", type = "旧品类", inboundDate = "1900-01-01"),
+            roll(id = "new", type = "新品类", inboundDate = "2026-12-01", remaining = 900)
+        )
+
+        val all = UsageStats.analyze(items, today, StatsRange.ALL, category = null)
+        val recent = UsageStats.analyze(items, today, StatsRange.LAST_3, category = null)
+
+        assertEquals(24, all.months.size)
+        assertEquals(all.months.takeLast(3).map { it.usageGrams }, recent.months.map { it.usageGrams })
+        assertEquals(all.lastMonth?.usageGrams, recent.lastMonth?.usageGrams)
+        assertEquals(all.previousMonth?.usageGrams, recent.previousMonth?.usageGrams)
+        assertEquals(1100L, recent.totalUsageGrams)
+        assertEquals(6000L, recent.totalPurchaseAmountCents)
+        assertEquals(all.stock, recent.stock)
+        assertEquals(listOf("旧品类", "新品类"), recent.chartOrder)
+        assertEquals(all.chartOrder, recent.chartOrder)
+    }
+
+    @Test
+    fun allRangeKeepsWindowForOldUnusedPurchase() {
+        val items = listOf(roll(inboundDate = "2000-01-01", remaining = 1000, status = "UNOPENED"))
+
+        val summary = UsageStats.analyze(items, today, StatsRange.ALL, category = null)
+
+        assertEquals(24, summary.months.size)
+        assertEquals(0, summary.months.sumOf { it.purchaseRolls })
+        assertEquals(1, summary.totalPurchaseRolls)
+    }
 }

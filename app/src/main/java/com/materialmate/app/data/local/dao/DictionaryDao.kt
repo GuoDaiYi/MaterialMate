@@ -127,12 +127,4 @@ interface DictionaryDao {
     @Query("SELECT * FROM weight_preset ORDER BY sortOrder ASC, id ASC")
     suspend fun getWeights(): List<WeightPresetEntity>
 
-    @Insert
-    suspend fun insertWeight(weight: WeightPresetEntity): Long
-
-    @Query("SELECT EXISTS(SELECT 1 FROM weight_preset WHERE grams = :grams)")
-    suspend fun weightExists(grams: Int): Boolean
-
-    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM weight_preset")
-    suspend fun nextWeightSortOrder(): Int
 }

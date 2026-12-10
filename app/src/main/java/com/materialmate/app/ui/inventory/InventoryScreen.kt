@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -46,9 +47,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,8 +89,12 @@ fun InventoryScreen(
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
     var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
+    var searchInput by rememberSaveable { mutableStateOf("") }
+    var expandedGroups by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+    ) { mutableStateOf(emptySet()) }
 
+    LaunchedEffect(Unit) { viewModel.onQueryChange(searchInput) }
     LaunchedEffect(state.message) {
         state.message?.let { message ->
             snackbarHostState.showSnackbar(message)
@@ -96,6 +102,14 @@ fun InventoryScreen(
         }
     }
 
+    if (state.isLoading) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    val searching = state.query.isNotBlank()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 0.dp, bottom = 24.dp),
@@ -111,8 +125,11 @@ fun InventoryScreen(
 
             item {
                 OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::onQueryChange,
+                    value = searchInput,
+                    onValueChange = {
+                        searchInput = it.take(50)
+                        viewModel.onQueryChange(searchInput)
+                    },
                     // 胶囊形输入框里长标签会被轮廓缺口挤压换行，标签只留「搜索」两字，
                     // 完整范围提示放到 placeholder（聚焦后才显示）
                     label = { Text("搜索") },
@@ -129,8 +146,11 @@ fun InventoryScreen(
                         Icon(Icons.Outlined.Search, contentDescription = null)
                     },
                     trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                        if (searchInput.isNotEmpty()) {
+                            IconButton(onClick = {
+                                searchInput = ""
+                                viewModel.onQueryChange(searchInput)
+                            }) {
                                 Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
                             }
                         }
@@ -151,13 +171,15 @@ fun InventoryScreen(
 
         state.groups.forEach { group ->
             val groupKey = group.storageKey
-            val expanded = state.query.isNotBlank() || expandedGroups[groupKey] == true
+            val expanded = searching || groupKey in expandedGroups
             // 分组标题吸顶：展开后滚动长列表时标题始终留在顶部，点「收起」只收起当前这一种耗材
             stickyHeader(key = "group:$groupKey") {
                 InventoryGroupHeader(
                     group = group,
                     expanded = expanded,
-                    onToggle = { expandedGroups[groupKey] = !expanded },
+                    onToggle = {
+                        expandedGroups = if (expanded) expandedGroups - groupKey else expandedGroups + groupKey
+                    }.takeUnless { searching },
                     onDeleteGroup = { deletingGroup = it }
                 )
             }
@@ -226,9 +248,9 @@ fun InventoryScreen(
             title = { Text("删除整组耗材") },
             text = {
                 Text(
-                    "确定删除 ${group.brandName} · ${group.typeName} · ${group.colorName} · " +
+                    "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
                         "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg 的全部 " +
-                        "${group.rollCount} 卷吗？删除后不可恢复。"
+                        "${group.totalRollCount} 卷吗？删除后不可恢复。"
                 )
             },
             confirmButton = {
@@ -340,9 +362,6 @@ private fun StatCard(
     }
 }
 
-private val InventoryGroup.storageKey: String
-    get() = "$brandName|$typeName|$subtypeName|$colorName|$unitWeightGrams"
-
 private val InventoryItemEntity.typeLabel: String
     get() = if (subtypeName.isBlank()) typeName else "$typeName-$subtypeName"
 
@@ -350,7 +369,7 @@ private val InventoryItemEntity.typeLabel: String
 private fun InventoryGroupHeader(
     group: InventoryGroup,
     expanded: Boolean,
-    onToggle: () -> Unit,
+    onToggle: (() -> Unit)?,
     onDeleteGroup: (InventoryGroup) -> Unit
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
@@ -372,7 +391,7 @@ private fun InventoryGroupHeader(
                 spotColor = Color.Black.copy(alpha = 0.62f)
             )
             .clip(headerShape)
-            .clickable(onClick = onToggle),
+            .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle)),
         shape = headerShape,
         // 分组头是「块级」信息：灰底无描边，与下方白色单卷卡形成层级差
         color = MaterialTheme.colorScheme.surfaceVariant
@@ -437,7 +456,7 @@ private fun InventoryGroupHeader(
                 )
             }
             // 展开与折叠共用同一个胶囊按钮，只切换图标方向与文字
-            ExpandToggleChip(expanded = expanded)
+            if (onToggle != null) ExpandToggleChip(expanded = expanded)
         }
     }
 }
@@ -692,7 +711,7 @@ private fun MaterialInfoDialog(
         )
     }
     var priceText by remember(item.id) {
-        mutableStateOf(PriceMath.centsToInput(item.unitPriceCents))
+        mutableStateOf(Formatters.centsToYuan(item.unitPriceCents))
     }
     var dateText by remember(item.id) { mutableStateOf(item.inboundDate) }
     var note by remember(item.id) { mutableStateOf(item.note) }
@@ -758,9 +777,7 @@ private fun MaterialInfoDialog(
                 )
                 OutlinedTextField(
                     value = priceText,
-                    onValueChange = {
-                        priceText = Formatters.sanitizeDecimalInput(it, maxDecimals = 2)
-                    },
+                    onValueChange = { priceText = it.take(32) },
                     label = { Text("单卷价") },
                     prefix = { Text("¥") },
                     singleLine = true,

@@ -17,12 +17,14 @@ import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.MaterialStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -33,8 +35,15 @@ data class InventoryGroup(
     val colorName: String,
     val colorHex: String,
     val unitWeightGrams: Int,
-    val items: List<InventoryItemEntity>
+    val items: List<InventoryItemEntity>,
+    val totalRollCount: Int = items.size
 ) {
+    val storageKey: String = buildString {
+        listOf(brandName, typeName, subtypeName, colorName).forEach { name ->
+            append(name.length).append(':').append(name)
+        }
+        append(unitWeightGrams)
+    }
     val rollCount: Int = items.size
     val remainingGrams: Int = items.sumOf { it.remainingGrams }
     val totalGrams: Int = unitWeightGrams * items.size
@@ -72,6 +81,7 @@ data class InventoryUiState(
     val groups: List<InventoryGroup> = emptyList(),
     val stats: InventoryStats = InventoryStats(),
     val query: String = "",
+    val isLoading: Boolean = true,
     val message: String? = null,
     val dictionaries: InventoryDictionaries = InventoryDictionaries()
 ) {
@@ -97,36 +107,34 @@ class InventoryViewModel(
         InventoryDictionaries(brands, types, subtypes, colors, weights)
     }.catch { emit(InventoryDictionaries()) }
 
-    /**
-     * 库存观察流异常（例如 SQLite 异常）不能逃逸 stateIn(viewModelScope) 杀掉整个进程，
-     * 这里降级为空列表并提示用户。
-     */
-    val state: StateFlow<InventoryUiState> = combine(
-        inventoryRepository.items.catch { error ->
+    private val inventory = inventoryRepository.items
+        .catch { error ->
             postMessage("读取库存失败：${error.message ?: "数据库异常"}")
             emit(emptyList())
-        },
-        query,
-        message,
-        dictionaries
-    ) { items, searchQuery, currentMessage, dictionary ->
-        val filtered = filterItems(items, searchQuery)
-        InventoryUiState(
-            groups = buildGroups(filtered),
-            stats = InventoryStats(
-                rollCount = items.size,
-                remainingGrams = items.sumOf { it.remainingGrams },
-                estimatedValueCents = estimateValueCents(items),
-                typeCount = countDistinctTypes(items)
-            ),
-            query = searchQuery,
-            message = currentMessage,
-            dictionaries = dictionary
-        )
-    }.flowOn(Dispatchers.Default)
+        }
+        .map { items ->
+            val groups = buildGroups(items)
+            InventoryUiState(
+                groups = groups,
+                stats = InventoryStats(
+                    rollCount = items.size,
+                    remainingGrams = groups.sumOf { it.remainingGrams },
+                    estimatedValueCents = estimateValueCents(items),
+                    typeCount = groups.size
+                ),
+                isLoading = false
+            )
+        }
+
+    val state: StateFlow<InventoryUiState> = combine(inventory, query) { snapshot, searchQuery ->
+        snapshot.copy(groups = filterGroups(snapshot.groups, searchQuery.trim()), query = searchQuery)
+    }
+        .flowOn(Dispatchers.Default)
+        .combine(dictionaries) { snapshot, dictionary -> snapshot.copy(dictionaries = dictionary) }
+        .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage) }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Lazily,
             initialValue = InventoryUiState()
         )
 
@@ -149,9 +157,9 @@ class InventoryViewModel(
             safeGrams >= item.unitWeightGrams -> MaterialStatus.UNOPENED
             else -> MaterialStatus.IN_USE
         }
-        viewModelScope.launch {
+        write {
             inventoryRepository.updateRoll(item.id, safeGrams, note, nextStatus)
-            postMessage("已更新 ${item.ticketNo}")
+            "已更新 ${item.ticketNo}"
         }
     }
 
@@ -166,35 +174,35 @@ class InventoryViewModel(
         val nextGrams = when (status) {
             MaterialStatus.UNOPENED -> item.unitWeightGrams
             MaterialStatus.USED_UP -> 0
-            else -> item.remainingGrams
+            MaterialStatus.IN_USE, MaterialStatus.DISCARDED -> item.remainingGrams
         }
-        viewModelScope.launch {
+        write {
             inventoryRepository.updateStatus(
                 id = item.id,
                 status = status,
                 discardReason = if (status == MaterialStatus.DISCARDED) trimmedReason else "",
                 remainingGrams = nextGrams
             )
-            postMessage("已将 ${item.ticketNo} 标记为${status.label}")
+            "已将 ${item.ticketNo} 标记为${status.label}"
         }
     }
 
     fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo) {
-        viewModelScope.launch {
+        write {
             val ticketNo = inventoryRepository.updateMaterial(item, info)
-            postMessage("已更新耗材信息：$ticketNo")
+            "已更新耗材信息：$ticketNo"
         }
     }
 
     fun delete(item: InventoryItemEntity) {
-        viewModelScope.launch {
+        write {
             inventoryRepository.delete(item.id)
-            postMessage("已删除 ${item.ticketNo}")
+            "已删除 ${item.ticketNo}"
         }
     }
 
     fun deleteGroup(group: InventoryGroup) {
-        viewModelScope.launch {
+        write {
             val deleted = inventoryRepository.deleteGroup(
                 brandName = group.brandName,
                 typeName = group.typeName,
@@ -202,9 +210,7 @@ class InventoryViewModel(
                 colorName = group.colorName,
                 unitWeightGrams = group.unitWeightGrams
             )
-            postMessage(
-                "已删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} 共 $deleted 卷"
-            )
+            "已删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} 共 $deleted 卷"
         }
     }
 
@@ -216,19 +222,31 @@ class InventoryViewModel(
         message.value = text
     }
 
-    private fun filterItems(
-        items: List<InventoryItemEntity>,
-        rawQuery: String
-    ): List<InventoryItemEntity> {
-        val text = rawQuery.trim()
-        if (text.isEmpty()) return items
-        return items.filter { item ->
-            item.brandName.contains(text, ignoreCase = true) ||
-                item.typeName.contains(text, ignoreCase = true) ||
-                item.subtypeName.contains(text, ignoreCase = true) ||
-                item.colorName.contains(text, ignoreCase = true) ||
-                item.ticketNo.contains(text, ignoreCase = true) ||
-                item.note.contains(text, ignoreCase = true)
+    private fun write(operation: suspend () -> String) {
+        viewModelScope.launch {
+            try {
+                postMessage(operation())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                postMessage("操作失败：${error.message ?: "请重试"}")
+            }
+        }
+    }
+
+    private fun filterGroups(groups: List<InventoryGroup>, text: String): List<InventoryGroup> {
+        if (text.isEmpty()) return groups
+        return groups.mapNotNull { group ->
+            if (group.brandName.contains(text, ignoreCase = true) ||
+                group.typeName.contains(text, ignoreCase = true) ||
+                group.subtypeName.contains(text, ignoreCase = true) ||
+                group.colorName.contains(text, ignoreCase = true)
+            ) return@mapNotNull group
+
+            val matches = group.items.filter {
+                it.ticketNo.contains(text, ignoreCase = true) || it.note.contains(text, ignoreCase = true)
+            }
+            if (matches.isEmpty()) null else group.copy(items = matches)
         }
     }
 
@@ -262,18 +280,6 @@ class InventoryViewModel(
                     { it.unitWeightGrams }
                 )
             )
-
-    // 只有品牌、种类、子项、颜色、单卷重量全部相同，才算同一种耗材
-    private fun countDistinctTypes(items: List<InventoryItemEntity>): Int =
-        items.distinctBy {
-            InventoryGroupKey(
-                brandName = it.brandName,
-                typeName = it.typeName,
-                subtypeName = it.subtypeName,
-                colorName = it.colorName,
-                unitWeightGrams = it.unitWeightGrams
-            )
-        }.size
 
     /**
      * 估算价值（分）：单卷价值 = 单价 × 剩余克数 ÷ 单卷克数，按 4 位小数四舍五入后累加，最后取整。

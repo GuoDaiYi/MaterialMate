@@ -51,6 +51,7 @@ import com.materialmate.app.ui.components.BrandDialog
 import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.NameDialog
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,7 +196,7 @@ fun SettingsScreen(
         DeleteDialog(
             title = "删除耗材品牌",
             name = brand.name,
-            usageCount = state.brandUsage(brand.name),
+            loadUsage = { viewModel.brandUsage(brand.name) },
             usageLabel = "卷库存使用了该品牌",
             onDismiss = { deletingBrand = null },
             onConfirm = {
@@ -234,7 +235,7 @@ fun SettingsScreen(
         DeleteDialog(
             title = "删除耗材种类",
             name = type.name,
-            usageCount = state.typeUsage(type.name),
+            loadUsage = { viewModel.typeUsage(type.name) },
             usageLabel = "卷库存使用了该种类",
             onDismiss = { deletingType = null },
             onConfirm = {
@@ -273,7 +274,7 @@ fun SettingsScreen(
         DeleteDialog(
             title = "删除耗材子项",
             name = subtype.name,
-            usageCount = state.subtypeUsage(subtype.name),
+            loadUsage = { viewModel.subtypeUsage(subtype.name) },
             usageLabel = "卷库存使用了该子项",
             onDismiss = { deletingSubtype = null },
             onConfirm = {
@@ -318,7 +319,7 @@ fun SettingsScreen(
         DeleteDialog(
             title = "删除耗材颜色",
             name = color.name,
-            usageCount = state.colorUsage(color.name),
+            loadUsage = { viewModel.colorUsage(color.name) },
             usageLabel = "卷库存使用了该颜色",
             onDismiss = { deletingColor = null },
             onConfirm = {
@@ -417,20 +418,37 @@ private fun DictionaryRow(
 private fun DeleteDialog(
     title: String,
     name: String,
-    usageCount: Int,
+    loadUsage: suspend () -> Int,
     usageLabel: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    var usage by remember(title, name) { mutableStateOf<Result<Int>?>(null) }
+    LaunchedEffect(title, name) {
+        usage = try {
+            Result.success(loadUsage())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    val usageCount = usage?.getOrNull() ?: 0
+    val usageText = when {
+        usage == null -> "正在查询关联库存…"
+        usage?.isFailure == true -> "无法读取关联库存，请退出弹窗后重试。"
+        usageCount > 0 -> "当前有 $usageCount $usageLabel。删除后原有库存仍保留该名称，不会丢失数据。"
+        else -> null
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("确定删除「$name」吗？")
-                if (usageCount > 0) {
+                if (usageText != null) {
                     Text(
-                        text = "当前有 $usageCount $usageLabel。删除后原有库存仍保留该名称，不会丢失数据。",
+                        text = usageText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -440,6 +458,7 @@ private fun DeleteDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
+                enabled = usage?.isSuccess == true,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.error
                 )
