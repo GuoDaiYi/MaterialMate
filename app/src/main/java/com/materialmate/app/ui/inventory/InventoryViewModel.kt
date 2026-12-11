@@ -86,10 +86,22 @@ data class InventoryDictionaries(
     val weights: List<WeightPresetEntity> = emptyList()
 )
 
+/** 库存排序：默认把包含「已使用」单卷的分组排在前面，其余按所选标签排序。 */
+enum class InventorySort(val label: String) {
+    STATUS_FIRST("状态优先"),
+    BRAND("品牌"),
+    TYPE("种类"),
+    SUBTYPE("子项"),
+    COLOR("颜色"),
+    REMAINING("剩余量"),
+    INBOUND("入库时间")
+}
+
 data class InventoryUiState(
     val groups: List<InventoryGroup> = emptyList(),
     val stats: InventoryStats = InventoryStats(),
     val query: String = "",
+    val sort: InventorySort = InventorySort.STATUS_FIRST,
     val isLoading: Boolean = true,
     val message: String? = null,
     val dictionaries: InventoryDictionaries = InventoryDictionaries(),
@@ -113,6 +125,7 @@ class InventoryViewModel(
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
+    private val sort = MutableStateFlow(InventorySort.STATUS_FIRST)
     private val message = MutableStateFlow<String?>(null)
     private val _bindingPrompt = MutableStateFlow<SpoolBindingPrompt?>(null)
     val bindingPrompt = _bindingPrompt.asStateFlow()
@@ -139,10 +152,16 @@ class InventoryViewModel(
             InventoryUiState(
                 groups = groups,
                 stats = InventoryStats(
-                    rollCount = items.size,
-                    remainingGrams = groups.sumOf { it.remainingGrams },
-                    estimatedValueCents = estimateValueCents(items),
-                    typeCount = groups.size
+                    rollCount = items.count { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED },
+                    remainingGrams = items
+                        .filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
+                        .sumOf { it.remainingGrams },
+                    estimatedValueCents = estimateValueCents(
+                        items.filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
+                    ),
+                    typeCount = groups.count { group ->
+                        group.items.any { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
+                    }
                 ),
                 isLoading = false
             )
@@ -172,6 +191,11 @@ class InventoryViewModel(
             groups = filterGroups(snapshot.groups, searchQuery.trim(), snapshot.spoolByItemId),
             query = searchQuery
         )
+    }.combine(sort) { snapshot, currentSort ->
+        snapshot.copy(
+            groups = sortGroups(snapshot.groups, currentSort),
+            sort = currentSort
+        )
     }
         .flowOn(Dispatchers.Default)
         .combine(dictionaries) { snapshot, dictionary -> snapshot.copy(dictionaries = dictionary) }
@@ -187,15 +211,8 @@ class InventoryViewModel(
         query.value = value.take(50)
     }
 
-    fun updateRoll(
-        item: InventoryItemEntity,
-        remainingGrams: Int,
-        note: String
-    ) {
-        writeMaterial(item) { assignment ->
-            inventoryRepository.updateRoll(item.id, remainingGrams, note, assignment)
-            "已更新 ${item.ticketNo}"
-        }
+    fun onSortChange(value: InventorySort) {
+        sort.value = value
     }
 
     fun updateStatus(item: InventoryItemEntity, status: MaterialStatus, reason: String) {
@@ -358,6 +375,59 @@ class InventoryViewModel(
             }
             if (matches.isEmpty()) null else group.copy(items = matches)
         }
+    }
+
+    private fun sortGroups(groups: List<InventoryGroup>, sort: InventorySort): List<InventoryGroup> {
+        val groupComparator = when (sort) {
+            InventorySort.STATUS_FIRST -> compareBy<InventoryGroup> { groupStatusTier(it) }
+                .thenByDescending { it.remainingGrams }
+                .thenBy { it.brandName }
+            InventorySort.BRAND -> compareBy({ it.brandName }, { it.typeName }, { it.subtypeName }, { it.colorName })
+            InventorySort.TYPE -> compareBy({ it.typeName }, { it.subtypeName }, { it.brandName }, { it.colorName })
+            InventorySort.SUBTYPE -> compareBy({ it.subtypeName }, { it.typeName }, { it.brandName }, { it.colorName })
+            InventorySort.COLOR -> compareBy({ it.colorName }, { it.brandName }, { it.typeName })
+            InventorySort.REMAINING -> compareByDescending { it.remainingGrams }
+            InventorySort.INBOUND -> compareByDescending { group ->
+                group.items.maxOfOrNull { it.createdAt } ?: 0L
+            }
+        }
+        return groups.sortedWith(groupComparator).map { group ->
+            group.copy(items = sortItems(group.items, sort))
+        }
+    }
+
+    private fun groupStatusTier(group: InventoryGroup): Int = when {
+        group.items.any { MaterialStatus.fromStorage(it.status) == MaterialStatus.IN_USE } -> 0
+        group.items.any { MaterialStatus.fromStorage(it.status) == MaterialStatus.UNOPENED } -> 1
+        else -> 2
+    }
+
+    private fun itemStatusTier(item: InventoryItemEntity): Int =
+        when (MaterialStatus.fromStorage(item.status)) {
+            MaterialStatus.IN_USE -> 0
+            MaterialStatus.UNOPENED -> 1
+            else -> 2
+        }
+
+    private fun sortItems(items: List<InventoryItemEntity>, sort: InventorySort): List<InventoryItemEntity> {
+        val comparator = when (sort) {
+            InventorySort.STATUS_FIRST -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenByDescending { it.remainingGrams }
+                .thenByDescending { it.createdAt }
+            InventorySort.BRAND -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenBy { it.brandName }.thenBy { it.typeName }.thenBy { it.colorName }
+            InventorySort.TYPE -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenBy { it.typeName }.thenBy { it.subtypeName }.thenBy { it.brandName }
+            InventorySort.SUBTYPE -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenBy { it.subtypeName }.thenBy { it.typeName }.thenBy { it.brandName }
+            InventorySort.COLOR -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenBy { it.colorName }.thenBy { it.brandName }.thenBy { it.typeName }
+            InventorySort.REMAINING -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenByDescending { it.remainingGrams }
+            InventorySort.INBOUND -> compareBy<InventoryItemEntity> { itemStatusTier(it) }
+                .thenByDescending { it.inboundDate }.thenByDescending { it.createdAt }
+        }
+        return items.sortedWith(comparator)
     }
 
     private fun buildGroups(items: List<InventoryItemEntity>): List<InventoryGroup> =

@@ -52,6 +52,7 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorDots
+import com.materialmate.app.ui.components.SortMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
@@ -97,8 +98,6 @@ fun ConsumeScreen(
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item { ConsumeSummaryCard(state) }
-
             item {
                 OutlinedTextField(
                     value = state.query,
@@ -142,6 +141,13 @@ fun ConsumeScreen(
                         text = "${state.rolls.size} 卷",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SortMenuChip(
+                        options = ConsumeSort.entries,
+                        selected = state.sort,
+                        label = { it.label },
+                        onSelect = viewModel::onSortChange
                     )
                 }
             }
@@ -195,64 +201,6 @@ fun ConsumeScreen(
             onDismiss = viewModel::dismissBindingPrompt,
             onConfirm = viewModel::confirmBindingPrompt
         )
-    }
-}
-
-@Composable
-private fun ConsumeSummaryCard(state: ConsumeUiState) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "本月估算消耗",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = Formatters.gramsToKgWithUnit(state.monthUsageGrams),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Text(
-                    text = "折合 ${Formatters.centsToYuanWithSymbol(state.monthUsageCostCents)} · 按剩余量摊分",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            state.monthUsageTrendPercent?.let { trend ->
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (trend > 0) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    contentColor = if (trend > 0) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    }
-                ) {
-                    Text(
-                        text = if (trend > 0) "↑ $trend% 较上月" else "↓ ${-trend}% 较上月",
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
     }
 }
 

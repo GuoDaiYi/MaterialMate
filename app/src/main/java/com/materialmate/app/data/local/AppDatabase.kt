@@ -6,11 +6,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.materialmate.app.data.local.dao.ConsumptionLogDao
 import com.materialmate.app.data.local.dao.DictionaryDao
 import com.materialmate.app.data.local.dao.InventoryDao
 import com.materialmate.app.data.local.dao.SpoolDao
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
+import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
@@ -31,9 +33,10 @@ import com.materialmate.app.domain.ColorCodes
         WeightPresetEntity::class,
         SpoolTypeEntity::class,
         SpoolEntity::class,
-        SpoolSequenceEntity::class
+        SpoolSequenceEntity::class,
+        ConsumptionLogEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,6 +46,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dictionaryDao(): DictionaryDao
 
     abstract fun spoolDao(): SpoolDao
+
+    abstract fun consumptionLogDao(): ConsumptionLogDao
 
     companion object {
 
@@ -190,6 +195,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // v11：新增库存变更流水（消耗 / 手动调整 / 废弃 / 删除），供数据页 7 / 30 天窗口与库存走势使用。
+        // 旧版本没有流水可回填，历史月份继续由剩余量线性摊分估算。
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `consumption_log` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`itemId` TEXT NOT NULL, " +
+                        "`occurredAt` INTEGER NOT NULL, " +
+                        "`kind` TEXT NOT NULL, " +
+                        "`gramsDelta` INTEGER NOT NULL, " +
+                        "`remainingAfter` INTEGER NOT NULL, " +
+                        "`unitWeightGrams` INTEGER NOT NULL, " +
+                        "`unitPriceCents` INTEGER NOT NULL, " +
+                        "`brandName` TEXT NOT NULL, " +
+                        "`typeName` TEXT NOT NULL, " +
+                        "`subtypeName` TEXT NOT NULL, " +
+                        "`colorName` TEXT NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_consumption_log_itemId` " +
+                        "ON `consumption_log` (`itemId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_consumption_log_occurredAt` " +
+                        "ON `consumption_log` (`occurredAt`)"
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
                 .addMigrations(
@@ -201,7 +236,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
@@ -217,21 +253,22 @@ internal object SeedData {
 
     val spoolTypes = """
         INSERT INTO `spool_type` (`name`, `code`, `detachableByDefault`) VALUES
-        ('拓竹原厂', 'BAM', 1), ('自行打印', 'DIY', 1), ('三绿原厂', 'SUN', 1), ('GEEK 原厂', 'GEK', 0)
+        ('拓竹原厂', 'BAM', 1), ('三绿原厂', 'SUN', 1), ('爱乐酷原厂', 'ELE', 1),
+        ('JAYO原厂', 'JAO', 1), ('Kexcelled原厂', 'KED', 1)
     """.trimIndent()
 
     val statements: List<String> = listOf(
         """
         INSERT INTO `brand` (`name`, `code`, `sortOrder`) VALUES
-        ('拓竹', 'BAM', 0), ('三绿', 'SUN', 1), ('GEEK', 'GEK', 2), ('爱乐酷', 'ELE', 3)
+        ('拓竹', 'BAM', 0), ('三绿', 'SUN', 1), ('爱乐酷', 'ELE', 2), ('JAYO', 'JAO', 3), ('Kexcelled', 'KED', 4)
         """.trimIndent(),
         """
         INSERT INTO `material_type` (`name`, `sortOrder`) VALUES
-        ('PLA', 0), ('PETG', 1), ('ABS', 2), ('TPU', 3)
+        ('PLA', 0), ('PETG', 1)
         """.trimIndent(),
         """
         INSERT INTO `material_subtype` (`name`, `sortOrder`) VALUES
-        ('Basic', 0), ('Silk', 1)
+        ('Basic', 0), ('Matte', 1), ('Marble', 2)
         """.trimIndent(),
         """
         INSERT INTO `color_label` (`name`, `hex`, `code`, `sortOrder`) VALUES

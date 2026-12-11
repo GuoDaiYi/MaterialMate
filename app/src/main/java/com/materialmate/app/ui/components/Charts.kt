@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,7 +52,10 @@ import kotlin.math.roundToInt
 data class ChartSeries(
     val name: String,
     val color: Color,
-    val values: List<Double?>
+    val values: List<Double?>,
+    /** 虚线序列用于预测，不参与实线数据点 */
+    val dashed: Boolean = false,
+    val showDots: Boolean = true
 )
 
 /** 环形图 / 占比条的一段。 */
@@ -99,7 +103,10 @@ fun StackedBarChart(
     totalText: (Double) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 176.dp,
-    emptyText: String = "暂无数据"
+    emptyText: String = "暂无数据",
+    /** 可选平均值虚线，用于消耗走势的日均 / 月均 */
+    average: Double? = null,
+    averageLabel: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
@@ -209,6 +216,28 @@ fun StackedBarChart(
                 )
             }
         }
+
+        // 平均值虚线：消耗走势里用来标出日均 / 月均
+        if (average != null && average > 0.0 && average in scale.min..scale.max) {
+            val y = plotBottom - ((average - scale.min) / scale.span).toFloat() * plotHeight
+            drawLine(
+                color = scheme.onSurfaceVariant,
+                start = Offset(plotLeft, y),
+                end = Offset(plotRight, y),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+            )
+            averageLabel?.let { text ->
+                val layout = measurer.measure(text, axisStyle)
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = Offset(
+                        x = plotRight - layout.size.width,
+                        y = y - layout.size.height - 1.dp.toPx()
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -222,7 +251,9 @@ fun MultiLineChart(
     axisText: (Double) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 176.dp,
-    emptyText: String = "暂无数据"
+    emptyText: String = "暂无数据",
+    /** 库存走势等非负数据从 0 开始画，避免纵轴出现负刻度 */
+    includeZero: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
@@ -230,7 +261,7 @@ fun MultiLineChart(
     val gridColor = scheme.outlineVariant
 
     val allValues = series.flatMap { entry -> entry.values.filterNotNull() }
-    val rawMin = allValues.minOrNull() ?: 0.0
+    val rawMin = (allValues.minOrNull() ?: 0.0).let { if (includeZero) minOf(0.0, it) else it }
     val rawMax = allValues.maxOrNull() ?: 0.0
     val scale = niceScale(
         min = if (rawMax > rawMin) rawMin - (rawMax - rawMin) * 0.12 else rawMin * 0.9,
@@ -295,19 +326,29 @@ fun MultiLineChart(
                 drawPath(
                     path = path,
                     color = entry.color,
-                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = if (entry.dashed) {
+                            PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                        } else {
+                            null
+                        }
+                    )
                 )
             }
-            entry.values.forEachIndexed { index, value ->
-                if (value == null) return@forEachIndexed
-                val x = plotLeft + slot * (index + 0.5f)
-                val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
-                drawCircle(color = entry.color, radius = 3.dp.toPx(), center = Offset(x, y))
-                drawCircle(
-                    color = scheme.surface,
-                    radius = 1.2.dp.toPx(),
-                    center = Offset(x, y)
-                )
+            if (entry.showDots) {
+                entry.values.forEachIndexed { index, value ->
+                    if (value == null) return@forEachIndexed
+                    val x = plotLeft + slot * (index + 0.5f)
+                    val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
+                    drawCircle(color = entry.color, radius = 3.dp.toPx(), center = Offset(x, y))
+                    drawCircle(
+                        color = scheme.surface,
+                        radius = 1.2.dp.toPx(),
+                        center = Offset(x, y)
+                    )
+                }
             }
         }
 

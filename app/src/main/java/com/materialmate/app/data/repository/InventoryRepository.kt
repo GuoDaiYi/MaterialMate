@@ -2,10 +2,13 @@ package com.materialmate.app.data.repository
 
 import androidx.room.withTransaction
 import com.materialmate.app.data.local.AppDatabase
+import com.materialmate.app.data.local.dao.ConsumptionLogDao
 import com.materialmate.app.data.local.dao.InventoryDao
+import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
+import com.materialmate.app.domain.ConsumptionKind
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.TicketNumbers
 import kotlinx.coroutines.CancellationException
@@ -31,6 +34,7 @@ data class MaterialInfo(
 
 class InventoryRepository(
     private val inventoryDao: InventoryDao,
+    private val consumptionLogDao: ConsumptionLogDao,
     private val database: AppDatabase,
     private val spoolRepository: SpoolRepository
 ) {
@@ -108,11 +112,16 @@ class InventoryRepository(
         Result.failure(error)
     }
 
+    /**
+     * 更新单卷剩余量。默认把手动调整记成 ADJUST；消耗页传入 [ConsumptionKind.CONSUME]，
+     * 流水与克数在同一个事务里写入，数据页可以直接按天还原真实消耗。
+     */
     suspend fun updateRoll(
         id: String,
         remainingGrams: Int,
         note: String,
-        spoolAssignment: SpoolAssignment? = null
+        spoolAssignment: SpoolAssignment? = null,
+        logKind: ConsumptionKind = ConsumptionKind.ADJUST
     ) = database.withTransaction {
         val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
         require(MaterialStatus.fromStorage(item.status) != MaterialStatus.LOOSE) { "请先恢复散盘" }
@@ -120,6 +129,7 @@ class InventoryRepository(
         val status = statusFromWeight(item, remaining, item.unitWeightGrams)
         spoolRepository.syncMaterialStatus(item, status, spoolAssignment)
         inventoryDao.updateRoll(id, remaining, note.trim(), status.storageValue)
+        logChange(item, logKind, remaining)
     }
 
     suspend fun updateStatus(
@@ -146,10 +156,31 @@ class InventoryRepository(
             discardReason = if (status == MaterialStatus.DISCARDED) reason.trim() else "",
             remainingGrams = remaining
         )
+        if (status == MaterialStatus.DISCARDED) {
+            // 废弃不改变数据库里的剩余克数，但库存从此不可用：流水中记一条 −剩余 的虚拟变化
+            if (MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED &&
+                item.remainingGrams > 0
+            ) {
+                logChange(
+                    item = item,
+                    kind = ConsumptionKind.DISCARD,
+                    remainingAfter = item.remainingGrams,
+                    deltaOverride = -item.remainingGrams
+                )
+            }
+        } else {
+            logChange(item = item, kind = ConsumptionKind.ADJUST, remainingAfter = remaining)
+        }
     }
 
     suspend fun delete(id: String, expectedSpoolIds: Set<Long>, deleteSpools: Boolean) = database.withTransaction {
+        val item = inventoryDao.find(id)
         spoolRepository.prepareMaterialDeletion(listOf(id), expectedSpoolIds, deleteSpools)
+        if (item != null && item.remainingGrams > 0 &&
+            MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED
+        ) {
+            logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+        }
         inventoryDao.deleteById(id)
     }
 
@@ -209,6 +240,7 @@ class InventoryRepository(
             note = info.note.trim(),
             status = status.storageValue
         )
+        logChange(item, ConsumptionKind.ADJUST, remaining)
         ticketNo
     }
 
@@ -224,8 +256,42 @@ class InventoryRepository(
     ): Int = database.withTransaction {
         val ids = inventoryDao.groupIds(brandName, typeName, subtypeName, colorName, unitWeightGrams)
         require(ids.size == expectedRollCount) { "分组卷数已变化，请重新确认删除" }
+        val items = ids.mapNotNull { inventoryDao.find(it) }
         spoolRepository.prepareMaterialDeletion(ids, expectedSpoolIds, deleteSpools)
+        items.forEach { item ->
+            if (item.remainingGrams > 0 &&
+                MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED
+            ) {
+                logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+            }
+        }
         inventoryDao.deleteGroup(brandName, typeName, subtypeName, colorName, unitWeightGrams)
+    }
+
+    /** 把一次库存变化写进流水；克数不变（例如只改备注 / 日期）时不产生流水。 */
+    private suspend fun logChange(
+        item: InventoryItemEntity,
+        kind: ConsumptionKind,
+        remainingAfter: Int,
+        deltaOverride: Int? = null
+    ) {
+        val delta = deltaOverride ?: (remainingAfter - item.remainingGrams)
+        if (delta == 0) return
+        consumptionLogDao.insert(
+            ConsumptionLogEntity(
+                itemId = item.id,
+                occurredAt = System.currentTimeMillis(),
+                kind = kind.storageValue,
+                gramsDelta = delta,
+                remainingAfter = remainingAfter,
+                unitWeightGrams = item.unitWeightGrams,
+                unitPriceCents = item.unitPriceCents,
+                brandName = item.brandName,
+                typeName = item.typeName,
+                subtypeName = item.subtypeName,
+                colorName = item.colorName
+            )
+        )
     }
 
     private fun statusFromWeight(item: InventoryItemEntity, remaining: Int, weight: Int): MaterialStatus {

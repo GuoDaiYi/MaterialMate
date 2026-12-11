@@ -1,0 +1,178 @@
+package com.materialmate.app.domain
+
+import com.materialmate.app.data.local.entity.ConsumptionLogEntity
+import com.materialmate.app.data.local.entity.InventoryItemEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class DataStatsTest {
+
+    private val today: LocalDate = LocalDate.of(2026, 12, 11)
+
+    private fun item(
+        id: String,
+        brand: String = "拓竹",
+        type: String = "PLA",
+        subtype: String = "Basic",
+        color: String = "白",
+        unitWeight: Int = 1000,
+        remaining: Int = 1000,
+        priceCents: Int = 6900,
+        inboundDate: String = "2026-11-01",
+        status: MaterialStatus = MaterialStatus.UNOPENED,
+        createdAt: Long = 1L
+    ) = InventoryItemEntity(
+        id = id,
+        ticketNo = "261101-$brand-$color-$type-$subtype-01",
+        brandName = brand,
+        typeName = type,
+        subtypeName = subtype,
+        colorName = color,
+        colorHex = "#FFFFFF",
+        colorHexes = "#FFFFFF",
+        unitWeightGrams = unitWeight,
+        remainingGrams = remaining,
+        unitPriceCents = priceCents,
+        inboundDate = inboundDate,
+        note = "",
+        status = status.storageValue,
+        createdAt = createdAt
+    )
+
+    private fun log(
+        item: InventoryItemEntity,
+        grams: Int,
+        date: LocalDate,
+        kind: ConsumptionKind = ConsumptionKind.CONSUME,
+        remainingAfter: Int = item.remainingGrams,
+        color: String = item.colorName
+    ) = ConsumptionLogEntity(
+        itemId = item.id,
+        occurredAt = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+        kind = kind.storageValue,
+        gramsDelta = -grams,
+        remainingAfter = remainingAfter,
+        unitWeightGrams = item.unitWeightGrams,
+        unitPriceCents = item.unitPriceCents,
+        brandName = item.brandName,
+        typeName = item.typeName,
+        subtypeName = item.subtypeName,
+        colorName = color
+    )
+
+    @Test
+    fun sameSpecMergesColorsIntoOnePriceLine() {
+        val white = item("a", color = "白", priceCents = 6800)
+        val gold = item("b", color = "金", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(white, gold),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.LAST_3_MONTHS,
+            category = null
+        )
+        assertEquals(1, stats.priceSpecs.size)
+        assertEquals(2, stats.priceSpecs.first().purchaseRolls)
+        // 两卷都是 1 kg：均价 = (68 + 72) / 2 元/kg
+        assertEquals(7000L, stats.priceSpecs.first().averageCentsPerKg)
+        assertEquals(1, stats.brandPrices.size)
+    }
+
+    @Test
+    fun actualConsumptionComesFromLedgerByDay() {
+        val roll = item("a", remaining = 700, inboundDate = "2026-11-01", status = MaterialStatus.IN_USE)
+        val log = log(roll, grams = 300, date = today.minusDays(2))
+        val stats = StatsEngine.analyze(
+            items = listOf(roll),
+            logs = listOf(log),
+            today = today,
+            range = StatsRange.LAST_7_DAYS,
+            category = null
+        )
+        assertEquals(300L, stats.totalUsageGrams)
+        // 300 g × ¥69 / 1000 g = ¥20.7
+        assertEquals(2070L, stats.totalUsageCostCents)
+        assertEquals(0, stats.estimateSharePercent)
+        val consumedBucket = stats.buckets.first { it.end == today.minusDays(2) }
+        assertEquals(300L, consumedBucket.usageGrams)
+    }
+
+    @Test
+    fun windowBeforeLedgerStartFallsBackToEstimate() {
+        // 60 天前入库、已用 300 g、没有任何流水：只能估算
+        val roll = item(
+            "a",
+            remaining = 700,
+            inboundDate = today.minusDays(60).toString(),
+            status = MaterialStatus.IN_USE
+        )
+        val stats = StatsEngine.analyze(
+            items = listOf(roll),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.LAST_30_DAYS,
+            category = null
+        )
+        assertTrue(stats.totalUsageGrams in 100..300)
+        assertEquals(100, stats.estimateSharePercent)
+        assertTrue(stats.buckets.any { it.estimated })
+    }
+
+    @Test
+    fun inventoryTrendEndsAtCurrentRemainingAndReplenishmentSeesShortage() {
+        val roll = item(
+            "a",
+            remaining = 240,
+            inboundDate = today.minusDays(20).toString(),
+            status = MaterialStatus.IN_USE
+        )
+        val logs = listOf(log(roll, grams = 760, date = today.minusDays(5)))
+        val stats = StatsEngine.analyze(
+            items = listOf(roll),
+            logs = logs,
+            today = today,
+            range = StatsRange.LAST_12_MONTHS,
+            category = null
+        )
+        assertEquals(240L, stats.currentStockGrams)
+        assertEquals(240L, stats.inventoryTrend.points.last().grams)
+        // 760 g / 30 天 ≈ 25.3 g/天，240 g 只够约 9 天
+        assertEquals(9, stats.daysOfStock)
+        assertEquals(1, stats.replenishments.size)
+        assertTrue(stats.replenishments.first().rolls >= 1)
+    }
+
+    @Test
+    fun discardDoesNotCountAsConsumption() {
+        val discarded = item(
+            "a",
+            remaining = 1000,
+            priceCents = 5000,
+            inboundDate = today.minusDays(10).toString(),
+            status = MaterialStatus.DISCARDED
+        )
+        val stats = StatsEngine.analyze(
+            items = listOf(discarded),
+            logs = listOf(
+                log(
+                    discarded,
+                    grams = 1000,
+                    date = today.minusDays(3),
+                    kind = ConsumptionKind.DISCARD,
+                    remainingAfter = 1000
+                )
+            ),
+            today = today,
+            range = StatsRange.LAST_30_DAYS,
+            category = null
+        )
+        assertEquals(0L, stats.totalUsageGrams)
+        assertEquals(1, stats.discardRolls)
+        assertEquals(1000L, stats.discardGrams)
+        assertNotNull(stats.ledgerStartLabel)
+    }
+}

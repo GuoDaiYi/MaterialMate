@@ -2,6 +2,7 @@ package com.materialmate.app.di
 
 import android.content.Context
 import com.materialmate.app.data.local.AppDatabase
+import com.materialmate.app.data.repository.ConsumptionRepository
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.SpoolRepository
@@ -15,8 +16,15 @@ class AppContainer(context: Context) {
 
     val spoolRepository = SpoolRepository(database)
 
+    val consumptionRepository = ConsumptionRepository(database.consumptionLogDao())
+
     val inventoryRepository: InventoryRepository =
-        InventoryRepository(database.inventoryDao(), database, spoolRepository)
+        InventoryRepository(
+            inventoryDao = database.inventoryDao(),
+            consumptionLogDao = database.consumptionLogDao(),
+            database = database,
+            spoolRepository = spoolRepository
+        )
 
     val dictionaryRepository: DictionaryRepository =
         DictionaryRepository(

@@ -5,11 +5,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.materialmate.app.data.repository.ConsumptionRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.DataStats
+import com.materialmate.app.domain.SpecKey
+import com.materialmate.app.domain.StatsEngine
 import com.materialmate.app.domain.StatsRange
-import com.materialmate.app.domain.UsageStats
-import com.materialmate.app.domain.UsageSummary
+import com.materialmate.app.domain.StatsTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,66 +22,92 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
-import java.time.YearMonth
 
 data class StatsUiState(
-    val range: StatsRange = StatsRange.LAST_6,
+    val tab: StatsTab = StatsTab.CONSUMPTION,
+    val range: StatsRange = StatsRange.LAST_30_DAYS,
     val category: String? = null,
-    val categories: List<String> = emptyList(),
-    val summary: UsageSummary? = null,
-    /** 「上月」的完整文案，例如 2026 年 11 月 */
-    val lastMonthLabel: String = "",
+    val stats: DataStats? = null,
     val message: String? = null
 )
 
 class StatsViewModel(
-    private val inventoryRepository: InventoryRepository
+    private val inventoryRepository: InventoryRepository,
+    private val consumptionRepository: ConsumptionRepository
 ) : ViewModel() {
 
-    private val range = MutableStateFlow(StatsRange.LAST_6)
+    private val tab = MutableStateFlow(StatsTab.CONSUMPTION)
+    private val range = MutableStateFlow(StatsRange.LAST_30_DAYS)
     private val category = MutableStateFlow<String?>(null)
+    private val selectedSpec = MutableStateFlow<SpecKey?>(null)
     private val date = MutableStateFlow(LocalDate.now())
     private val message = MutableStateFlow<String?>(null)
 
-    /**
-     * 统计结果全部由库存记录实时推导，库存变化会自动触发重算。
-     * 观察流同样需要兜底：异常不能逃逸 stateIn(viewModelScope) 杀掉整个进程。
-     */
-    val state: StateFlow<StatsUiState> = combine(
+    /** 库存与流水都实时订阅；任一观察流异常都只降级为空数据，不能杀掉进程。 */
+    private val data = combine(
         inventoryRepository.items.catch { error ->
             message.value = "读取库存失败：${error.message ?: "数据库异常"}"
             emit(emptyList())
         },
-        range,
-        category,
+        consumptionRepository.logs.catch { error ->
+            message.value = "读取消耗流水失败：${error.message ?: "数据库异常"}"
+            emit(emptyList())
+        }
+    ) { items, logs -> items to logs }
+
+    private val filters = combine(tab, range, category) { currentTab, currentRange, currentCategory ->
+        Triple(currentTab, currentRange, currentCategory)
+    }
+
+    val state: StateFlow<StatsUiState> = combine(
+        data,
+        filters,
+        selectedSpec,
         date
-    ) { items, currentRange, currentCategory, today ->
-        val categories = UsageStats.categoryOptions(items)
-        // 品类被删除或改名后，原来的筛选值不再有效，自动回落到「全部品类」
-        val safeCategory = currentCategory?.takeIf { it in categories }
-        StatsUiState(
+    ) { (items, logs), (currentTab, currentRange, currentCategory), spec, today ->
+        val stats = StatsEngine.analyze(
+            items = items,
+            logs = logs,
+            today = today,
             range = currentRange,
-            category = safeCategory,
-            categories = categories,
-            summary = UsageStats.analyze(items, today, currentRange, safeCategory),
-            lastMonthLabel = monthLabel(YearMonth.from(today).minusMonths(1))
+            category = currentCategory,
+            selectedSpecKey = spec
+        )
+        StatsUiState(
+            tab = currentTab,
+            range = currentRange,
+            // 品类被改名 / 删除后引擎会回落到全部品类，界面以引擎结果为准
+            category = stats.category,
+            stats = stats
         )
     }
-        .flowOn(Dispatchers.Default)
+        .catch { error ->
+            emit(StatsUiState(message = "统计数据计算失败：${error.message ?: "请重试"}"))
+        }
         .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage) }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Lazily,
             initialValue = StatsUiState()
         )
 
+    fun onTabChange(value: StatsTab) {
+        tab.value = value
+    }
+
     fun onRangeChange(value: StatsRange) {
         range.value = value
     }
 
-    /** [name] 为 null 表示不限品类。 */
+    /** [name] 为 null 表示全部品类。 */
     fun onCategoryChange(name: String?) {
         category.value = name
+        selectedSpec.value = null
+    }
+
+    fun onSelectSpec(key: SpecKey) {
+        selectedSpec.value = key
     }
 
     fun consumeMessage() {
@@ -89,13 +118,13 @@ class StatsViewModel(
         date.value = LocalDate.now()
     }
 
-    private fun monthLabel(month: YearMonth): String =
-        "${month.year} 年 ${month.monthValue} 月"
-
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                StatsViewModel(inventoryRepository = container.inventoryRepository)
+                StatsViewModel(
+                    inventoryRepository = container.inventoryRepository,
+                    consumptionRepository = container.consumptionRepository
+                )
             }
         }
     }

@@ -83,7 +83,7 @@ import com.materialmate.app.domain.PriceMath
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorPickerContent
 import com.materialmate.app.ui.components.ColorSwatch
-import com.materialmate.app.ui.components.SpoolAmountDialog
+import com.materialmate.app.ui.components.SortMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
@@ -127,7 +127,6 @@ fun InventoryScreen(
 private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
     var detailsItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
@@ -198,6 +197,28 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                 )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${state.groups.count { group -> group.items.any { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED } }} 组 · ${state.groups.sumOf { group -> group.items.count { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED } }} 卷可用",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SortMenuChip(
+                        options = InventorySort.entries,
+                        selected = state.sort,
+                        label = { it.label },
+                        onSelect = viewModel::onSortChange
+                    )
+                }
             }
 
             if (state.groups.isEmpty()) {
@@ -282,11 +303,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
             onDismiss = { detailsItem = null },
             onAdjust = {
                 detailsItem = null
-                if (MaterialStatus.fromStorage(it.status) == MaterialStatus.LOOSE) {
-                    restoringItem = it
-                } else {
-                    adjustingItem = it
-                }
+                restoringItem = it
             },
             onEditInfo = {
                 detailsItem = null
@@ -327,23 +344,6 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                 }) { Text("恢复") }
             },
             dismissButton = { TextButton(onClick = { restoringItem = null }) { Text("取消") } }
-        )
-    }
-
-    adjustingItem?.let { item ->
-        val spool = state.spoolByItemId[item.id]
-        SpoolAmountDialog(
-            brandLine = "${item.brandName} · ${item.typeLabel} · ${item.colorName}",
-            colorHexes = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex).hexes,
-            unitWeightGrams = item.unitWeightGrams,
-            initialGrams = item.remainingGrams,
-            initialNote = item.note,
-            spoolText = materialSpoolText(item, spool),
-            onDismiss = { adjustingItem = null },
-            onConfirm = { grams, note ->
-                viewModel.updateRoll(item, grams, note)
-                adjustingItem = null
-            }
         )
     }
 

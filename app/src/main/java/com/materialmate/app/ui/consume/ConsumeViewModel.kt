@@ -13,9 +13,8 @@ import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.data.repository.SpoolRepository
 import com.materialmate.app.data.repository.SpoolRequiredException
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.ConsumptionKind
 import com.materialmate.app.domain.MaterialStatus
-import com.materialmate.app.domain.StatsRange
-import com.materialmate.app.domain.UsageStats
 import com.materialmate.app.ui.inventory.SpoolBindingPrompt
 import com.materialmate.app.ui.inventory.shortRollNumber
 import kotlinx.coroutines.CancellationException
@@ -30,8 +29,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.YearMonth
-import kotlin.math.roundToInt
 
 data class ConsumableRoll(
     val item: InventoryItemEntity,
@@ -42,6 +39,17 @@ data class ConsumableRoll(
     val status: MaterialStatus get() = MaterialStatus.fromStorage(item.status)
 }
 
+/** 消耗页排序：默认把「已使用」的卷排在前面，其余按所选标签排序。 */
+enum class ConsumeSort(val label: String) {
+    STATUS_FIRST("状态优先"),
+    BRAND("品牌"),
+    TYPE("种类"),
+    SUBTYPE("子项"),
+    COLOR("颜色"),
+    REMAINING("剩余量"),
+    INBOUND("入库时间")
+}
+
 data class ConsumeUiState(
     val rolls: List<ConsumableRoll> = emptyList(),
     val allCount: Int = 0,
@@ -49,9 +57,7 @@ data class ConsumeUiState(
     val selected: ConsumableRoll? = null,
     val consumeInput: String = "",
     val saving: Boolean = false,
-    val monthUsageGrams: Long = 0,
-    val monthUsageCostCents: Long = 0,
-    val monthUsageTrendPercent: Int? = null,
+    val sort: ConsumeSort = ConsumeSort.STATUS_FIRST,
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val availableSpools: List<SpoolRecord> = emptyList(),
     val message: String? = null
@@ -96,6 +102,12 @@ data class ConsumeUiState(
         get() = selected != null && consumeGrams != null && !saving
 }
 
+private data class ConsumeData(
+    val items: List<InventoryItemEntity>,
+    val spools: List<SpoolRecord>,
+    val spoolTypes: List<SpoolTypeEntity>
+)
+
 private data class ConsumeDraft(
     val query: String,
     val selectedId: String?,
@@ -111,6 +123,7 @@ class ConsumeViewModel(
     private val selectedId = MutableStateFlow<String?>(null)
     private val consumeInput = MutableStateFlow("")
     private val saving = MutableStateFlow(false)
+    private val sort = MutableStateFlow(ConsumeSort.STATUS_FIRST)
     private val message = MutableStateFlow<String?>(null)
     private val _bindingPrompt = MutableStateFlow<SpoolBindingPrompt?>(null)
     val bindingPrompt = _bindingPrompt.asStateFlow()
@@ -128,9 +141,8 @@ class ConsumeViewModel(
         postMessage("读取料盘种类失败：${error.message ?: "数据库异常"}")
         emit(emptyList())
     }
-
     private val data = combine(inventory, spools, spoolTypes) { items, records, types ->
-        Triple(items, records, types)
+        ConsumeData(items, records, types)
     }
     private val draft = combine(query, selectedId, consumeInput) { text, id, input ->
         ConsumeDraft(text, id, input)
@@ -140,9 +152,10 @@ class ConsumeViewModel(
         data,
         draft,
         saving,
+        sort,
         message
-    ) { (items, records, types), currentDraft, isSaving, currentMessage ->
-        buildState(items, records, types, currentDraft, isSaving, currentMessage)
+    ) { data, currentDraft, isSaving, currentSort, currentMessage ->
+        buildState(data, currentDraft, isSaving, currentSort, currentMessage)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
@@ -153,6 +166,10 @@ class ConsumeViewModel(
 
     fun onQueryChange(value: String) {
         query.value = value.take(50)
+    }
+
+    fun onSortChange(value: ConsumeSort) {
+        sort.value = value
     }
 
     fun select(roll: ConsumableRoll) {
@@ -184,14 +201,20 @@ class ConsumeViewModel(
         viewModelScope.launch {
             try {
                 try {
-                    inventoryRepository.updateRoll(current.item.id, remainingAfter, currentNote)
+                    inventoryRepository.updateRoll(
+                        id = current.item.id,
+                        remainingGrams = remainingAfter,
+                        note = currentNote,
+                        logKind = ConsumptionKind.CONSUME
+                    )
                 } catch (_: SpoolRequiredException) {
                     pendingOperation = { assignment ->
                         inventoryRepository.updateRoll(
                             id = current.item.id,
                             remainingGrams = remainingAfter,
                             note = currentNote,
-                            spoolAssignment = assignment
+                            spoolAssignment = assignment,
+                            logKind = ConsumptionKind.CONSUME
                         )
                         "已登记消耗 ${amount} g"
                     }
@@ -244,13 +267,15 @@ class ConsumeViewModel(
     }
 
     private fun buildState(
-        items: List<InventoryItemEntity>,
-        records: List<SpoolRecord>,
-        types: List<SpoolTypeEntity>,
+        data: ConsumeData,
         draft: ConsumeDraft,
         saving: Boolean,
+        sort: ConsumeSort,
         message: String?
     ): ConsumeUiState {
+        val items = data.items
+        val records = data.spools
+        val types = data.spoolTypes
         val byItem = records.mapNotNull { record ->
             record.spool.itemId?.let { it to record }
         }.toMap()
@@ -268,19 +293,9 @@ class ConsumeViewModel(
                     shortNumber = shortRollNumber(item.ticketNo)
                 )
             }
-            .sortedWith(
-                compareByDescending<ConsumableRoll> { it.item.remainingGrams }
-                    .thenByDescending { it.item.createdAt }
-            )
             .toList()
-        val filtered = filter(all, draft.query)
+        val filtered = filter(sortRolls(all, sort), draft.query)
         val selected = all.firstOrNull { it.item.id == draft.selectedId }
-        val month = YearMonth.now()
-        val summary = UsageStats.analyze(items, LocalDate.now(), StatsRange.LAST_3, null)
-        val currentMonth = summary.months.firstOrNull { it.month == month }
-        val previousMonth = summary.months.firstOrNull { it.month == month.minusMonths(1) }
-        val currentGrams = currentMonth?.usageGrams ?: 0L
-        val previousGrams = previousMonth?.usageGrams ?: 0L
         return ConsumeUiState(
             rolls = filtered,
             allCount = all.size,
@@ -288,17 +303,51 @@ class ConsumeViewModel(
             selected = selected,
             consumeInput = draft.consumeInput,
             saving = saving,
-            monthUsageGrams = currentGrams,
-            monthUsageCostCents = currentMonth?.usageCostCents ?: 0L,
-            monthUsageTrendPercent = if (previousGrams > 0) {
-                ((currentGrams - previousGrams) * 100.0 / previousGrams).roundToInt()
-            } else {
-                null
-            },
+            sort = sort,
             spoolTypes = types,
             availableSpools = records.filter { it.isAvailable },
             message = message
         )
+    }
+
+    private fun sortRolls(rolls: List<ConsumableRoll>, sort: ConsumeSort): List<ConsumableRoll> {
+        val statusTier: (ConsumableRoll) -> Int = { roll ->
+            when (roll.status) {
+                MaterialStatus.IN_USE -> 0
+                MaterialStatus.UNOPENED -> 1
+                else -> 2
+            }
+        }
+        val comparator = when (sort) {
+            ConsumeSort.STATUS_FIRST -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenByDescending { it.item.remainingGrams }
+                .thenByDescending { it.item.createdAt }
+            ConsumeSort.BRAND -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenBy { it.item.brandName }
+                .thenBy { it.item.typeName }
+                .thenBy { it.item.subtypeName }
+                .thenBy { it.item.colorName }
+            ConsumeSort.TYPE -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenBy { it.item.typeName }
+                .thenBy { it.item.subtypeName }
+                .thenBy { it.item.brandName }
+                .thenBy { it.item.colorName }
+            ConsumeSort.SUBTYPE -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenBy { it.item.subtypeName }
+                .thenBy { it.item.typeName }
+                .thenBy { it.item.brandName }
+                .thenBy { it.item.colorName }
+            ConsumeSort.COLOR -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenBy { it.item.colorName }
+                .thenBy { it.item.brandName }
+                .thenBy { it.item.typeName }
+            ConsumeSort.REMAINING -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenByDescending { it.item.remainingGrams }
+            ConsumeSort.INBOUND -> compareBy<ConsumableRoll> { statusTier(it) }
+                .thenByDescending { it.item.inboundDate }
+                .thenByDescending { it.item.createdAt }
+        }
+        return rolls.sortedWith(comparator)
     }
 
     private fun filter(rolls: List<ConsumableRoll>, rawQuery: String): List<ConsumableRoll> {

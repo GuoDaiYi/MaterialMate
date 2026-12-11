@@ -279,14 +279,17 @@ internal fun RollDetailsSheet(
             Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        onDismiss()
-                        onAdjust(item)
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (status == MaterialStatus.LOOSE) "恢复散盘" else "调整剩余量")
+                // v3.3 起库存页不再提供手动调整剩余量，消耗只从「消耗」页登记（会写流水）
+                if (status == MaterialStatus.LOOSE) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onAdjust(item)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("恢复散盘")
+                    }
                 }
                 OutlinedButton(
                     onClick = {

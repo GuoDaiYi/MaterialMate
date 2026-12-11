@@ -1,0 +1,973 @@
+package com.materialmate.app.domain
+
+import com.materialmate.app.data.local.entity.ConsumptionLogEntity
+import com.materialmate.app.data.local.entity.InventoryItemEntity
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+/**
+ * 数据页三个视角。方案 B：消耗 / 采购 / 库存。
+ */
+enum class StatsTab(val label: String) {
+    CONSUMPTION("消耗"),
+    PURCHASE("采购"),
+    INVENTORY("库存")
+}
+
+/** 数据页时间范围：7 天 / 30 天看日，3 个月 / 1 年看月。 */
+enum class StatsRange(
+    val label: String,
+    val days: Long? = null,
+    val months: Int? = null
+) {
+    LAST_7_DAYS("7 天", days = 7),
+    LAST_30_DAYS("30 天", days = 30),
+    LAST_3_MONTHS("3 个月", months = 3),
+    LAST_12_MONTHS("1 年", months = 12);
+
+    val isDaily: Boolean get() = days != null
+
+    /** 窗口天数，用于把「本期」折算成日均 / 年化。 */
+    val windowDays: Long
+        get() = days ?: (months ?: 1) * 30L
+}
+
+/** 一个统计桶：日视图是一天，月视图是一个月。 */
+data class DataBucket(
+    val label: String,
+    val fullLabel: String,
+    val start: LocalDate,
+    val end: LocalDate,
+    val usageGrams: Long = 0,
+    val usageCostCents: Long = 0,
+    val purchaseGrams: Long = 0,
+    val purchaseAmountCents: Long = 0,
+    val purchaseRolls: Int = 0,
+    val estimated: Boolean = false
+)
+
+/** 同规格耗材：颜色不参与，只有品牌 + 种类 + 子项 + 单卷重量。 */
+data class SpecKey(
+    val brandName: String,
+    val typeName: String,
+    val subtypeName: String,
+    val unitWeightGrams: Int
+) {
+    val displayName: String
+        get() {
+            val type = if (subtypeName.isBlank()) typeName else "$typeName $subtypeName"
+            return "$brandName · $type · ${Formatters.gramsToKg(unitWeightGrams)} kg"
+        }
+}
+
+data class PricePoint(val monthLabel: String, val centsPerKg: Long)
+
+/** 同一规格在统计窗口内的购入价格汇总；[points] 固定看近 12 个月。 */
+data class SpecPrice(
+    val key: SpecKey,
+    val displayName: String,
+    val purchaseRolls: Int,
+    val purchaseGrams: Long,
+    val purchaseAmountCents: Long,
+    val averageCentsPerKg: Long,
+    val latestCentsPerKg: Long,
+    val firstCentsPerKg: Long,
+    val changePercent: Int,
+    val points: List<PricePoint>
+) {
+    val hasChange: Boolean get() = points.size >= 2
+}
+
+data class BrandPrice(
+    val brandName: String,
+    val centsPerKg: Long,
+    val purchaseGrams: Long
+)
+
+data class UsageRank(
+    val name: String,
+    val grams: Long,
+    val costCents: Long,
+    val sharePercent: Int
+)
+
+data class ReplenishSuggestion(
+    val name: String,
+    val remainingGrams: Long,
+    val daysLeft: Int,
+    val rolls: Int,
+    val unitWeightGrams: Int,
+    val estimatedCostCents: Long
+)
+
+data class InventoryPoint(
+    val label: String,
+    val fullLabel: String,
+    val grams: Long,
+    val estimated: Boolean
+)
+
+data class InventoryTrend(
+    val points: List<InventoryPoint> = emptyList(),
+    val forecast: List<InventoryPoint> = emptyList(),
+    val depletionDate: LocalDate? = null
+)
+
+data class AgingStock(
+    val unopenedRolls: Int = 0,
+    val grams: Long = 0,
+    val valueCents: Long = 0
+)
+
+/** 数据页一次计算得到的全部统计结果。 */
+data class DataStats(
+    val categories: List<String> = emptyList(),
+    val category: String? = null,
+    val range: StatsRange = StatsRange.LAST_30_DAYS,
+    val buckets: List<DataBucket> = emptyList(),
+    val totalUsageGrams: Long = 0,
+    val totalUsageCostCents: Long = 0,
+    val totalPurchaseGrams: Long = 0,
+    val totalPurchaseRolls: Int = 0,
+    val totalPurchaseAmountCents: Long = 0,
+    val averagePurchaseCentsPerKg: Long = 0,
+    val avgDailyUsageGrams: Double = 0.0,
+    val currentStockGrams: Long = 0,
+    val currentStockValueCents: Long = 0,
+    val currentRolls: Int = 0,
+    val daysOfStock: Int? = null,
+    val usageRanking: List<UsageRank> = emptyList(),
+    val discardRolls: Int = 0,
+    val discardGrams: Long = 0,
+    val discardValueCents: Long = 0,
+    val discardFromPurchasePercent: Int = 0,
+    val rollsByStatus: Map<MaterialStatus, Int> = emptyMap(),
+    val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
+    val priceSpecs: List<SpecPrice> = emptyList(),
+    val selectedSpecIndex: Int = 0,
+    val brandPrices: List<BrandPrice> = emptyList(),
+    val inventoryTrend: InventoryTrend = InventoryTrend(),
+    val replenishments: List<ReplenishSuggestion> = emptyList(),
+    val aging: AgingStock = AgingStock(),
+    val turnoverPerYear: Double? = null,
+    /** 窗口内按估算得到的消耗占比（0–100） */
+    val estimateSharePercent: Int = 0,
+    val ledgerStartLabel: String? = null,
+    val hasData: Boolean = false
+) {
+    val selectedSpec: SpecPrice?
+        get() = priceSpecs.getOrNull(selectedSpecIndex)
+}
+
+/**
+ * 数据统计引擎。
+ *
+ * 消耗口径是「流水 + 估算」混合：
+ * - 有流水的日期按流水的实际克数统计；
+ * - 流水产生之前的月份，仍按「入库日期 → 流水起点」线性摊分剩余量估算，并在界面标注「估算」。
+ *
+ * 这样升级后不用改动历史库存记录，也不会把旧数据算成 0；新数据从下一笔消耗开始变成精确值。
+ */
+object StatsEngine {
+
+    private const val TARGET_COVER_DAYS = 45
+    private const val RECENT_USAGE_DAYS = 30L
+    private const val AGING_DAYS = 60L
+    private const val PRICE_TREND_MONTHS = 12
+    private const val INVENTORY_TREND_MONTHS = 12
+    private const val FORECAST_MONTHS = 3
+
+    fun categoryOptions(items: List<InventoryItemEntity>): List<String> =
+        items.asSequence()
+            .map { it.typeName }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .toList()
+
+    fun analyze(
+        items: List<InventoryItemEntity>,
+        logs: List<ConsumptionLogEntity>,
+        today: LocalDate,
+        range: StatsRange,
+        category: String?,
+        selectedSpecKey: SpecKey? = null
+    ): DataStats {
+        val categories = categoryOptions(items)
+        val safeCategory = category?.takeIf { it in categories }
+        val scoped = if (safeCategory == null) items else items.filter { it.typeName == safeCategory }
+        if (scoped.isEmpty()) {
+            return DataStats(
+                categories = categories,
+                category = safeCategory,
+                range = range,
+                ledgerStartLabel = ledgerStart(logs)?.toString()
+            )
+        }
+
+        val ledgerStart = ledgerStart(logs)
+        val window = buildBuckets(today, range).toMutableList()
+        val bucketIndexByDate = HashMap<LocalDate, Int>()
+        val bucketIndexByMonth = HashMap<YearMonth, Int>()
+        window.forEachIndexed { index, bucket ->
+            if (range.isDaily) {
+                bucketIndexByDate[bucket.start] = index
+            } else {
+                bucketIndexByMonth[YearMonth.from(bucket.start)] = index
+            }
+        }
+
+        val categoryLogs = if (safeCategory == null) {
+            logs
+        } else {
+            logs.filter { it.typeName == safeCategory }
+        }
+        val logsByItem = categoryLogs.groupBy { it.itemId }
+
+        // ── 采购：完全按入库记录归桶，不做估算 ─────────────────────────
+        var totalPurchaseGrams = 0L
+        var totalPurchaseAmount = 0L
+        var totalPurchaseRolls = 0
+        scoped.forEach { item ->
+            val date = parseDate(item.inboundDate) ?: today
+            if (date < window.first().start || date > today) return@forEach
+            val index = if (range.isDaily) {
+                bucketIndexByDate[date]
+            } else {
+                bucketIndexByMonth[YearMonth.from(date)]
+            } ?: return@forEach
+            val bucket = window[index]
+            window[index] = bucket.copy(
+                purchaseGrams = bucket.purchaseGrams + item.unitWeightGrams,
+                purchaseAmountCents = bucket.purchaseAmountCents + item.unitPriceCents,
+                purchaseRolls = bucket.purchaseRolls + 1
+            )
+            totalPurchaseGrams += item.unitWeightGrams
+            totalPurchaseAmount += item.unitPriceCents
+            totalPurchaseRolls += 1
+        }
+
+        // ── 实际消耗：流水里 CONSUME 与「调低的 ADJUST」 ────────────────
+        val rankGrams = LinkedHashMap<String, Long>()
+        val rankCost = HashMap<String, Long>()
+        var totalUsageGrams = 0.0
+        var totalUsageCost = 0.0
+
+        categoryLogs.forEach { log ->
+            val date = epochDate(log.occurredAt)
+            if (date < window.first().start || date > today) return@forEach
+            val grams = usageGrams(log) ?: return@forEach
+            val cost = grams.toDouble() * log.unitPriceCents / log.unitWeightGrams.coerceAtLeast(1)
+            val index = if (range.isDaily) {
+                bucketIndexByDate[date]
+            } else {
+                bucketIndexByMonth[YearMonth.from(date)]
+            } ?: return@forEach
+            val bucket = window[index]
+            window[index] = bucket.copy(
+                usageGrams = bucket.usageGrams + grams,
+                usageCostCents = bucket.usageCostCents + cost.roundToLong()
+            )
+            val key = materialLabel(log.brandName, log.typeName, log.subtypeName, log.colorName, log.unitWeightGrams)
+            rankGrams[key] = (rankGrams[key] ?: 0L) + grams
+            rankCost[key] = (rankCost[key] ?: 0L) + cost.roundToLong()
+            totalUsageGrams += grams
+            totalUsageCost += cost
+        }
+
+        // ── 估算消耗：流水开始之前的部分，按线性摊分 ───────────────────
+        var estimatedUsageGrams = 0.0
+        scoped.forEach { item ->
+            val inbound = parseDate(item.inboundDate) ?: return@forEach
+            val usedAtStart = usedAtLedgerStart(item, logsByItem[item.id].orEmpty(), ledgerStart)
+            if (usedAtStart <= 0.0) return@forEach
+            val estimateEnd = if (ledgerStart != null) ledgerStart.minusDays(1) else today
+            if (estimateEnd < inbound) return@forEach
+            val totalEstimateDays = daysInclusive(inbound, estimateEnd).toDouble().coerceAtLeast(1.0)
+            window.forEachIndexed { index, bucket ->
+                val overlapEnd = minOf(bucket.end, estimateEnd)
+                if (overlapEnd < bucket.start || overlapEnd < inbound) return@forEachIndexed
+                val overlap = overlapDays(bucket.start, bucket.end, inbound, estimateEnd)
+                if (overlap <= 0) return@forEachIndexed
+                val grams = usedAtStart * overlap / totalEstimateDays
+                if (grams <= 0.0) return@forEachIndexed
+                val cost = grams * item.unitPriceCents / item.unitWeightGrams.coerceAtLeast(1)
+                val current = window[index]
+                window[index] = current.copy(
+                    usageGrams = current.usageGrams + grams.roundToLong(),
+                    usageCostCents = current.usageCostCents + cost.roundToLong(),
+                    estimated = true
+                )
+                val key = materialLabel(
+                    item.brandName,
+                    item.typeName,
+                    item.subtypeName,
+                    item.colorName,
+                    item.unitWeightGrams
+                )
+                rankGrams[key] = (rankGrams[key] ?: 0L) + grams.roundToLong()
+                rankCost[key] = (rankCost[key] ?: 0L) + cost.roundToLong()
+                totalUsageGrams += grams
+                totalUsageCost += cost
+                estimatedUsageGrams += grams
+            }
+        }
+
+        // ── 库存：排除已废弃，剩余量 + 估算价值 ─────────────────────────
+        val stockItems = scoped.filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
+        val currentStockGrams = stockItems.sumOf { it.remainingGrams.toLong() }
+        val currentStockValue = estimateValueCents(stockItems)
+
+        val recentUsage = usageInWindow(
+            items = scoped,
+            logsByItem = logsByItem,
+            ledgerStart = ledgerStart,
+            start = today.minusDays(RECENT_USAGE_DAYS - 1),
+            end = today
+        )
+        val dailyUsage = recentUsage / RECENT_USAGE_DAYS
+        val daysOfStock = if (dailyUsage > 0.0) {
+            (currentStockGrams / dailyUsage).roundToInt().coerceAtLeast(0)
+        } else {
+            null
+        }
+
+        // ── 同规格价格（颜色不参与分组）─────────────────────────────────
+        val specGroups = scoped
+            .filter { item -> parseDate(item.inboundDate)?.let { it in window.first().start..today } == true }
+            .groupBy {
+                SpecKey(it.brandName, it.typeName, it.subtypeName, it.unitWeightGrams)
+            }
+        val twelveMonthsStart = YearMonth.from(today).minusMonths((PRICE_TREND_MONTHS - 1).toLong()).atDay(1)
+        val specPrices = specGroups.map { (key, group) ->
+            buildSpecPrice(key, group, scoped, twelveMonthsStart, today)
+        }.sortedByDescending { it.purchaseAmountCents }
+
+        val selectedKey = selectedSpecKey?.takeIf { key -> specPrices.any { it.key == key } }
+        val selectedIndex = selectedKey?.let { key -> specPrices.indexOfFirst { it.key == key } }
+            ?.takeIf { it >= 0 } ?: 0
+
+        // ── 品牌均价（同一品类下横向比价）──────────────────────────────
+        val brandPrices = specGroups
+            .flatMap { it.value }
+            .groupBy { it.brandName }
+            .map { (brand, group) ->
+                val grams = group.sumOf { it.unitWeightGrams.toLong() }
+                val amount = group.sumOf { it.unitPriceCents.toLong() }
+                BrandPrice(
+                    brandName = brand,
+                    centsPerKg = if (grams > 0) amount * 1000 / grams else 0,
+                    purchaseGrams = grams
+                )
+            }
+            .sortedByDescending { it.purchaseGrams }
+            .take(6)
+
+        // ── 库存结构 / 损耗 / 库龄 ─────────────────────────────────────
+        val rollsByStatus = HashMap<MaterialStatus, Int>()
+        val gramsByStatus = HashMap<MaterialStatus, Long>()
+        scoped.forEach { item ->
+            val status = MaterialStatus.fromStorage(item.status)
+            rollsByStatus[status] = (rollsByStatus[status] ?: 0) + 1
+            gramsByStatus[status] = (gramsByStatus[status] ?: 0L) + item.remainingGrams
+        }
+
+        val discarded = scoped.filter { MaterialStatus.fromStorage(it.status) == MaterialStatus.DISCARDED }
+        val discardGrams = discarded.sumOf { it.remainingGrams.toLong() }
+        val discardValue = estimateValueCents(discarded)
+
+        val agingCutoff = today.minusDays(AGING_DAYS)
+        val agingItems = stockItems.filter {
+            MaterialStatus.fromStorage(it.status) == MaterialStatus.UNOPENED &&
+                parseDate(it.inboundDate)?.isBefore(agingCutoff) == true
+        }
+        val aging = AgingStock(
+            unopenedRolls = agingItems.size,
+            grams = agingItems.sumOf { it.unitWeightGrams.toLong() },
+            valueCents = agingItems.sumOf { it.unitPriceCents.toLong() }
+        )
+
+        // ── 补货建议 ───────────────────────────────────────────────────
+        val usageByMaterial = recentUsageByMaterial(
+            items = scoped,
+            logsByItem = logsByItem,
+            ledgerStart = ledgerStart,
+            today = today
+        )
+        val replenishments = buildReplenishments(scoped, usageByMaterial)
+
+        // ── 库存走势 + 预测 ────────────────────────────────────────────
+        val inventoryTrend = buildInventoryTrend(
+            items = scoped,
+            logsByItem = logsByItem,
+            ledgerStart = ledgerStart,
+            today = today,
+            dailyUsage = dailyUsage
+        )
+
+        // 周转率用「近 1 年消耗 ÷ 平均库存」，不随顶部时间范围变化，避免 30 天窗口算出失真倍数
+        val avgInventory = inventoryTrend.points
+            .map { it.grams }
+            .filter { it > 0 }
+            .average()
+        val yearlyUsage = usageInWindow(
+            items = scoped,
+            logsByItem = logsByItem,
+            ledgerStart = ledgerStart,
+            start = today.minusDays(364),
+            end = today
+        )
+        val turnover = if (avgInventory > 0) yearlyUsage / avgInventory else null
+
+        val ranking = buildRanking(rankGrams, rankCost, totalUsageGrams)
+
+        return DataStats(
+            categories = categories,
+            category = safeCategory,
+            range = range,
+            buckets = window,
+            totalUsageGrams = totalUsageGrams.roundToLong(),
+            totalUsageCostCents = totalUsageCost.roundToLong(),
+            totalPurchaseGrams = totalPurchaseGrams,
+            totalPurchaseRolls = totalPurchaseRolls,
+            totalPurchaseAmountCents = totalPurchaseAmount,
+            averagePurchaseCentsPerKg = if (totalPurchaseGrams > 0) {
+                totalPurchaseAmount * 1000 / totalPurchaseGrams
+            } else {
+                0
+            },
+            avgDailyUsageGrams = if (range.windowDays > 0) totalUsageGrams / range.windowDays else 0.0,
+            currentStockGrams = currentStockGrams,
+            currentStockValueCents = currentStockValue,
+            currentRolls = stockItems.size,
+            daysOfStock = daysOfStock,
+            usageRanking = ranking,
+            discardRolls = discarded.size,
+            discardGrams = discardGrams,
+            discardValueCents = discardValue,
+            discardFromPurchasePercent = if (scoped.isNotEmpty()) {
+                val allInboundGrams = scoped.sumOf { it.unitWeightGrams.toLong() }
+                if (allInboundGrams > 0) {
+                    (discardGrams * 100.0 / allInboundGrams).roundToInt()
+                } else {
+                    0
+                }
+            } else {
+                0
+            },
+            rollsByStatus = rollsByStatus,
+            gramsByStatus = gramsByStatus,
+            priceSpecs = specPrices,
+            selectedSpecIndex = selectedIndex,
+            brandPrices = brandPrices,
+            inventoryTrend = inventoryTrend,
+            replenishments = replenishments,
+            aging = aging,
+            turnoverPerYear = turnover,
+            estimateSharePercent = if (totalUsageGrams > 0) {
+                (estimatedUsageGrams * 100.0 / totalUsageGrams).roundToInt().coerceIn(0, 100)
+            } else {
+                0
+            },
+            ledgerStartLabel = ledgerStart?.toString(),
+            hasData = true
+        )
+    }
+
+    /** 消耗页顶部「本月估算消耗」：与数据页同一套流水 + 估算口径。 */
+    fun monthUsage(
+        items: List<InventoryItemEntity>,
+        logs: List<ConsumptionLogEntity>,
+        today: LocalDate,
+        month: YearMonth
+    ): Pair<Long, Long> {
+        val start = month.atDay(1)
+        val end = minOf(month.atEndOfMonth(), today)
+        if (end < start) return 0L to 0L
+        val ledgerStart = ledgerStart(logs)
+        val logsByItem = logs.groupBy { it.itemId }
+        var grams = 0.0
+        var cost = 0.0
+        logs.forEach { log ->
+            val date = epochDate(log.occurredAt)
+            if (date < start || date > end) return@forEach
+            val used = usageGrams(log) ?: return@forEach
+            grams += used
+            cost += used.toDouble() * log.unitPriceCents / log.unitWeightGrams.coerceAtLeast(1)
+        }
+        items.forEach { item ->
+            val inbound = parseDate(item.inboundDate) ?: return@forEach
+            val usedAtStart = usedAtLedgerStart(item, logsByItem[item.id].orEmpty(), ledgerStart)
+            if (usedAtStart <= 0.0) return@forEach
+            val estimateEnd = if (ledgerStart != null) ledgerStart.minusDays(1) else today
+            if (estimateEnd < inbound) return@forEach
+            val totalDays = daysInclusive(inbound, estimateEnd).toDouble().coerceAtLeast(1.0)
+            val overlap = overlapDays(start, end, inbound, estimateEnd)
+            if (overlap <= 0) return@forEach
+            val estimate = usedAtStart * overlap / totalDays
+            grams += estimate
+            cost += estimate * item.unitPriceCents / item.unitWeightGrams.coerceAtLeast(1)
+        }
+        return grams.roundToLong() to cost.roundToLong()
+    }
+
+    /** 某个月的库存估值（分），供消耗页不需要；保留给后续扩展。 */
+    private fun ledgerStart(logs: List<ConsumptionLogEntity>): LocalDate? =
+        logs.minOfOrNull { it.occurredAt }?.let(::epochDate)
+
+    private fun epochDate(millis: Long): LocalDate =
+        Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun usageGrams(log: ConsumptionLogEntity): Long? {
+        val kind = ConsumptionKind.fromStorage(log.kind)
+        return when {
+            kind == ConsumptionKind.CONSUME && log.gramsDelta < 0 -> -log.gramsDelta.toLong()
+            kind == ConsumptionKind.ADJUST && log.gramsDelta < 0 -> -log.gramsDelta.toLong()
+            else -> null
+        }
+    }
+
+    private fun buildBuckets(today: LocalDate, range: StatsRange): List<DataBucket> {
+        val crossYear = today.minusMonths(11).year != today.year
+        return if (range.isDaily) {
+            val days = range.days ?: 7
+            (0 until days.toInt()).map { offset ->
+                val date = today.minusDays((days - 1 - offset))
+                DataBucket(
+                    label = "${date.monthValue}/${date.dayOfMonth}",
+                    fullLabel = "${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",
+                    start = date,
+                    end = date
+                )
+            }
+        } else {
+            val months = range.months ?: 12
+            val currentMonth = YearMonth.from(today)
+            (0 until months).map { offset ->
+                val month = currentMonth.minusMonths((months - 1 - offset).toLong())
+                val start = month.atDay(1)
+                DataBucket(
+                    label = if (crossYear) {
+                        "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+                    } else {
+                        "${month.monthValue} 月"
+                    },
+                    fullLabel = "${month.year} 年 ${month.monthValue} 月",
+                    start = start,
+                    end = minOf(month.atEndOfMonth(), today)
+                )
+            }
+        }
+    }
+
+    /**
+     * 流水起点时该卷已经用了多少克。
+     * 用「当前剩余 − 流水起点之后的全部变化」反推；没有流水时按今天剩余量估算。
+     */
+    private fun usedAtLedgerStart(
+        item: InventoryItemEntity,
+        itemLogs: List<ConsumptionLogEntity>,
+        ledgerStart: LocalDate?
+    ): Double {
+        val unitWeight = item.unitWeightGrams.coerceAtLeast(1)
+        if (ledgerStart == null) {
+            return (item.unitWeightGrams - item.remainingGrams).coerceAtLeast(0).toDouble()
+        }
+        // 只统计真正改动 remainingGrams 的流水；DISCARD 的 −剩余 是库存口径的虚拟变化
+        val deltaAfterStart = itemLogs.asSequence()
+            .filter { epochDate(it.occurredAt) >= ledgerStart }
+            .filter {
+                val kind = ConsumptionKind.fromStorage(it.kind)
+                kind == ConsumptionKind.CONSUME || kind == ConsumptionKind.ADJUST
+            }
+            .sumOf { it.gramsDelta.toLong() }
+        val remainingAtStart = (item.remainingGrams - deltaAfterStart)
+            .coerceIn(0, item.unitWeightGrams.toLong())
+        return (unitWeight - remainingAtStart).coerceAtLeast(0).toDouble()
+    }
+
+    private fun usageInWindow(
+        items: List<InventoryItemEntity>,
+        logsByItem: Map<String, List<ConsumptionLogEntity>>,
+        ledgerStart: LocalDate?,
+        start: LocalDate,
+        end: LocalDate
+    ): Double {
+        var grams = 0.0
+        logsByItem.values.flatten().forEach { log ->
+            val date = epochDate(log.occurredAt)
+            if (date < start || date > end) return@forEach
+            usageGrams(log)?.let { grams += it }
+        }
+        items.forEach { item ->
+            val inbound = parseDate(item.inboundDate) ?: return@forEach
+            val usedAtStart = usedAtLedgerStart(item, logsByItem[item.id].orEmpty(), ledgerStart)
+            if (usedAtStart <= 0.0) return@forEach
+            val estimateEnd = if (ledgerStart != null) ledgerStart.minusDays(1) else end
+            if (estimateEnd < inbound) return@forEach
+            val overlap = overlapDays(start, end, inbound, estimateEnd)
+            if (overlap <= 0) return@forEach
+            val totalDays = daysInclusive(inbound, estimateEnd).toDouble().coerceAtLeast(1.0)
+            grams += usedAtStart * overlap / totalDays
+        }
+        return grams
+    }
+
+    private fun recentUsageByMaterial(
+        items: List<InventoryItemEntity>,
+        logsByItem: Map<String, List<ConsumptionLogEntity>>,
+        ledgerStart: LocalDate?,
+        today: LocalDate
+    ): Map<String, Double> {
+        val start = today.minusDays(RECENT_USAGE_DAYS - 1)
+        val result = HashMap<String, Double>()
+        logsByItem.values.flatten().forEach { log ->
+            val date = epochDate(log.occurredAt)
+            if (date < start || date > today) return@forEach
+            val used = usageGrams(log) ?: return@forEach
+            val key = materialLabel(log.brandName, log.typeName, log.subtypeName, log.colorName, log.unitWeightGrams)
+            result[key] = (result[key] ?: 0.0) + used
+        }
+        items.forEach { item ->
+            val inbound = parseDate(item.inboundDate) ?: return@forEach
+            val usedAtStart = usedAtLedgerStart(item, logsByItem[item.id].orEmpty(), ledgerStart)
+            if (usedAtStart <= 0.0) return@forEach
+            val estimateEnd = if (ledgerStart != null) ledgerStart.minusDays(1) else today
+            if (estimateEnd < inbound) return@forEach
+            val overlap = overlapDays(start, today, inbound, estimateEnd)
+            if (overlap <= 0) return@forEach
+            val totalDays = daysInclusive(inbound, estimateEnd).toDouble().coerceAtLeast(1.0)
+            val key = materialLabel(
+                item.brandName,
+                item.typeName,
+                item.subtypeName,
+                item.colorName,
+                item.unitWeightGrams
+            )
+            result[key] = (result[key] ?: 0.0) + usedAtStart * overlap / totalDays
+        }
+        return result
+    }
+
+    private fun buildReplenishments(
+        items: List<InventoryItemEntity>,
+        recentUsageByMaterial: Map<String, Double>
+    ): List<ReplenishSuggestion> {
+        val groups = items
+            .filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
+            .filter { it.remainingGrams > 0 }
+            .groupBy {
+                materialLabel(it.brandName, it.typeName, it.subtypeName, it.colorName, it.unitWeightGrams)
+            }
+        return groups.mapNotNull { (name, group) ->
+            val used = recentUsageByMaterial[name] ?: return@mapNotNull null
+            val daily = used / RECENT_USAGE_DAYS
+            if (daily <= 0.0) return@mapNotNull null
+            val remaining = group.sumOf { it.remainingGrams.toLong() }
+            val daysLeft = (remaining / daily).roundToInt().coerceAtLeast(0)
+            if (daysLeft > 60) return@mapNotNull null
+            val unitWeight = group.first().unitWeightGrams.coerceAtLeast(1)
+            val needGrams = daily * TARGET_COVER_DAYS - remaining
+            val rolls = if (needGrams <= 0) 0 else ceil(needGrams / unitWeight).toInt().coerceIn(1, 9)
+            if (rolls == 0) return@mapNotNull null
+            val avgPrice = group.sumOf { it.unitPriceCents.toLong() } / group.size
+            ReplenishSuggestion(
+                name = name,
+                remainingGrams = remaining,
+                daysLeft = daysLeft,
+                rolls = rolls,
+                unitWeightGrams = unitWeight,
+                estimatedCostCents = avgPrice * rolls
+            )
+        }.sortedBy { it.daysLeft }.take(5)
+    }
+
+    private fun buildInventoryTrend(
+        items: List<InventoryItemEntity>,
+        logsByItem: Map<String, List<ConsumptionLogEntity>>,
+        ledgerStart: LocalDate?,
+        today: LocalDate,
+        dailyUsage: Double
+    ): InventoryTrend {
+        val currentMonth = YearMonth.from(today)
+        val months = (0 until INVENTORY_TREND_MONTHS)
+            .map { offset -> currentMonth.minusMonths((INVENTORY_TREND_MONTHS - 1 - offset).toLong()) }
+        val crossYear = months.first().year != months.last().year
+        val anchorDate = ledgerStart?.minusDays(1)
+        val startStock = if (ledgerStart == null) {
+            0L
+        } else {
+            items.sumOf { item ->
+                val inbound = parseDate(item.inboundDate) ?: return@sumOf 0L
+                if (inbound > anchorDate) return@sumOf 0L
+                val itemLogs = logsByItem[item.id].orEmpty()
+                val discardedAfterStart = itemLogs.any {
+                    ConsumptionKind.fromStorage(it.kind) == ConsumptionKind.DISCARD &&
+                        epochDate(it.occurredAt) >= ledgerStart
+                }
+                if (MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED &&
+                    !discardedAfterStart
+                ) {
+                    return@sumOf 0L
+                }
+                val deltaAfterStart = itemLogs.asSequence()
+                    .filter { epochDate(it.occurredAt) >= ledgerStart }
+                    .filter {
+                        val kind = ConsumptionKind.fromStorage(it.kind)
+                        kind == ConsumptionKind.CONSUME || kind == ConsumptionKind.ADJUST
+                    }
+                    .sumOf { it.gramsDelta.toLong() }
+                (item.remainingGrams - deltaAfterStart).coerceIn(0, item.unitWeightGrams.toLong())
+            }
+        }
+
+        val points = months.map { month ->
+            val pointDate = minOf(month.atEndOfMonth(), today)
+            val label = if (crossYear) {
+                "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+            } else {
+                "${month.monthValue} 月"
+            }
+            val fullLabel = "${month.year} 年 ${month.monthValue} 月"
+            val estimated = ledgerStart == null || pointDate < ledgerStart
+            val grams = if (ledgerStart == null) {
+                estimatedStockAt(
+                    items = items,
+                    logsByItem = logsByItem,
+                    ledgerStart = null,
+                    ledgerStartDate = null,
+                    pointDate = pointDate,
+                    today = today
+                )
+            } else if (pointDate < ledgerStart) {
+                estimatedStockAt(
+                    items = items,
+                    logsByItem = logsByItem,
+                    ledgerStart = ledgerStart,
+                    ledgerStartDate = anchorDate,
+                    pointDate = pointDate,
+                    today = today
+                )
+            } else {
+                var stock = startStock
+                items.forEach { item ->
+                    val inbound = parseDate(item.inboundDate) ?: return@forEach
+                    if (inbound > anchorDate && inbound <= pointDate) stock += item.unitWeightGrams
+                }
+                logsByItem.values.flatten().forEach { log ->
+                    val date = epochDate(log.occurredAt)
+                    if (date >= ledgerStart && date <= pointDate) stock += log.gramsDelta
+                }
+                stock.coerceAtLeast(0)
+            }
+            InventoryPoint(label = label, fullLabel = fullLabel, grams = grams, estimated = estimated)
+        }
+
+        // 预测：按近 30 天速度外推，画到见底或最多 3 个月
+        val forecast = ArrayList<InventoryPoint>()
+        var depletionDate: LocalDate? = null
+        val currentStock = points.lastOrNull()?.grams ?: 0L
+        if (dailyUsage > 0.0 && currentStock > 0) {
+            val daysToEmpty = (currentStock / dailyUsage).roundToLong().coerceAtLeast(1)
+            depletionDate = today.plusDays(daysToEmpty)
+            for (offset in 1..FORECAST_MONTHS) {
+                val month = currentMonth.plusMonths(offset.toLong())
+                val monthEnd = month.atEndOfMonth()
+                if (monthEnd.isAfter(today.plusDays(daysToEmpty))) {
+                    val emptyLabel = if (crossYear) {
+                        "${(depletionDate.year % 100).toString().padStart(2, '0')}/${depletionDate.monthValue.toString().padStart(2, '0')}"
+                    } else {
+                        "${depletionDate.monthValue} 月"
+                    }
+                    forecast += InventoryPoint(
+                        label = emptyLabel,
+                        fullLabel = "${depletionDate.year} 年 ${depletionDate.monthValue} 月",
+                        grams = 0L,
+                        estimated = true
+                    )
+                    break
+                }
+                val remainingDays = ChronoUnit.DAYS.between(today, monthEnd).coerceAtLeast(0)
+                val grams = (currentStock - dailyUsage * remainingDays).roundToLong().coerceAtLeast(0)
+                val label = if (crossYear) {
+                    "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+                } else {
+                    "${month.monthValue} 月"
+                }
+                forecast += InventoryPoint(
+                    label = label,
+                    fullLabel = "${month.year} 年 ${month.monthValue} 月",
+                    grams = grams,
+                    estimated = true
+                )
+            }
+        }
+        return InventoryTrend(points = points, forecast = forecast, depletionDate = depletionDate)
+    }
+
+    private fun estimatedStockAt(
+        items: List<InventoryItemEntity>,
+        logsByItem: Map<String, List<ConsumptionLogEntity>>,
+        ledgerStart: LocalDate?,
+        ledgerStartDate: LocalDate?,
+        pointDate: LocalDate,
+        today: LocalDate
+    ): Long {
+        var stock = 0.0
+        items.forEach { item ->
+            val inbound = parseDate(item.inboundDate) ?: return@forEach
+            if (inbound > pointDate) return@forEach
+            val itemLogs = logsByItem[item.id].orEmpty()
+            val discardedAfterStart = ledgerStartDate != null && itemLogs.any {
+                ConsumptionKind.fromStorage(it.kind) == ConsumptionKind.DISCARD &&
+                    epochDate(it.occurredAt) > ledgerStartDate
+            }
+            if (MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED &&
+                !discardedAfterStart
+            ) {
+                return@forEach
+            }
+            val usedAtStart = usedAtLedgerStart(item, itemLogs, ledgerStart)
+            val estimateEnd = ledgerStartDate ?: today
+            if (estimateEnd < inbound) return@forEach
+            val totalDays = daysInclusive(inbound, estimateEnd).toDouble().coerceAtLeast(1.0)
+            val usedDays = daysInclusive(inbound, minOf(pointDate, estimateEnd)).toDouble()
+            val remaining = item.unitWeightGrams - usedAtStart * usedDays / totalDays
+            stock += remaining.coerceIn(0.0, item.unitWeightGrams.toDouble())
+        }
+        return stock.roundToLong().coerceAtLeast(0)
+    }
+
+    private fun buildSpecPrice(
+        key: SpecKey,
+        group: List<InventoryItemEntity>,
+        allItems: List<InventoryItemEntity>,
+        twelveMonthsStart: LocalDate,
+        today: LocalDate
+    ): SpecPrice {
+        val totalGrams = group.sumOf { it.unitWeightGrams.toLong() }
+        val totalAmount = group.sumOf { it.unitPriceCents.toLong() }
+        val sorted = group.sortedWith(
+            compareBy<InventoryItemEntity> { parseDate(it.inboundDate) ?: today }
+                .thenBy { it.createdAt }
+        )
+        val first = sorted.first().unitPriceCents
+        val latest = sorted.last().unitPriceCents
+        val points = (0 until PRICE_TREND_MONTHS).mapNotNull { offset ->
+            val month = YearMonth.from(today).minusMonths((PRICE_TREND_MONTHS - 1 - offset).toLong())
+            val monthItems = allItems.filter { item ->
+                item.brandName == key.brandName &&
+                    item.typeName == key.typeName &&
+                    item.subtypeName == key.subtypeName &&
+                    item.unitWeightGrams == key.unitWeightGrams &&
+                    parseDate(item.inboundDate)?.let { YearMonth.from(it) == month } == true
+            }
+            val grams = monthItems.sumOf { it.unitWeightGrams.toLong() }
+            if (grams <= 0) return@mapNotNull null
+            val amount = monthItems.sumOf { it.unitPriceCents.toLong() }
+            PricePoint(
+                monthLabel = "${month.monthValue} 月",
+                centsPerKg = amount * 1000 / grams
+            )
+        }
+        return SpecPrice(
+            key = key,
+            displayName = key.displayName,
+            purchaseRolls = group.size,
+            purchaseGrams = totalGrams,
+            purchaseAmountCents = totalAmount,
+            averageCentsPerKg = if (totalGrams > 0) totalAmount * 1000 / totalGrams else 0,
+            latestCentsPerKg = latest.toLong(),
+            firstCentsPerKg = first.toLong(),
+            changePercent = if (first > 0) ((latest - first) * 100.0 / first).roundToInt() else 0,
+            points = points
+        )
+    }
+
+    private fun buildRanking(
+        grams: Map<String, Long>,
+        cost: Map<String, Long>,
+        total: Double
+    ): List<UsageRank> {
+        if (grams.isEmpty() || total <= 0.0) return emptyList()
+        val sorted = grams.entries.sortedByDescending { it.value }
+        val merged = sorted.take(6).map { it.key to it.value }.toMutableList()
+        if (sorted.size > 6) {
+            merged += "其他" to sorted.drop(6).sumOf { it.value }
+        }
+        val percents = allocatePercents(merged.map { it.second })
+        return merged.mapIndexed { index, (name, value) ->
+            UsageRank(
+                name = name,
+                grams = value,
+                costCents = cost[name] ?: 0L,
+                sharePercent = percents[index]
+            )
+        }
+    }
+
+    private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
+        var scaled = 0L // 1/10000 分
+        for (item in items) {
+            if (item.unitWeightGrams <= 0) continue
+            val numerator = item.unitPriceCents.toLong() * item.remainingGrams * 10_000L
+            scaled += (numerator * 2 + item.unitWeightGrams) / (2L * item.unitWeightGrams)
+        }
+        return (scaled + 5_000) / 10_000
+    }
+
+    /** 最大余数法：占比取整后合计恒为 100%。 */
+    private fun allocatePercents(values: List<Long>): List<Int> {
+        val total = values.sum()
+        if (total <= 0) return values.map { 0 }
+        val exact = values.map { it.toDouble() * 100 / total }
+        val percents = exact.map { floor(it).toInt() }.toMutableList()
+        val remainder = 100 - percents.sum()
+        exact.indices.sortedByDescending { exact[it] - percents[it] }
+            .take(remainder.coerceAtLeast(0))
+            .forEach { percents[it] += 1 }
+        return percents
+    }
+
+    private fun materialLabel(
+        brand: String,
+        type: String,
+        subtype: String,
+        color: String,
+        grams: Int
+    ): String {
+        val typePart = if (subtype.isBlank()) type else "$type $subtype"
+        return "$brand · $typePart $color ${Formatters.gramsToKg(grams)} kg"
+    }
+
+    private fun parseDate(text: String): LocalDate? = try {
+        LocalDate.parse(text.trim())
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+    private fun daysInclusive(start: LocalDate, end: LocalDate): Long {
+        if (end.isBefore(start)) return 0
+        return ChronoUnit.DAYS.between(start, end) + 1
+    }
+
+    private fun overlapDays(
+        rangeStart: LocalDate,
+        rangeEnd: LocalDate,
+        segmentStart: LocalDate,
+        segmentEnd: LocalDate
+    ): Long {
+        val start = maxOf(rangeStart, segmentStart)
+        val end = minOf(rangeEnd, segmentEnd)
+        if (end.isBefore(start)) return 0
+        return ChronoUnit.DAYS.between(start, end) + 1
+    }
+}

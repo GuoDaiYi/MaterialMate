@@ -2,6 +2,7 @@ package com.materialmate.app.data.local.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "inventory_item")
@@ -24,6 +25,38 @@ data class InventoryItemEntity(
     @ColumnInfo(defaultValue = "") val discardReason: String = "",
     val createdAt: Long,
     @ColumnInfo(defaultValue = "0") val spoolRegistered: Boolean = false
+)
+
+/**
+ * 库存变更流水：记录每一次扣减 / 调整 / 废弃 / 删除。
+ *
+ * 这是数据页「7 天 / 30 天真实消耗」与「库存走势」的数据底座：
+ * 流水只从本表创建之后开始积累，历史月份仍由剩余量线性摊分估算。
+ * 事件同时保存耗材身份快照，删除耗材、字典改名后历史统计仍然可读。
+ */
+@Entity(
+    tableName = "consumption_log",
+    indices = [Index("itemId"), Index("occurredAt")]
+)
+data class ConsumptionLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val itemId: String,
+    /** 事件发生时间（毫秒，本地时区归日） */
+    val occurredAt: Long,
+    /** CONSUME 消耗 / ADJUST 手动调整 / DISCARD 废弃 / REMOVE 删除 */
+    val kind: String,
+    /** 本次库存变化：消耗为负、补充为正；废弃 / 删除为负 */
+    val gramsDelta: Int,
+    /** 事件发生后的剩余克数 */
+    val remainingAfter: Int,
+    /** 事件时的单卷重量快照（克） */
+    val unitWeightGrams: Int,
+    /** 事件时的单卷价格快照（分） */
+    val unitPriceCents: Int,
+    val brandName: String,
+    val typeName: String,
+    val subtypeName: String,
+    val colorName: String
 )
 
 @Entity(tableName = "brand")
