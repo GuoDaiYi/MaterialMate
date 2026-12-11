@@ -4,9 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -45,13 +43,38 @@ import kotlin.random.Random
 // 料盘拖动吸附：落在 50 g 整档 ±10 g 内时磁吸到整档
 private const val SNAP_RANGE_GRAMS = 10
 
-// 料盘窗内的同心筋条数量，多色时按圈分层上色
-private const val RIB_COUNT = 4
+// 料盘窗内的同心筋条数量：与六个观察窗一一对应，多色时按圈分层上色
+private const val RIB_COUNT = 6
 
 fun parseHexColor(hex: String): Color = try {    val normalized = if (hex.startsWith("#")) hex else "#$hex"
     Color(android.graphics.Color.parseColor(normalized))
 } catch (_: Exception) {
     Color(0xFF8B93A3)
+}
+
+/** 半透明色的棋盘格跟随主题，深浅色下都能看清底纹；供单色与多色圆形色标共用。 */
+@Composable
+private fun Checkerboard(modifier: Modifier = Modifier) {
+    val checkerLight = MaterialTheme.colorScheme.surface
+    val checkerDark = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(modifier = modifier) {
+        val cells = 4
+        val cellSize = this.size.minDimension / cells
+        for (row in 0 until cells) {
+            for (column in 0 until cells) {
+                val checkerColor = if ((row + column) % 2 == 0) {
+                    checkerDark
+                } else {
+                    checkerLight
+                }
+                drawRect(
+                    color = checkerColor,
+                    topLeft = Offset(column * cellSize, row * cellSize),
+                    size = Size(cellSize, cellSize)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -67,27 +90,7 @@ fun ColorSwatch(
             .clip(CircleShape)
     ) {
         if (color.alpha < 1f) {
-            // 半透明色的棋盘格跟随主题，深浅色下都能看清底纹
-            val checkerLight = MaterialTheme.colorScheme.surface
-            val checkerDark = MaterialTheme.colorScheme.surfaceVariant
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val cells = 4
-                val cellSize = this.size.minDimension / cells
-                for (row in 0 until cells) {
-                    for (column in 0 until cells) {
-                        val checkerColor = if ((row + column) % 2 == 0) {
-                            checkerDark
-                        } else {
-                            checkerLight
-                        }
-                        drawRect(
-                            color = checkerColor,
-                            topLeft = Offset(column * cellSize, row * cellSize),
-                            size = Size(cellSize, cellSize)
-                        )
-                    }
-                }
-            }
+            Checkerboard(modifier = Modifier.matchParentSize())
         }
         Box(
             modifier = Modifier
@@ -102,17 +105,48 @@ fun ColorSwatch(
     }
 }
 
-/** 一排小色标，最多三个，代表这一卷的全部颜色。 */
+/**
+ * 一卷耗材的圆形色标：单色为实心圆，多色在同一个圆内等分扇形（最多 [maxDots] 色）。
+ * 颜色之间没有主次，因此不再并排多个小圆点，也不取其中某一个颜色代表整卷。
+ */
 @Composable
 fun ColorDots(
     hexes: List<String>,
     size: Dp = 14.dp,
     maxDots: Int = 3
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        hexes.take(maxDots).forEach { hex ->
-            ColorSwatch(hex = hex, size = size)
+    val colors = remember(hexes, maxDots) { hexes.take(maxDots).map(::parseHexColor) }
+    if (colors.isEmpty()) return
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+    ) {
+        if (colors.any { it.alpha < 1f }) {
+            Checkerboard(modifier = Modifier.matchParentSize())
         }
+        Canvas(modifier = Modifier.matchParentSize()) {
+            if (colors.size == 1) {
+                drawCircle(color = colors[0])
+            } else {
+                val step = 360f / colors.size
+                colors.forEachIndexed { index, color ->
+                    drawArc(
+                        color = color,
+                        startAngle = index * step - 90f,
+                        // 极小重叠消除相邻扇形之间的抗锯齿缝隙，不改变各色占比
+                        sweepAngle = step + 0.6f,
+                        useCenter = true
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .border(1.dp, outline, CircleShape)
+        )
     }
 }
 
@@ -149,12 +183,14 @@ fun SpoolGauge(
         ribbonBands(safeHexes.size, paintSeed)
     }
     val safePercent = percent.coerceIn(0, 100)
+    // 盘面与窗底改为半透明：几何不变，只让盘面更通透，内部筋条的真实色更容易透出来
     val faceColor = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.35f else 0.25f)
-    val windowBase = if (isDark) {
+        .copy(alpha = 0.55f)
+    val windowBase = (if (isDark) {
         scheme.surfaceVariant
     } else {
         lerp(scheme.surface, scheme.surfaceVariant, 0.3f)
-    }
+    }).copy(alpha = 0.45f)
     val windowOutline = scheme.outline.copy(alpha = if (isDark) 0.7f else 0.55f)
     // 未剩余部分的筋条略压淡，与染色的剩余部分拉开明度差（白色线材染色后偏灰，靠明度差才读得出）
     val ribColor = if (isDark) {
@@ -190,8 +226,8 @@ fun SpoolGauge(
                     )
                 }
 
-                // 窗内四条同心筋条：每条单独一条 Path，才能按圈用不同颜色
-                val ribRadii = listOf(22.8f, 27.6f, 32.4f, 37.2f).map(::radius)
+                // 窗内六条同心筋条：每条单独一条 Path，才能按圈用不同颜色
+                val ribRadii = listOf(21.6f, 25.2f, 28.8f, 32.4f, 36.0f, 39.6f).map(::radius)
                 val ribPaths = ribRadii.map { r ->
                     val rect = Rect(center.x - r, center.y - r, center.x + r, center.y + r)
                     Path().apply {
@@ -273,11 +309,24 @@ fun SpoolGauge(
                         )
                     }
 
-                    // 轴孔
-                    drawCircle(color = hubColor, radius = radius(12f), center = center)
+                    // 轴孔：几何尺寸不变，在圆内用真实线材色画等分扇形（C 方案的多色圆芯）
+                    val hubRadius = radius(12f)
+                    drawCircle(color = hubColor, radius = hubRadius, center = center)
+                    val hubStep = 360f / filamentColors.size
+                    filamentColors.forEachIndexed { index, color ->
+                        drawArc(
+                            color = color,
+                            startAngle = index * hubStep - 90f,
+                            // 极小重叠消除扇形间的抗锯齿缝隙
+                            sweepAngle = hubStep + 0.6f,
+                            useCenter = true,
+                            topLeft = Offset(center.x - hubRadius, center.y - hubRadius),
+                            size = Size(hubRadius * 2f, hubRadius * 2f)
+                        )
+                    }
                     drawCircle(
                         color = hubOutline,
-                        radius = radius(12f),
+                        radius = hubRadius,
                         center = center,
                         style = Stroke(width = max(radius(1.5f), 0.8f))
                     )
@@ -458,8 +507,8 @@ fun SpoolDial(
 /**
  * 多色丝绸料的分圈上色规则：内圈 → 外圈依次取色。
  *
- * 2 色时分 2+2、3 色时分 1+2+1；颜色本身没有主次，哪个颜色落在内圈由 [seed] 打散，
- * 同一卷每次绘制保持一致，不同卷（seed 不同）看起来顺序不同。
+ * 六条筋条按颜色数均分：2 色为 3+3、3 色为 2+2+2；颜色本身没有主次，
+ * 哪些圈落在哪种颜色由 [seed] 打散，同一卷每次绘制保持一致，不同卷（seed 不同）顺序不同。
  */
 private fun ribbonBands(colorCount: Int, seed: Int): List<Int> {
     if (colorCount <= 1) return List(RIB_COUNT) { 0 }
@@ -471,6 +520,5 @@ private fun ribbonBands(colorCount: Int, seed: Int): List<Int> {
         order[index] = order[swap]
         order[swap] = holder
     }
-    val base = if (colorCount == 2) listOf(0, 0, 1, 1) else listOf(0, 1, 1, 2)
-    return base.map { order[it.coerceAtMost(order.lastIndex)] }
+    return List(RIB_COUNT) { slot -> order[(slot * colorCount / RIB_COUNT).coerceAtMost(order.lastIndex)] }
 }
