@@ -30,6 +30,8 @@ object ColorCodes {
     fun of(colorName: String): String {
         val name = colorName.trim()
         if (name.isEmpty()) return DEFAULT_CODE
+        // 自定义颜色直接用 HEX 作为名称，取末两位十六进制作代号
+        if (name.startsWith("#")) return ofCustomHex(name)
         val lower = name.lowercase()
 
         // 1. 名称完全一致（含「白色」「White」这类写法）
@@ -45,5 +47,15 @@ object ColorCodes {
         if (ascii.length >= 3) return ascii.take(3).replaceFirstChar { it.uppercase() }
 
         return DEFAULT_CODE
+    }
+
+    /** 多色（丝绸料）时把各颜色的代号按顺序拼接，例如 红 + 金 → RDGD。 */
+    fun join(colorNames: List<String>): String =
+        colorNames.filter { it.isNotBlank() }.joinToString("") { of(it) }
+
+    /** 自定义色的代号：取 HEX 末两位，例如 #8E24AA → AA。 */
+    fun ofCustomHex(hex: String): String {
+        val digits = hex.filter { it.isLetterOrDigit() }
+        return if (digits.length >= 2) digits.takeLast(2).uppercase() else DEFAULT_CODE
     }
 }

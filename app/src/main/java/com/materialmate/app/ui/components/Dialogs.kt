@@ -343,7 +343,7 @@ private fun hsvToHex(hue: Float, saturation: Float, value: Float): String =
 @Composable
 fun SpoolAmountDialog(
     brandLine: String,
-    colorHex: String,
+    colorHexes: List<String>,
     unitWeightGrams: Int,
     initialGrams: Int,
     initialNote: String,
@@ -381,7 +381,7 @@ fun SpoolAmountDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 SpoolDial(
-                    hex = colorHex,
+                    hexes = colorHexes,
                     grams = safeGrams,
                     totalGrams = unitWeightGrams,
                     onGramsChange = { gramsText = it.toString() }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -60,15 +62,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.ColorPick
+import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.PriceMath
+import com.materialmate.app.ui.components.ColorDots
+import com.materialmate.app.ui.components.ColorPickerContent
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolAmountDialog
 import com.materialmate.app.ui.components.SpoolGauge
@@ -205,7 +215,7 @@ fun InventoryScreen(
     adjustingItem?.let { item ->
         SpoolAmountDialog(
             brandLine = "${item.brandName} · ${item.typeLabel} · ${item.colorName}",
-            colorHex = item.colorHex,
+            colorHexes = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex).hexes,
             unitWeightGrams = item.unitWeightGrams,
             initialGrams = item.remainingGrams,
             initialNote = item.note,
@@ -403,9 +413,11 @@ private fun InventoryGroupHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpoolGauge(
-                hex = group.colorHex,
+                hexes = group.colorHexes,
                 percent = percent,
-                size = 56.dp
+                size = 56.dp,
+                // 同一组色的卷在料盘上的圈层次序可以不同，用分组键做稳定种子
+                paintSeed = group.storageKey.hashCode()
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -419,7 +431,7 @@ private fun InventoryGroupHeader(
                 )
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorSwatch(hex = group.colorHex, size = 12.dp)
+                    ColorDots(hexes = group.colorHexes, size = 12.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = listOfNotNull(
@@ -533,6 +545,9 @@ private fun RollRow(
 ) {
     val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
     val status = MaterialStatus.fromStorage(item.status)
+    val colorSpec = remember(item.id, item.colorName, item.colorHexes, item.colorHex) {
+        ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
+    }
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -578,9 +593,11 @@ private fun RollRow(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             SpoolGauge(
-                hex = item.colorHex,
+                hexes = colorSpec.hexes,
                 percent = percent,
-                size = 40.dp
+                size = 40.dp,
+                // 每卷单独打散圈层次序：同一组颜色，不同卷看起来顺序不同
+                paintSeed = item.id.hashCode()
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -701,9 +718,14 @@ private fun MaterialInfoDialog(
                 ?: dictionaries.subtypes.firstOrNull()
         )
     }
-    var color by remember(item.id, dictionaries.colors) {
-        mutableStateOf(dictionaries.colors.firstOrNull { it.name == item.colorName })
+    // 颜色改成多选：从库存记录里还原（自定义色用 HEX 作名称，字典里查不到也不影响保存）
+    var colors by remember(item.id, item.colorName, item.colorHexes, item.colorHex) {
+        mutableStateOf(
+            ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
+                .let { spec -> spec.names.indices.map { ColorPick(spec.names[it], spec.hexes[it]) } }
+        )
     }
+    var showColorPicker by remember { mutableStateOf(false) }
     var weight by remember(item.id, dictionaries.weights) {
         mutableStateOf(
             dictionaries.weights.firstOrNull { it.grams == item.unitWeightGrams }
@@ -718,7 +740,7 @@ private fun MaterialInfoDialog(
 
     val priceCents = PriceMath.parseInputToCents(priceText)
     val dateValid = runCatching { LocalDate.parse(dateText.trim()) }.isSuccess
-    val canSave = brand != null && type != null && color != null && weight != null &&
+    val canSave = brand != null && type != null && colors.isNotEmpty() && weight != null &&
         priceCents != null && dateValid
 
     AlertDialog(
@@ -759,14 +781,9 @@ private fun MaterialInfoDialog(
                     optionText = { it.name },
                     onSelect = { subtype = it }
                 )
-                DialogPicker(
-                    label = "耗材颜色",
-                    options = dictionaries.colors,
-                    selected = color,
-                    optionText = { it.name },
-                    onSelect = { color = it },
-                    leading = color?.let { selected -> { ColorSwatch(hex = selected.hex, size = 18.dp) } },
-                    optionLeading = { option -> ColorSwatch(hex = option.hex, size = 18.dp) }
+                DialogColorField(
+                    picks = colors,
+                    onClick = { showColorPicker = true }
                 )
                 DialogPicker(
                     label = "单卷重量",
@@ -808,7 +825,8 @@ private fun MaterialInfoDialog(
                 onClick = {
                     val selectedBrand = brand ?: return@TextButton
                     val selectedType = type ?: return@TextButton
-                    val selectedColor = color ?: return@TextButton
+                    if (colors.isEmpty()) return@TextButton
+                    val colorSpec = ColorSpec.ofPicks(colors)
                     val selectedWeight = weight ?: return@TextButton
                     onConfirm(
                         MaterialInfo(
@@ -816,9 +834,10 @@ private fun MaterialInfoDialog(
                             brandCode = selectedBrand.code,
                             typeName = selectedType.name,
                             subtypeName = subtype?.name.orEmpty(),
-                            colorName = selectedColor.name,
-                            colorCode = selectedColor.code,
-                            colorHex = selectedColor.hex,
+                            colorName = colorSpec.displayName,
+                            colorCode = colorSpec.joinedCodes,
+                            colorHex = colorSpec.primaryHex,
+                            colorHexes = colorSpec.joinedHexes,
                             unitWeightGrams = selectedWeight.grams,
                             unitPriceCents = priceCents ?: return@TextButton,
                             inboundDate = dateText.trim(),
@@ -837,6 +856,71 @@ private fun MaterialInfoDialog(
             }
         }
     )
+
+    // 选色单独一层窗口：色卡网格 + 长按自定义，确认后回到本窗口
+    if (showColorPicker) {
+        val subtypeName = subtype?.name.orEmpty()
+        Dialog(
+            onDismissRequest = { showColorPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                // 高度跟着内容走，最多占屏幕八成多，避免固定高度留出大片空白
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .heightIn(max = 560.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                ColorPickerContent(
+                    options = dictionaries.colors,
+                    initial = colors,
+                    maxColors = MaterialRules.maxColors(subtypeName),
+                    allowCustom = MaterialRules.allowsMultipleColors(subtypeName),
+                    onCancel = { showColorPicker = false },
+                    onConfirm = { picks ->
+                        // 与入库页一致：按字典顺序归一，避免同一组颜色因选取顺序不同而裂成两组
+                        val order = dictionaries.colors
+                            .mapIndexed { index, color -> color.name to index }
+                            .toMap()
+                        colors = picks.distinctBy { it.name }
+                            .sortedBy { order[it.name] ?: Int.MAX_VALUE }
+                        showColorPicker = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** 编辑窗口里的颜色字段：点开选色，展示最多三个色标。 */
+@Composable
+private fun DialogColorField(
+    picks: List<ColorPick>,
+    onClick: () -> Unit
+) {
+    Box {
+        OutlinedTextField(
+            value = picks.joinToString("/") { it.name },
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("耗材颜色") },
+            leadingIcon = picks.takeIf { it.isNotEmpty() }?.let { current ->
+                { ColorDots(hexes = current.map { it.hex }, size = 16.dp) }
+            },
+            trailingIcon = {
+                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择颜色")
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onClick)
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

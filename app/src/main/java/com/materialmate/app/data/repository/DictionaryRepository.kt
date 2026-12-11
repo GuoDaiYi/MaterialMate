@@ -146,7 +146,32 @@ class DictionaryRepository(
         require(!dictionaryDao.colorCodeExistsExcept(code, id)) { "颜色标识「$code」已被使用" }
         database.withTransaction {
             dictionaryDao.updateColor(id, name, hex, code)
-            inventoryDao.renameColor(oldName, name, hex)
+            renameColorInInventory(oldName, name, hex)
+        }
+    }
+
+    /**
+     * 颜色改名 / 改色值同步历史库存。
+     * 多色库存的颜色名是「红/金」这类组合串，必须按颜色逐个替换 —— 整串匹配会漏掉它们。
+     */
+    private suspend fun renameColorInInventory(oldName: String, newName: String, newHex: String) {
+        val affected = inventoryDao.itemsContainingColor(oldName)
+        for (item in affected) {
+            val names = item.colorName.split("/").map { it.trim() }
+            val index = names.indexOf(oldName)
+            if (index < 0) continue
+            val hexes = item.colorHexes.ifBlank { item.colorHex }
+                .split("|").map { it.trim() }.toMutableList()
+            while (hexes.size < names.size) hexes.add(item.colorHex)
+            if (index < hexes.size) hexes[index] = newHex
+
+            val updatedNames = names.toMutableList().also { it[index] = newName }
+            inventoryDao.updateColorFields(
+                id = item.id,
+                colorName = updatedNames.joinToString("/"),
+                colorHex = hexes.firstOrNull() ?: newHex,
+                colorHexes = hexes.joinToString("|")
+            )
         }
     }
 

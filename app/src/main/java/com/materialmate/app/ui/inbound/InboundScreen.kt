@@ -17,8 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,7 +55,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.ui.components.ColorPickerSheet
+import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
 
@@ -64,6 +69,7 @@ fun InboundScreen(
     snackbarHostState: SnackbarHostState
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var showColorPicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -80,8 +86,7 @@ fun InboundScreen(
         PreviewCard(
             brandName = state.selectedBrand?.name,
             typeName = state.typeLabel,
-            colorName = state.selectedColor?.name,
-            colorHex = state.selectedColor?.hex,
+            colorSpec = state.colorSpec,
             unitWeightGrams = state.selectedWeight?.grams
         )
 
@@ -98,17 +103,10 @@ fun InboundScreen(
                 onSelect = { viewModel.onBrandSelected(it.id) },
                 modifier = Modifier.weight(1f)
             )
-            PickerField(
-                label = "耗材颜色",
-                options = state.dictionaries.colors,
-                selectedText = state.selectedColor?.name,
-                optionText = { it.name },
-                onSelect = { viewModel.onColorSelected(it.id) },
-                modifier = Modifier.weight(1f),
-                leading = state.selectedColor?.let { color ->
-                    { ColorSwatch(hex = color.hex, size = 18.dp) }
-                },
-                optionLeading = { color -> ColorSwatch(hex = color.hex, size = 18.dp) }
+            ColorField(
+                spec = state.colorSpec,
+                onClick = { showColorPicker = true },
+                modifier = Modifier.weight(1f)
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -202,6 +200,20 @@ fun InboundScreen(
         )
     }
 
+    if (showColorPicker) {
+        ColorPickerSheet(
+            options = state.dictionaries.colors,
+            initial = state.selectedColors,
+            maxColors = state.maxColors,
+            allowCustom = state.allowsMultipleColors,
+            onDismiss = { showColorPicker = false },
+            onConfirm = { picks ->
+                viewModel.onColorsChanged(picks)
+                showColorPicker = false
+            }
+        )
+    }
+
     state.confirmPayload?.let { payload ->
         AlertDialog(
             onDismissRequest = viewModel::dismissConfirm,
@@ -221,7 +233,9 @@ fun InboundScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        ColorSwatch(hex = payload.colorHex, size = 16.dp)
+                        ColorDots(
+                            hexes = payload.colorHexes.split("|").filter { it.isNotBlank() }
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(payload.colorName, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -264,8 +278,7 @@ fun InboundScreen(
 private fun PreviewCard(
     brandName: String?,
     typeName: String?,
-    colorName: String?,
-    colorHex: String?,
+    colorSpec: ColorSpec?,
     unitWeightGrams: Int?
 ) {
     // 与全应用卡片保持一致：白底 + 描边，不使用高饱和大色块，避免在表单顶部形成突兀色带
@@ -286,7 +299,7 @@ private fun PreviewCard(
         ) {
             SpoolGauge(
                 // 未选颜色时用中性占位色，不引入硬编码色值
-                hex = colorHex.orEmpty(),
+                hexes = colorSpec?.hexes ?: emptyList(),
                 percent = 100,
                 size = 56.dp
             )
@@ -304,13 +317,13 @@ private fun PreviewCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (colorHex != null) {
-                        ColorSwatch(hex = colorHex, size = 12.dp)
+                    if (colorSpec != null) {
+                        ColorDots(hexes = colorSpec.hexes, size = 12.dp)
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         text = buildString {
-                            append(colorName ?: "未选颜色")
+                            append(colorSpec?.displayName ?: "未选颜色")
                             if (unitWeightGrams != null) {
                                 append(" · 单卷 ")
                                 append(Formatters.gramsToKg(unitWeightGrams))
@@ -526,6 +539,37 @@ private fun <T> PickerField(
                 )
             }
         }
+    }
+}
+
+/** 颜色格：只读输入框 + 透明点击层，点一下打开选色弹层。 */
+@Composable
+private fun ColorField(
+    spec: ColorSpec?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        OutlinedTextField(
+            value = spec?.displayName ?: "",
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("耗材颜色", maxLines = 1) },
+            leadingIcon = spec?.takeIf { it.hexes.isNotEmpty() }?.let { current ->
+                { ColorDots(hexes = current.hexes, size = 16.dp) }
+            },
+            trailingIcon = {
+                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择颜色")
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onClick)
+        )
     }
 }
 

@@ -13,6 +13,8 @@ data class InventoryItemEntity(
     @ColumnInfo(defaultValue = "") val subtypeName: String,
     val colorName: String,
     val colorHex: String,
+    // 多色（丝绸料）时按 / 分隔的颜色名对应的 HEX 列表；单选颜色时与 colorHex 相同
+    @ColumnInfo(defaultValue = "") val colorHexes: String = "",
     val unitWeightGrams: Int,
     val remainingGrams: Int,
     val unitPriceCents: Int,

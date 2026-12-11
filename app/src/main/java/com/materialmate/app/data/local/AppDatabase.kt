@@ -26,7 +26,7 @@ import com.materialmate.app.domain.ColorCodes
         ColorLabelEntity::class,
         WeightPresetEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -133,6 +133,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 库存新增多色字段（丝绸料可存 1–3 个颜色），历史库存回填为单色
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `inventory_item` ADD COLUMN `colorHexes` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL("UPDATE `inventory_item` SET `colorHexes` = `colorHex`")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
                 .addMigrations(
@@ -141,7 +151,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {

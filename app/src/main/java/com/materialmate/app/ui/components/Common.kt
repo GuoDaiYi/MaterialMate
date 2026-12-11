@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -38,9 +40,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 // 料盘拖动吸附：落在 50 g 整档 ±10 g 内时磁吸到整档
 private const val SNAP_RANGE_GRAMS = 10
+
+// 料盘窗内的同心筋条数量，多色时按圈分层上色
+private const val RIB_COUNT = 4
 
 fun parseHexColor(hex: String): Color = try {    val normalized = if (hex.startsWith("#")) hex else "#$hex"
     Color(android.graphics.Color.parseColor(normalized))
@@ -96,30 +102,51 @@ fun ColorSwatch(
     }
 }
 
+/** 一排小色标，最多三个，代表这一卷的全部颜色。 */
+@Composable
+fun ColorDots(
+    hexes: List<String>,
+    size: Dp = 14.dp,
+    maxDots: Int = 3
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        hexes.take(maxDots).forEach { hex ->
+            ColorSwatch(hex = hex, size = size)
+        }
+    }
+}
+
 /**
  * 耗材圆盘：六个带筋条的观察窗 + 轴孔 + 细外圈，剩余量由筋条染色表达
  * （从正上方开始顺时针，剩余部分筋条取线材色，已用掉部分筋条保持中性灰）。
  */
 @Composable
 fun SpoolGauge(
-    hex: String,
+    hexes: List<String>,
     percent: Int,
     modifier: Modifier = Modifier,
-    size: Dp = 48.dp
+    size: Dp = 48.dp,
+    paintSeed: Int = 0
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val contrastColor = scheme.onSurfaceVariant
-    val filamentColor = remember(hex, contrastColor, isDark, scheme.onSurface) {
-        val base = parseHexColor(hex)
-        when {
-            base.alpha < 1f -> base.copy(alpha = 0.55f)
-            // 深色主题下过暗的线材提亮，避免和深色盘面糊在一起
-            isDark && base.luminance() < 0.12f -> lerp(base, scheme.onSurface, 0.35f)
-            // 浅色主题下过亮的线材压暗，保证在浅色盘面上可见
-            base.luminance() > 0.8f -> lerp(base, contrastColor, 0.62f)
-            else -> base
+    val safeHexes = hexes.ifEmpty { listOf("#8B93A3") }
+    // 每种线材色都要单独做明暗修正：白色压暗、深色提亮，保证浅色 / 深色主题下都读得出
+    val filamentColors = remember(safeHexes, contrastColor, isDark, scheme.onSurface) {
+        safeHexes.map { hex ->
+            val base = parseHexColor(hex)
+            when {
+                base.alpha < 1f -> base.copy(alpha = 0.55f)
+                isDark && base.luminance() < 0.12f -> lerp(base, scheme.onSurface, 0.35f)
+                base.luminance() > 0.8f -> lerp(base, contrastColor, 0.62f)
+                else -> base
+            }
         }
+    }
+    // 多色时哪个颜色落在哪一圈由种子打散：同一卷稳定，不同卷可以不同
+    val bandOfRib = remember(safeHexes.size, paintSeed) {
+        ribbonBands(safeHexes.size, paintSeed)
     }
     val safePercent = percent.coerceIn(0, 100)
     val faceColor = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.35f else 0.25f)
@@ -163,16 +190,15 @@ fun SpoolGauge(
                     )
                 }
 
-                // 窗内四条同心筋条合成一条 Path，中性灰底稿只画一次
+                // 窗内四条同心筋条：每条单独一条 Path，才能按圈用不同颜色
                 val ribRadii = listOf(22.8f, 27.6f, 32.4f, 37.2f).map(::radius)
-                val ribRects = ribRadii.map { r ->
-                    Rect(center.x - r, center.y - r, center.x + r, center.y + r)
-                }
-                val ribPath = Path()
-                for (index in 0 until 6) {
-                    val start = index * 60f - windowSweep / 2f + ribInset
-                    ribRects.forEach { rect ->
-                        ribPath.addArc(rect, start - 90f, windowSweep - ribInset * 2f)
+                val ribPaths = ribRadii.map { r ->
+                    val rect = Rect(center.x - r, center.y - r, center.x + r, center.y + r)
+                    Path().apply {
+                        for (index in 0 until 6) {
+                            val start = index * 60f - windowSweep / 2f + ribInset
+                            addArc(rect, start - 90f, windowSweep - ribInset * 2f)
+                        }
                     }
                 }
 
@@ -210,26 +236,29 @@ fun SpoolGauge(
                     for (window in windows) {
                         drawPath(window, color = windowBase)
                     }
-                    drawPath(
-                        path = ribPath,
-                        color = ribColor,
-                        style = Stroke(
-                            width = max(radius(1.05f), 0.62f),
-                            cap = StrokeCap.Round
-                        )
+                    val neutralRibStroke = Stroke(
+                        width = max(radius(1.05f), 0.62f),
+                        cap = StrokeCap.Round
                     )
+                    ribPaths.forEach { path ->
+                        drawPath(path = path, color = ribColor, style = neutralRibStroke)
+                    }
 
-                    // 剩余部分的筋条染成线材色；未剩余部分保持中性灰
+                    // 剩余部分的筋条按圈染色；未剩余部分保持中性灰
                     val filledRibStroke = Stroke(
                         width = max(radius(1.75f), 0.92f),
                         cap = StrokeCap.Round
                     )
-                    if (safePercent >= 100) {
-                        drawPath(ribPath, color = filamentColor, style = filledRibStroke)
-                    } else if (fillSlice != null) {
-                        clipPath(fillSlice) {
-                            drawPath(ribPath, color = filamentColor, style = filledRibStroke)
+                    fun drawColoredRibs() {
+                        ribPaths.forEachIndexed { index, path ->
+                            val color = filamentColors[bandOfRib[index] % filamentColors.size]
+                            drawPath(path = path, color = color, style = filledRibStroke)
                         }
+                    }
+                    if (safePercent >= 100) {
+                        drawColoredRibs()
+                    } else if (fillSlice != null) {
+                        clipPath(fillSlice) { drawColoredRibs() }
                     }
 
                     // 窗框
@@ -347,7 +376,7 @@ private fun buildWindowPath(
  */
 @Composable
 fun SpoolDial(
-    hex: String,
+    hexes: List<String>,
     grams: Int,
     totalGrams: Int,
     onGramsChange: (Int) -> Unit,
@@ -422,6 +451,26 @@ fun SpoolDial(
             },
         contentAlignment = Alignment.Center
     ) {
-        SpoolGauge(hex = hex, percent = percent, size = size)
+        SpoolGauge(hexes = hexes, percent = percent, size = size)
     }
+}
+
+/**
+ * 多色丝绸料的分圈上色规则：内圈 → 外圈依次取色。
+ *
+ * 2 色时分 2+2、3 色时分 1+2+1；颜色本身没有主次，哪个颜色落在内圈由 [seed] 打散，
+ * 同一卷每次绘制保持一致，不同卷（seed 不同）看起来顺序不同。
+ */
+private fun ribbonBands(colorCount: Int, seed: Int): List<Int> {
+    if (colorCount <= 1) return List(RIB_COUNT) { 0 }
+    val order = MutableList(colorCount) { it }
+    val random = Random(seed.toLong() * 31L + colorCount)
+    for (index in order.lastIndex downTo 1) {
+        val swap = random.nextInt(index + 1)
+        val holder = order[index]
+        order[index] = order[swap]
+        order[swap] = holder
+    }
+    val base = if (colorCount == 2) listOf(0, 0, 1, 1) else listOf(0, 1, 1, 2)
+    return base.map { order[it.coerceAtMost(order.lastIndex)] }
 }

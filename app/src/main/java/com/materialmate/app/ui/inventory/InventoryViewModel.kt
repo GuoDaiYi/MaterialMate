@@ -15,6 +15,7 @@ import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.MaterialStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -34,6 +35,7 @@ data class InventoryGroup(
     val subtypeName: String,
     val colorName: String,
     val colorHex: String,
+    val colorHexes: List<String> = emptyList(),
     val unitWeightGrams: Int,
     val items: List<InventoryItemEntity>,
     val totalRollCount: Int = items.size
@@ -267,6 +269,11 @@ class InventoryViewModel(
                     subtypeName = key.subtypeName,
                     colorName = key.colorName,
                     colorHex = groupItems.first().colorHex,
+                    colorHexes = ColorSpec.fromItem(
+                        colorName = groupItems.first().colorName,
+                        colorHexes = groupItems.first().colorHexes,
+                        colorHex = groupItems.first().colorHex
+                    ).hexes,
                     unitWeightGrams = key.unitWeightGrams,
                     items = groupItems.sortedBy { it.createdAt }
                 )

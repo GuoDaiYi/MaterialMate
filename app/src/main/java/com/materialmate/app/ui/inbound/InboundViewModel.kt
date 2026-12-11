@@ -13,7 +13,10 @@ import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.ColorPick
+import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.PriceMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,7 @@ data class ConfirmPayload(
     val colorName: String,
     val colorCode: String,
     val colorHex: String,
+    val colorHexes: String,
     val unitWeightGrams: Int,
     val rolls: Int,
     val unitPriceCents: Int,
@@ -57,7 +61,7 @@ data class InboundUiState(
     val selectedBrandId: Long? = null,
     val selectedTypeId: Long? = null,
     val selectedSubtypeId: Long? = null,
-    val selectedColorId: Long? = null,
+    val selectedColors: List<ColorPick> = emptyList(),
     val selectedWeightId: Long? = null,
     val rollsInput: String = "1",
     val unitPriceInput: String = "",
@@ -83,8 +87,15 @@ data class InboundUiState(
             selectedSubtype?.let { "${type.name}-${it.name}" } ?: type.name
         }
 
-    val selectedColor: ColorLabelEntity?
-        get() = dictionaries.colors.firstOrNull { it.id == selectedColorId }
+    // 只有丝绸料（Silk）支持 1–3 个颜色，其余子项仍是单选
+    val allowsMultipleColors: Boolean
+        get() = selectedSubtype?.let { MaterialRules.allowsMultipleColors(it.name) } == true
+
+    val maxColors: Int
+        get() = selectedSubtype?.let { MaterialRules.maxColors(it.name) } ?: 1
+
+    val colorSpec: ColorSpec?
+        get() = selectedColors.takeIf { it.isNotEmpty() }?.let { ColorSpec.ofPicks(it) }
 
     val selectedWeight: WeightPresetEntity?
         get() = dictionaries.weights.firstOrNull { it.id == selectedWeightId }
@@ -175,9 +186,22 @@ class InboundViewModel(
 
     fun onTypeSelected(id: Long) = _state.update { it.copy(selectedTypeId = id) }
 
-    fun onSubtypeSelected(id: Long) = _state.update { it.copy(selectedSubtypeId = id) }
+    fun onSubtypeSelected(id: Long) = _state.update { state ->
+        val next = state.copy(selectedSubtypeId = id)
+        // 从 Silk 切到其它子项时多选不再合法，只保留第一个颜色
+        if (next.allowsMultipleColors) next else next.copy(selectedColors = next.selectedColors.take(1))
+    }
 
-    fun onColorSelected(id: Long) = _state.update { it.copy(selectedColorId = id) }
+    fun onColorsChanged(picks: List<ColorPick>) = _state.update { state ->
+        // 颜色之间没有顺序含义，统一按字典顺序落库：同一组颜色的名称、单号代号、分组才会稳定
+        val dictionaryOrder = state.dictionaries.colors
+            .mapIndexed { index, color -> color.name to index }
+            .toMap()
+        val sorted = picks.distinctBy { it.name }
+            .sortedBy { dictionaryOrder[it.name] ?: Int.MAX_VALUE }
+            .take(state.maxColors)
+        state.copy(selectedColors = sorted)
+    }
 
     fun onWeightSelected(id: Long) = _state.update { it.copy(selectedWeightId = id) }
 
@@ -225,7 +249,7 @@ class InboundViewModel(
         val brand = current.selectedBrand ?: return postMessage("请先选择品牌")
         val type = current.selectedType ?: return postMessage("请先选择种类")
         val subtype = current.selectedSubtype ?: return postMessage("请先选择子项")
-        val color = current.selectedColor ?: return postMessage("请先选择颜色")
+        val colorSpec = current.colorSpec ?: return postMessage("请先选择颜色")
         val weight = current.selectedWeight ?: return postMessage("请先选择单卷重量")
 
         if (current.rollsInput.isBlank()) return postMessage("请填写卷数")
@@ -239,9 +263,10 @@ class InboundViewModel(
                     brandCode = brand.code,
                     typeName = type.name,
                     subtypeName = subtype.name,
-                    colorName = color.name,
-                    colorCode = color.code,
-                    colorHex = color.hex,
+                    colorName = colorSpec.displayName,
+                    colorCode = colorSpec.joinedCodes,
+                    colorHex = colorSpec.primaryHex,
+                    colorHexes = colorSpec.joinedHexes,
                     unitWeightGrams = weight.grams,
                     rolls = current.effectiveRolls,
                     unitPriceCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0,
@@ -273,6 +298,7 @@ class InboundViewModel(
                 colorName = payload.colorName,
                 colorCode = payload.colorCode,
                 colorHex = payload.colorHex,
+                colorHexes = payload.colorHexes,
                 unitWeightGrams = payload.unitWeightGrams,
                 rollCount = payload.rolls,
                 totalPriceCents = payload.totalPriceCents,

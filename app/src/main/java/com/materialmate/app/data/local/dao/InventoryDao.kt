@@ -39,7 +39,7 @@ interface InventoryDao {
     @Query(
         "UPDATE inventory_item SET ticketNo = :ticketNo, brandName = :brandName, " +
             "typeName = :typeName, subtypeName = :subtypeName, colorName = :colorName, " +
-            "colorHex = :colorHex, unitWeightGrams = :unitWeightGrams, " +
+            "colorHex = :colorHex, colorHexes = :colorHexes, unitWeightGrams = :unitWeightGrams, " +
             "remainingGrams = :remainingGrams, unitPriceCents = :unitPriceCents, " +
             "inboundDate = :inboundDate, note = :note, status = :status WHERE id = :id"
     )
@@ -51,6 +51,7 @@ interface InventoryDao {
         subtypeName: String,
         colorName: String,
         colorHex: String,
+        colorHexes: String,
         unitWeightGrams: Int,
         remainingGrams: Int,
         unitPriceCents: Int,
@@ -98,4 +99,14 @@ interface InventoryDao {
 
     @Query("UPDATE inventory_item SET colorName = :newName, colorHex = :newHex WHERE colorName = :oldName")
     suspend fun renameColor(oldName: String, newName: String, newHex: String)
+
+    // 多色库存的颜色名是「红/金」这类组合串，改名要按颜色逐个替换，不能整串匹配
+    @Query("SELECT * FROM inventory_item WHERE colorName LIKE '%' || :name || '%'")
+    suspend fun itemsContainingColor(name: String): List<InventoryItemEntity>
+
+    @Query(
+        "UPDATE inventory_item SET colorName = :colorName, colorHex = :colorHex, " +
+            "colorHexes = :colorHexes WHERE id = :id"
+    )
+    suspend fun updateColorFields(id: String, colorName: String, colorHex: String, colorHexes: String)
 }
