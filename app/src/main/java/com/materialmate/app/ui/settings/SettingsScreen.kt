@@ -26,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,11 +47,14 @@ import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.components.BrandDialog
 import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
+import com.materialmate.app.ui.components.DetachabilityChips
 import com.materialmate.app.ui.components.NameDialog
+import com.materialmate.app.ui.components.detachabilityLabel
 import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,6 +81,9 @@ fun SettingsScreen(
     var addingColor by remember { mutableStateOf(false) }
     var editingColor by remember { mutableStateOf<ColorLabelEntity?>(null) }
     var deletingColor by remember { mutableStateOf<ColorLabelEntity?>(null) }
+    var showSpoolTypeEditor by remember { mutableStateOf(false) }
+    var editingSpoolType by remember { mutableStateOf<SpoolTypeEntity?>(null) }
+    var deletingSpoolType by remember { mutableStateOf<SpoolTypeEntity?>(null) }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -92,7 +99,7 @@ fun SettingsScreen(
     ) {
         item {
             Text(
-                text = "在这里统一管理入库时可选的耗材品牌、耗材种类、耗材子项和耗材颜色。修改名称会同步更新已有库存。",
+                text = "在这里管理入库时可选的耗材字典和料盘种类。修改名称会同步更新库存显示。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -160,8 +167,52 @@ fun SettingsScreen(
                 }
             }
         }
+        item {
+            DictionarySection(title = "料盘种类", onAdd = {
+                editingSpoolType = null
+                showSpoolTypeEditor = true
+            }) {
+                state.spoolTypes.forEachIndexed { index, type ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    DictionaryRow(
+                        name = type.name,
+                        code = "${type.code} · 默认${detachabilityLabel(type.detachableByDefault)}",
+                        onEdit = {
+                            editingSpoolType = type
+                            showSpoolTypeEditor = true
+                        },
+                        onDelete = { deletingSpoolType = type }
+                    )
+                }
+            }
+        }
     }
 
+    if (showSpoolTypeEditor) {
+        SpoolTypeDialog(
+            initial = editingSpoolType,
+            types = state.spoolTypes,
+            onDismiss = { showSpoolTypeEditor = false },
+            onConfirm = { name, code, detachable ->
+                viewModel.saveSpoolType(editingSpoolType, name, code, detachable)
+                showSpoolTypeEditor = false
+            }
+        )
+    }
+    deletingSpoolType?.let { type ->
+        DeleteDialog(
+            title = "删除料盘种类",
+            name = type.name,
+            loadUsage = { viewModel.spoolTypeUsage(type.id) },
+            usageLabel = "个料盘使用该种类",
+            blockWhenUsed = true,
+            onDismiss = { deletingSpoolType = null },
+            onConfirm = {
+                deletingSpoolType = null
+                viewModel.deleteSpoolType(type)
+            }
+        )
+    }
     if (addingBrand) {
         BrandDialog(
             title = "新增耗材品牌",
@@ -421,7 +472,8 @@ private fun DeleteDialog(
     loadUsage: suspend () -> Int,
     usageLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+    onConfirm: () -> Unit,
+    blockWhenUsed: Boolean = false
 ) {
     var usage by remember(title, name) { mutableStateOf<Result<Int>?>(null) }
     LaunchedEffect(title, name) {
@@ -437,6 +489,7 @@ private fun DeleteDialog(
     val usageText = when {
         usage == null -> "正在查询关联库存…"
         usage?.isFailure == true -> "无法读取关联库存，请退出弹窗后重试。"
+        usageCount > 0 && blockWhenUsed -> "当前有 $usageCount $usageLabel，无法删除。"
         usageCount > 0 -> "当前有 $usageCount $usageLabel。删除后原有库存仍保留该名称，不会丢失数据。"
         else -> null
     }
@@ -458,7 +511,7 @@ private fun DeleteDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
-                enabled = usage?.isSuccess == true,
+                enabled = usage?.isSuccess == true && (!blockWhenUsed || usageCount == 0),
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.error
                 )
@@ -471,5 +524,57 @@ private fun DeleteDialog(
                 Text("取消")
             }
         }
+    )
+}
+
+@Composable
+private fun SpoolTypeDialog(
+    initial: SpoolTypeEntity?,
+    types: List<SpoolTypeEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var code by remember { mutableStateOf(initial?.code.orEmpty()) }
+    var detachable by remember { mutableStateOf(initial?.detachableByDefault) }
+    val nameTaken = types.any { it.id != initial?.id && it.name.equals(name.trim(), ignoreCase = true) }
+    val codeTaken = types.any { it.id != initial?.id && it.code.equals(code, ignoreCase = true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "新增料盘种类" else "修改料盘种类") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(30) },
+                    label = { Text("种类名称") },
+                    isError = nameTaken,
+                    supportingText = if (nameTaken) ({ Text("该名称已存在") }) else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { input ->
+                        code = input.filter { it in 'A'..'Z' || it in 'a'..'z' }.take(3).uppercase()
+                    },
+                    label = { Text("种类代号") },
+                    isError = codeTaken,
+                    supportingText = { Text(if (codeTaken) "该代号已被使用" else "1–3 个英文字母") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("登记新盘时的默认可拆设置")
+                DetachabilityChips(detachable) { detachable = it }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && code.isNotBlank() && !nameTaken && !codeTaken && detachable != null,
+                onClick = { detachable?.let { onConfirm(name, code, it) } }
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }

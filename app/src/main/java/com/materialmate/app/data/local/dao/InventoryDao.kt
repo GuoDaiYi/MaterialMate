@@ -13,7 +13,13 @@ interface InventoryDao {
     @Query("SELECT * FROM inventory_item ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<InventoryItemEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT * FROM inventory_item WHERE id = :id")
+    suspend fun find(id: String): InventoryItemEntity?
+
+    @Query("UPDATE inventory_item SET spoolRegistered = 1 WHERE id = :id")
+    suspend fun markSpoolRegistered(id: String)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAll(items: List<InventoryItemEntity>)
 
     @Query(
@@ -72,6 +78,19 @@ interface InventoryDao {
         colorName: String,
         unitWeightGrams: Int
     ): Int
+
+    @Query(
+        "SELECT id FROM inventory_item WHERE brandName = :brandName " +
+            "AND typeName = :typeName AND subtypeName = :subtypeName " +
+            "AND colorName = :colorName AND unitWeightGrams = :unitWeightGrams"
+    )
+    suspend fun groupIds(
+        brandName: String,
+        typeName: String,
+        subtypeName: String,
+        colorName: String,
+        unitWeightGrams: Int
+    ): List<String>
 
     @Query("SELECT ticketNo FROM inventory_item WHERE ticketNo LIKE :prefix || '%'")
     suspend fun ticketNumbersWithPrefix(prefix: String): List<String>

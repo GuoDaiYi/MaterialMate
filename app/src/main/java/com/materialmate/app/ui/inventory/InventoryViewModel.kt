@@ -10,10 +10,15 @@ import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolRecord
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.MaterialInfo
+import com.materialmate.app.data.repository.SpoolAssignment
+import com.materialmate.app.data.repository.SpoolRepository
+import com.materialmate.app.data.repository.SpoolRequiredException
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.MaterialStatus
@@ -22,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -38,7 +44,8 @@ data class InventoryGroup(
     val colorHexes: List<String> = emptyList(),
     val unitWeightGrams: Int,
     val items: List<InventoryItemEntity>,
-    val totalRollCount: Int = items.size
+    val totalRollCount: Int = items.size,
+    val boundSpools: List<SpoolRecord> = emptyList()
 ) {
     val storageKey: String = buildString {
         listOf(brandName, typeName, subtypeName, colorName).forEach { name ->
@@ -85,18 +92,31 @@ data class InventoryUiState(
     val query: String = "",
     val isLoading: Boolean = true,
     val message: String? = null,
-    val dictionaries: InventoryDictionaries = InventoryDictionaries()
+    val dictionaries: InventoryDictionaries = InventoryDictionaries(),
+    val spools: List<SpoolRecord> = emptyList(),
+    val spoolByItemId: Map<String, SpoolRecord> = emptyMap(),
+    val spoolTypes: List<SpoolTypeEntity> = emptyList()
 ) {
     val isEmpty: Boolean get() = stats.rollCount == 0
 }
 
+data class SpoolBindingPrompt(
+    val ticketNo: String,
+    val saving: Boolean = false,
+    val error: String? = null
+)
+
 class InventoryViewModel(
     private val inventoryRepository: InventoryRepository,
-    dictionaryRepository: DictionaryRepository
+    dictionaryRepository: DictionaryRepository,
+    private val spoolRepository: SpoolRepository
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
     private val message = MutableStateFlow<String?>(null)
+    private val _bindingPrompt = MutableStateFlow<SpoolBindingPrompt?>(null)
+    val bindingPrompt = _bindingPrompt.asStateFlow()
+    private var pendingMaterialChange: (suspend (SpoolAssignment?) -> String)? = null
 
     // 字典观察流同样需要兜底，任一异常都不能逃逸到 viewModelScope
     private val dictionaries = combine(
@@ -128,11 +148,34 @@ class InventoryViewModel(
             )
         }
 
-    val state: StateFlow<InventoryUiState> = combine(inventory, query) { snapshot, searchQuery ->
-        snapshot.copy(groups = filterGroups(snapshot.groups, searchQuery.trim()), query = searchQuery)
+    private val spools = spoolRepository.spools.catch {
+        postMessage("读取料盘失败：${it.message ?: "数据库异常"}")
+        emit(emptyList())
+    }
+
+    private val spoolTypes = spoolRepository.types.catch {
+        postMessage("读取料盘种类失败：${it.message ?: "数据库异常"}")
+        emit(emptyList())
+    }
+
+    val state: StateFlow<InventoryUiState> = combine(inventory, spools) { snapshot, records ->
+        val byItem = records.mapNotNull { spool -> spool.spool.itemId?.let { it to spool } }.toMap()
+        snapshot.copy(
+            spools = records,
+            spoolByItemId = byItem,
+            groups = snapshot.groups.map { group ->
+                group.copy(boundSpools = group.items.mapNotNull { byItem[it.id] })
+            }
+        )
+    }.combine(query) { snapshot, searchQuery ->
+        snapshot.copy(
+            groups = filterGroups(snapshot.groups, searchQuery.trim(), snapshot.spoolByItemId),
+            query = searchQuery
+        )
     }
         .flowOn(Dispatchers.Default)
         .combine(dictionaries) { snapshot, dictionary -> snapshot.copy(dictionaries = dictionary) }
+        .combine(spoolTypes) { snapshot, types -> snapshot.copy(spoolTypes = types) }
         .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage) }
         .stateIn(
             scope = viewModelScope,
@@ -149,18 +192,8 @@ class InventoryViewModel(
         remainingGrams: Int,
         note: String
     ) {
-        val safeGrams = remainingGrams.coerceIn(0, item.unitWeightGrams)
-        // 废弃状态是带理由的人工终态，调整克数时保持不变；
-        // 其余状态下让状态跟随剩余量：0 g 自动记为已用尽，整卷未动为未拆封，其余为已使用。
-        val nextStatus = when {
-            MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED ->
-                MaterialStatus.DISCARDED
-            safeGrams <= 0 -> MaterialStatus.USED_UP
-            safeGrams >= item.unitWeightGrams -> MaterialStatus.UNOPENED
-            else -> MaterialStatus.IN_USE
-        }
-        write {
-            inventoryRepository.updateRoll(item.id, safeGrams, note, nextStatus)
+        writeMaterial(item) { assignment ->
+            inventoryRepository.updateRoll(item.id, remainingGrams, note, assignment)
             "已更新 ${item.ticketNo}"
         }
     }
@@ -171,48 +204,110 @@ class InventoryViewModel(
             postMessage("请填写废弃理由")
             return
         }
-        // 状态与克数必须保持一致：未拆封即整卷重量，已用尽即剩余 0 g；
-        // 已使用与已废弃保留当前克数。
-        val nextGrams = when (status) {
-            MaterialStatus.UNOPENED -> item.unitWeightGrams
-            MaterialStatus.USED_UP -> 0
-            MaterialStatus.IN_USE, MaterialStatus.DISCARDED -> item.remainingGrams
-        }
-        write {
+        writeMaterial(item) { assignment ->
             inventoryRepository.updateStatus(
                 id = item.id,
                 status = status,
-                discardReason = if (status == MaterialStatus.DISCARDED) trimmedReason else "",
-                remainingGrams = nextGrams
+                reason = trimmedReason,
+                spoolAssignment = assignment
             )
             "已将 ${item.ticketNo} 标记为${status.label}"
         }
     }
 
     fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo) {
-        write {
-            val ticketNo = inventoryRepository.updateMaterial(item, info)
+        writeMaterial(item) { assignment ->
+            val ticketNo = inventoryRepository.updateMaterial(item.id, info, assignment)
             "已更新耗材信息：$ticketNo"
         }
     }
 
-    fun delete(item: InventoryItemEntity) {
+    fun delete(item: InventoryItemEntity, spool: SpoolRecord?, deleteSpool: Boolean) {
         write {
-            inventoryRepository.delete(item.id)
+            inventoryRepository.delete(item.id, setOfNotNull(spool?.spool?.id), deleteSpool)
             "已删除 ${item.ticketNo}"
         }
     }
 
-    fun deleteGroup(group: InventoryGroup) {
+    fun deleteGroup(group: InventoryGroup, deleteSpools: Boolean) {
         write {
             val deleted = inventoryRepository.deleteGroup(
                 brandName = group.brandName,
                 typeName = group.typeName,
                 subtypeName = group.subtypeName,
                 colorName = group.colorName,
-                unitWeightGrams = group.unitWeightGrams
+                unitWeightGrams = group.unitWeightGrams,
+                expectedRollCount = group.totalRollCount,
+                expectedSpoolIds = group.boundSpools.map { it.spool.id }.toSet(),
+                deleteSpools = deleteSpools
             )
             "已删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} 共 $deleted 卷"
+        }
+    }
+
+    fun addSpool(typeId: Long, detachable: Boolean) = write {
+        "已登记料盘 ${spoolRepository.addSpool(typeId, detachable)}"
+    }
+
+    fun bindSpool(item: InventoryItemEntity, spoolId: Long) = write {
+        spoolRepository.bind(item.id, spoolId)
+        "已为 ${item.ticketNo} 绑定料盘"
+    }
+
+    fun releaseSpool(record: SpoolRecord, target: MaterialStatus, reason: String) = write {
+        spoolRepository.release(record.spool.id, record.spool.itemId, target, reason)
+        "料盘 ${record.number} 已退绑"
+    }
+
+    fun reactivateSpool(record: SpoolRecord, reason: String) = write {
+        spoolRepository.reactivate(record.spool.id, record.spool.itemId, reason)
+        "料盘 ${record.number} 已启用"
+    }
+
+    fun restoreLooseMaterial(item: InventoryItemEntity) {
+        val status = if (item.remainingGrams == 0) MaterialStatus.USED_UP else MaterialStatus.IN_USE
+        updateStatus(item, status, "")
+    }
+
+    fun deleteSpool(record: SpoolRecord, deleteMaterial: Boolean) = write {
+        spoolRepository.deleteSpool(record.spool.id, record.spool.itemId, deleteMaterial)
+        "已删除料盘 ${record.number}"
+    }
+
+    fun dismissBindingPrompt() {
+        if (_bindingPrompt.value?.saving == true) return
+        pendingMaterialChange = null
+        _bindingPrompt.value = null
+    }
+
+    fun confirmBindingPrompt(assignment: SpoolAssignment) {
+        val prompt = _bindingPrompt.value ?: return
+        val operation = pendingMaterialChange ?: return
+        if (prompt.saving) return
+        _bindingPrompt.value = prompt.copy(saving = true, error = null)
+        viewModelScope.launch {
+            try {
+                postMessage(operation(assignment))
+                pendingMaterialChange = null
+                _bindingPrompt.value = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _bindingPrompt.value = prompt.copy(error = error.message ?: "绑定失败，请重试")
+            }
+        }
+    }
+
+    private fun writeMaterial(
+        item: InventoryItemEntity,
+        operation: suspend (SpoolAssignment?) -> String
+    ) = write {
+        try {
+            operation(null)
+        } catch (_: SpoolRequiredException) {
+            pendingMaterialChange = operation
+            _bindingPrompt.value = SpoolBindingPrompt(item.ticketNo)
+            null
         }
     }
 
@@ -224,10 +319,10 @@ class InventoryViewModel(
         message.value = text
     }
 
-    private fun write(operation: suspend () -> String) {
+    private fun write(operation: suspend () -> String?) {
         viewModelScope.launch {
             try {
-                postMessage(operation())
+                operation()?.let(::postMessage)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -236,7 +331,11 @@ class InventoryViewModel(
         }
     }
 
-    private fun filterGroups(groups: List<InventoryGroup>, text: String): List<InventoryGroup> {
+    private fun filterGroups(
+        groups: List<InventoryGroup>,
+        text: String,
+        spoolByItem: Map<String, SpoolRecord>
+    ): List<InventoryGroup> {
         if (text.isEmpty()) return groups
         return groups.mapNotNull { group ->
             if (group.brandName.contains(text, ignoreCase = true) ||
@@ -246,7 +345,10 @@ class InventoryViewModel(
             ) return@mapNotNull group
 
             val matches = group.items.filter {
-                it.ticketNo.contains(text, ignoreCase = true) || it.note.contains(text, ignoreCase = true)
+                it.ticketNo.contains(text, ignoreCase = true) || it.note.contains(text, ignoreCase = true) ||
+                    spoolByItem[it.id]?.let { spool ->
+                        spool.displayName.contains(text, ignoreCase = true) || spool.typeCode.contains(text, ignoreCase = true)
+                    } == true
             }
             if (matches.isEmpty()) null else group.copy(items = matches)
         }
@@ -307,7 +409,8 @@ class InventoryViewModel(
             initializer {
                 InventoryViewModel(
                     inventoryRepository = container.inventoryRepository,
-                    dictionaryRepository = container.dictionaryRepository
+                    dictionaryRepository = container.dictionaryRepository,
+                    spoolRepository = container.spoolRepository
                 )
             }
         }

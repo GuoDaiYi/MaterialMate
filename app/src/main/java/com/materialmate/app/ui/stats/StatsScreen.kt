@@ -491,6 +491,7 @@ private fun statusColor(status: MaterialStatus): Color = when (status) {
     MaterialStatus.IN_USE -> MaterialTheme.colorScheme.tertiary
     MaterialStatus.USED_UP -> MaterialTheme.colorScheme.outline
     MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.error
+    MaterialStatus.LOOSE -> MaterialTheme.colorScheme.outlineVariant
 }
 
 @Composable

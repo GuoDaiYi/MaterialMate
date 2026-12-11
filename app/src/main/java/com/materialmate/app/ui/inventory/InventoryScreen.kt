@@ -29,12 +29,12 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorPick
@@ -82,6 +84,7 @@ import com.materialmate.app.ui.components.ColorPickerContent
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolAmountDialog
 import com.materialmate.app.ui.components.SpoolGauge
+import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
 import java.time.LocalDate
 
@@ -93,18 +96,9 @@ fun InventoryScreen(
 ) {
     val viewModel: InventoryViewModel = viewModel(factory = InventoryViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var showSpools by rememberSaveable { mutableStateOf(false) }
+    val tabs = rememberSaveableStateHolder()
 
-    var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
-    var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var searchInput by rememberSaveable { mutableStateOf("") }
-    var expandedGroups by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
-    ) { mutableStateOf(emptySet()) }
-
-    LaunchedEffect(Unit) { viewModel.onQueryChange(searchInput) }
     LaunchedEffect(state.message) {
         state.message?.let { message ->
             snackbarHostState.showSnackbar(message)
@@ -112,6 +106,39 @@ fun InventoryScreen(
         }
     }
 
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(selected = !showSpools, onClick = { showSpools = false }, label = { Text("耗材") })
+            FilterChip(selected = showSpools, onClick = { showSpools = true }, label = { Text("料盘") })
+        }
+        tabs.SaveableStateProvider(showSpools) {
+            if (showSpools) SpoolStock(state, viewModel)
+            else MaterialStock(state, viewModel)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel) {
+    val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
+    var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
+    var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var bindingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var restoringItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var openSpoolId by remember { mutableStateOf<Long?>(null) }
+    var searchInput by rememberSaveable { mutableStateOf("") }
+    var expandedGroups by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+    ) { mutableStateOf(emptySet()) }
+
+    LaunchedEffect(Unit) { viewModel.onQueryChange(searchInput) }
     if (state.isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -145,7 +172,7 @@ fun InventoryScreen(
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "耗材品牌 / 耗材种类 / 耗材子项 / 耗材颜色 / 单号 / 备注",
+                            text = "耗材单号 / 品牌 / 种类 / 颜色 / 料盘 / 备注",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -199,12 +226,20 @@ fun InventoryScreen(
                     key = { it.id }
                 ) { item ->
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        val spool = state.spoolByItemId[item.id]
+                        val loose = MaterialStatus.fromStorage(item.status) == MaterialStatus.LOOSE
                         RollCard(
                             item = item,
-                            onAdjust = { adjustingItem = it },
+                            spool = spool,
+                            onAdjust = { if (loose) restoringItem = it else adjustingItem = it },
                             onEditInfo = { editingItem = it },
                             onChangeStatus = { statusItem = it },
-                            onDelete = { deletingItem = it }
+                            onDelete = { deletingItem = it },
+                            onSpool = when {
+                                spool != null -> { { openSpoolId = spool.spool.id } }
+                                canBindSpool(item) -> { { bindingItem = item } }
+                                else -> null
+                            }
                         )
                     }
                 }
@@ -212,13 +247,58 @@ fun InventoryScreen(
         }
     }
 
+    bindingPrompt?.let { prompt ->
+        RequiredSpoolDialog(
+            prompt = prompt,
+            types = state.spoolTypes,
+            available = state.spools.filter { it.isAvailable },
+            onDismiss = viewModel::dismissBindingPrompt,
+            onConfirm = viewModel::confirmBindingPrompt
+        )
+    }
+    bindingItem?.let { item ->
+        BindSpoolDialog(
+            ticketNo = item.ticketNo,
+            available = state.spools.filter { it.isAvailable },
+            onDismiss = { bindingItem = null },
+            onConfirm = {
+                viewModel.bindSpool(item, it)
+                bindingItem = null
+            }
+        )
+    }
+    state.spools.firstOrNull { it.spool.id == openSpoolId }?.let {
+        SpoolDetails(it, viewModel) { openSpoolId = null }
+    }
+    restoringItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { restoringItem = null },
+            title = { Text("恢复散盘") },
+            text = {
+                Text(
+                    if (item.remainingGrams == 0) "将 ${item.ticketNo} 恢复为「已用尽」并保留 0 g。"
+                    else "将 ${item.ticketNo} 恢复为「已使用」并保留 ${item.remainingGrams} g，需要绑定一个料盘。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.restoreLooseMaterial(item)
+                    restoringItem = null
+                }) { Text("恢复") }
+            },
+            dismissButton = { TextButton(onClick = { restoringItem = null }) { Text("取消") } }
+        )
+    }
+
     adjustingItem?.let { item ->
+        val spool = state.spoolByItemId[item.id]
         SpoolAmountDialog(
             brandLine = "${item.brandName} · ${item.typeLabel} · ${item.colorName}",
             colorHexes = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex).hexes,
             unitWeightGrams = item.unitWeightGrams,
             initialGrams = item.remainingGrams,
             initialNote = item.note,
+            spoolText = materialSpoolText(item, spool),
             onDismiss = { adjustingItem = null },
             onConfirm = { grams, note ->
                 viewModel.updateRoll(item, grams, note)
@@ -231,6 +311,7 @@ fun InventoryScreen(
         MaterialInfoDialog(
             item = item,
             dictionaries = state.dictionaries,
+            spoolText = materialSpoolText(item, state.spoolByItemId[item.id]),
             onDismiss = { editingItem = null },
             onConfirm = { info ->
                 viewModel.updateMaterial(item, info)
@@ -244,6 +325,7 @@ fun InventoryScreen(
             ticketNo = item.ticketNo,
             initialStatus = MaterialStatus.fromStorage(item.status),
             initialReason = item.discardReason,
+            spoolNumber = state.spoolByItemId[item.id]?.number,
             onDismiss = { statusItem = null },
             onConfirm = { status, reason ->
                 viewModel.updateStatus(item, status, reason)
@@ -253,61 +335,35 @@ fun InventoryScreen(
     }
 
     deletingGroup?.let { group ->
-        AlertDialog(
+        LinkedDeletionDialog(
+            title = "删除整组耗材",
+            message = "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
+                "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg 的全部 ${group.totalRollCount} 卷吗？",
+            keepLabel = if (group.boundSpools.isNotEmpty()) "仅删除耗材，保留 ${group.boundSpools.size} 个料盘" else null,
+            deleteBothLabel = "同时删除 ${group.boundSpools.size} 个关联料盘",
+            keepExplanation = "可拆盘回到空闲，不可拆盘变为已用尽。",
             onDismissRequest = { deletingGroup = null },
-            title = { Text("删除整组耗材") },
-            text = {
-                Text(
-                    "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
-                        "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg 的全部 " +
-                        "${group.totalRollCount} 卷吗？删除后不可恢复。"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteGroup(group)
-                        deletingGroup = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingGroup = null }) {
-                    Text("取消")
-                }
+            onConfirm = { deleteSpools ->
+                viewModel.deleteGroup(group, deleteSpools)
+                deletingGroup = null
             }
         )
     }
 
     deletingItem?.let { item ->
-        AlertDialog(
+        val spool = state.spoolByItemId[item.id]
+        LinkedDeletionDialog(
+            title = "删除耗材",
+            message = "确定删除 ${item.ticketNo} 吗？",
+            keepLabel = spool?.let { "仅删除耗材，保留料盘 ${it.number}" },
+            deleteBothLabel = "同时删除关联料盘",
+            keepExplanation = spool?.let {
+                if (it.spool.detachable) "料盘将回到空闲。" else "料盘将变为已用尽。"
+            }.orEmpty(),
             onDismissRequest = { deletingItem = null },
-            title = { Text("删除库存") },
-            text = {
-                Text("确定删除 ${item.ticketNo} 吗？删除后不可恢复。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.delete(item)
-                        deletingItem = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingItem = null }) {
-                    Text("取消")
-                }
+            onConfirm = { deleteSpool ->
+                viewModel.delete(item, spool, deleteSpool)
+                deletingItem = null
             }
         )
     }
@@ -505,10 +561,12 @@ private fun ExpandToggleChip(expanded: Boolean) {
 @Composable
 private fun RollCard(
     item: InventoryItemEntity,
+    spool: SpoolRecord?,
     onAdjust: (InventoryItemEntity) -> Unit,
     onEditInfo: (InventoryItemEntity) -> Unit,
     onChangeStatus: (InventoryItemEntity) -> Unit,
-    onDelete: (InventoryItemEntity) -> Unit
+    onDelete: (InventoryItemEntity) -> Unit,
+    onSpool: (() -> Unit)?
 ) {
     Surface(
         modifier = Modifier
@@ -531,9 +589,29 @@ private fun RollCard(
                 onChangeStatus = onChangeStatus,
                 onDelete = onDelete
             )
+            val spoolText = materialSpoolText(item, spool)
+            if (onSpool != null) {
+                TextButton(onClick = onSpool) {
+                    Text(if (spool == null) "$spoolText · 绑定料盘" else "料盘：$spoolText · ${spool.statusLabel}")
+                }
+            } else {
+                Text(spoolText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
+
+private fun materialSpoolText(item: InventoryItemEntity, spool: SpoolRecord?): String = when {
+    spool != null -> spool.displayName
+    item.spoolRegistered -> "无料盘"
+    else -> "未登记料盘"
+}
+
+private fun canBindSpool(item: InventoryItemEntity): Boolean =
+    item.remainingGrams > 0 && when (MaterialStatus.fromStorage(item.status)) {
+        MaterialStatus.UNOPENED, MaterialStatus.IN_USE -> true
+        MaterialStatus.USED_UP, MaterialStatus.DISCARDED, MaterialStatus.LOOSE -> false
+    }
 
 @Composable
 private fun RollRow(
@@ -642,13 +720,13 @@ private fun StatusChip(
     val containerColor = when (status) {
         MaterialStatus.UNOPENED -> MaterialTheme.colorScheme.secondaryContainer
         MaterialStatus.IN_USE -> MaterialTheme.colorScheme.tertiaryContainer
-        MaterialStatus.USED_UP -> MaterialTheme.colorScheme.surfaceVariant
+        MaterialStatus.USED_UP, MaterialStatus.LOOSE -> MaterialTheme.colorScheme.surfaceVariant
         MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.errorContainer
     }
     val contentColor = when (status) {
         MaterialStatus.UNOPENED -> MaterialTheme.colorScheme.onSecondaryContainer
         MaterialStatus.IN_USE -> MaterialTheme.colorScheme.onTertiaryContainer
-        MaterialStatus.USED_UP -> MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialStatus.USED_UP, MaterialStatus.LOOSE -> MaterialTheme.colorScheme.onSurfaceVariant
         MaterialStatus.DISCARDED -> MaterialTheme.colorScheme.onErrorContainer
     }
     Surface(
@@ -703,6 +781,7 @@ private fun EmptyState(isEmptyInventory: Boolean) {
 private fun MaterialInfoDialog(
     item: InventoryItemEntity,
     dictionaries: InventoryDictionaries,
+    spoolText: String,
     onDismiss: () -> Unit,
     onConfirm: (MaterialInfo) -> Unit
 ) {
@@ -811,13 +890,16 @@ private fun MaterialInfoDialog(
                     isError = !dateValid,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(100) },
-                    label = { Text("备注") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SpoolPickerField(value = spoolText, onClick = null, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(100) },
+                        label = { Text("备注") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         },
         confirmButton = {

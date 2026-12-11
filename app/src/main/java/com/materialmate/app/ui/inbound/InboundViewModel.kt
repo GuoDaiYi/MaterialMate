@@ -9,9 +9,13 @@ import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolRecord
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
+import com.materialmate.app.data.repository.SpoolAssignment
+import com.materialmate.app.data.repository.SpoolRepository
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorPick
 import com.materialmate.app.domain.ColorSpec
@@ -53,7 +57,8 @@ data class ConfirmPayload(
     val unitPriceCents: Int,
     val totalPriceCents: Long,
     val inboundDate: String,
-    val note: String
+    val note: String,
+    val spoolAssignments: List<SpoolAssignment>
 )
 
 data class InboundUiState(
@@ -70,7 +75,10 @@ data class InboundUiState(
     val note: String = "",
     val message: String? = null,
     val confirmPayload: ConfirmPayload? = null,
-    val isSaving: Boolean = false
+    val isSaving: Boolean = false,
+    val spoolTypes: List<SpoolTypeEntity> = emptyList(),
+    val spools: List<SpoolRecord> = emptyList(),
+    val spoolAssignments: List<SpoolAssignment> = listOf(SpoolAssignment.None)
 ) {
     val selectedBrand: BrandEntity?
         get() = dictionaries.brands.firstOrNull { it.id == selectedBrandId }
@@ -145,13 +153,24 @@ data class InboundUiState(
 
 class InboundViewModel(
     private val inventoryRepository: InventoryRepository,
-    private val dictionaryRepository: DictionaryRepository
+    private val dictionaryRepository: DictionaryRepository,
+    spoolRepository: SpoolRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(InboundUiState())
     val state: StateFlow<InboundUiState> = _state.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            combine(spoolRepository.types, spoolRepository.spools) { types, spools -> types to spools }
+                .catch {
+                    postMessage("读取料盘失败：${it.message ?: "数据库异常"}")
+                    emit(emptyList<SpoolTypeEntity>() to emptyList<SpoolRecord>())
+                }
+                .collect { (types, spools) ->
+                    _state.update { it.copy(spoolTypes = types, spools = spools.filter { spool -> spool.isAvailable }) }
+                }
+        }
         viewModelScope.launch {
             combine(
                 dictionaryRepository.brands,
@@ -207,7 +226,7 @@ class InboundViewModel(
 
     fun onRollsChange(input: String) {
         _state.update { state ->
-            state.copy(rollsInput = input.take(32)).recalculated()
+            state.copy(rollsInput = input.take(32)).recalculated().resizeSpoolAssignments()
         }
     }
 
@@ -220,7 +239,7 @@ class InboundViewModel(
             } else {
                 (state.effectiveRolls + delta).coerceIn(1, 99)
             }
-            if (next == null) state else state.copy(rollsInput = next.toString()).recalculated()
+            if (next == null) state else state.copy(rollsInput = next.toString()).recalculated().resizeSpoolAssignments()
         }
     }
 
@@ -244,6 +263,10 @@ class InboundViewModel(
 
     fun onNoteChange(value: String) = _state.update { it.copy(note = value.take(100)) }
 
+    fun onSpoolAssignmentsChange(assignments: List<SpoolAssignment>) = _state.update { current ->
+        if (assignments.size == current.effectiveRolls) current.copy(spoolAssignments = assignments) else current
+    }
+
     fun requestConfirm() {
         val current = _state.value
         val brand = current.selectedBrand ?: return postMessage("请先选择品牌")
@@ -255,6 +278,14 @@ class InboundViewModel(
         if (current.rollsInput.isBlank()) return postMessage("请填写卷数")
         current.rollsError?.let { return postMessage(it) }
         if (current.unitPriceError || current.totalPriceError) return
+        if (current.spoolAssignments.any { assignment ->
+                when (assignment) {
+                    SpoolAssignment.None -> false
+                    is SpoolAssignment.New -> current.spoolTypes.none { it.id == assignment.typeId }
+                    is SpoolAssignment.Existing -> current.spools.none { it.spool.id == assignment.spoolId }
+                }
+            }
+        ) return postMessage("部分料盘已不可用，请重新配置")
 
         _state.update {
             it.copy(
@@ -272,7 +303,8 @@ class InboundViewModel(
                     unitPriceCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0,
                     totalPriceCents = current.totalPriceCents,
                     inboundDate = LocalDate.now().toString(),
-                    note = it.note.trim()
+                    note = it.note.trim(),
+                    spoolAssignments = current.spoolAssignments
                 )
             )
         }
@@ -303,14 +335,15 @@ class InboundViewModel(
                 rollCount = payload.rolls,
                 totalPriceCents = payload.totalPriceCents,
                 inboundDate = LocalDate.parse(payload.inboundDate),
-                note = payload.note
+                note = payload.note,
+                spoolAssignments = payload.spoolAssignments
             ).onSuccess { tickets ->
                 _state.update {
                     it.cleared().copy(message = "入库成功，已生成 ${tickets.size} 条记录")
                 }
             }.onFailure { error ->
                 _state.update {
-                    it.copy(isSaving = false, message = error.message ?: "入库失败，请重试")
+                    it.copy(isSaving = false, confirmPayload = null, message = error.message ?: "入库失败，请重试")
                 }
             }
         }
@@ -334,9 +367,15 @@ class InboundViewModel(
     private fun InboundUiState.cleared() = InboundUiState(
         dictionaries = dictionaries,
         selectedSubtypeId = defaultSubtypeId(dictionaries),
-        selectedWeightId = defaultWeightId(dictionaries)
+        selectedWeightId = defaultWeightId(dictionaries),
+        spoolTypes = spoolTypes,
+        spools = spools
     )
 
+    private fun InboundUiState.resizeSpoolAssignments(): InboundUiState {
+        if (rollsInput.isBlank() || rollsError != null || effectiveRolls == spoolAssignments.size) return this
+        return copy(spoolAssignments = List(effectiveRolls) { spoolAssignments.getOrElse(it) { SpoolAssignment.None } })
+    }
     private fun InboundUiState.recalculated(): InboundUiState = when (lastEditedPrice) {
         PriceField.UNIT -> {
             val total = PriceMath.parseInputToCents(unitPriceInput)?.let {
@@ -364,7 +403,8 @@ class InboundViewModel(
             initializer {
                 InboundViewModel(
                     inventoryRepository = container.inventoryRepository,
-                    dictionaryRepository = container.dictionaryRepository
+                    dictionaryRepository = container.dictionaryRepository,
+                    spoolRepository = container.spoolRepository
                 )
             }
         }

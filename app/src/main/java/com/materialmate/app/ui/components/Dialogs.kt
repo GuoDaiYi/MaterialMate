@@ -347,6 +347,7 @@ fun SpoolAmountDialog(
     unitWeightGrams: Int,
     initialGrams: Int,
     initialNote: String,
+    spoolText: String,
     onDismiss: () -> Unit,
     onConfirm: (grams: Int, note: String) -> Unit
 ) {
@@ -431,13 +432,16 @@ fun SpoolAmountDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(100) },
-                    label = { Text("备注") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SpoolPickerField(value = spoolText, onClick = null, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(100) },
+                        label = { Text("备注") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -457,20 +461,61 @@ fun SpoolAmountDialog(
 }
 
 /**
- * 单卷耗材状态调整窗口：三选一，选择「已废弃」时必须填写废弃理由。
+ * 单卷耗材状态调整窗口，按所选状态显示必填原因。
  */
 @Composable
 fun StatusDialog(
     ticketNo: String,
     initialStatus: MaterialStatus,
     initialReason: String,
+    spoolNumber: String?,
     onDismiss: () -> Unit,
     onConfirm: (status: MaterialStatus, reason: String) -> Unit
 ) {
     var selected by remember(initialStatus) { mutableStateOf(initialStatus) }
-    var reason by remember(initialReason) { mutableStateOf(initialReason) }
-    val reasonMissing = selected == MaterialStatus.DISCARDED && reason.isBlank()
+    var discardReason by remember(initialReason) { mutableStateOf(initialReason) }
+    var releaseReason by remember { mutableStateOf("") }
+    var confirmingLoose by remember { mutableStateOf(false) }
+    val needsReleaseReason = spoolNumber != null && initialStatus == MaterialStatus.IN_USE
+    val reasonLabel = when (selected) {
+        MaterialStatus.DISCARDED -> "废弃理由"
+        MaterialStatus.LOOSE -> "退绑原因".takeIf { needsReleaseReason }
+        MaterialStatus.UNOPENED, MaterialStatus.IN_USE, MaterialStatus.USED_UP -> null
+    }
+    val isDiscarding = selected == MaterialStatus.DISCARDED
+    val reason = if (isDiscarding) discardReason else releaseReason
+    val reasonMissing = reasonLabel != null && reason.isBlank()
 
+    if (confirmingLoose) {
+        AlertDialog(
+            onDismissRequest = { confirmingLoose = false },
+            title = { Text("确认标为散盘") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (spoolNumber == null) "该耗材将标为散盘，剩余重量保留。"
+                        else "该耗材将标为散盘，剩余重量保留，料盘 $spoolNumber 将解除绑定并回到空闲。"
+                    )
+                    if (needsReleaseReason) {
+                        Text("退绑原因：${releaseReason.trim()}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onConfirm(MaterialStatus.LOOSE, releaseReason.trim()) },
+                    enabled = !reasonMissing
+                ) { Text("确认标为散盘") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingLoose = false }) { Text("返回修改") }
+            }
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("调整耗材状态") },
@@ -493,27 +538,26 @@ fun StatusDialog(
                         onSelect = { selected = status }
                     )
                 }
-                if (selected == MaterialStatus.DISCARDED) {
+                if (reasonLabel != null) {
                     Spacer(Modifier.height(4.dp))
-                    OutlinedTextField(
+                    RequiredReasonField(
                         value = reason,
-                        onValueChange = { reason = it.take(100) },
-                        label = { Text("废弃理由（必填）") },
-                        minLines = 2,
-                        isError = reason.isBlank(),
-                        supportingText = {
-                            if (reason.isBlank()) {
-                                Text("请说明废弃原因")
-                            }
+                        onValueChange = {
+                            if (isDiscarding) discardReason = it
+                            else releaseReason = it
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        label = reasonLabel
                     )
                 }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(selected, reason.trim()) },
+                onClick = {
+                    if (selected == MaterialStatus.LOOSE && selected != initialStatus) confirmingLoose = true
+                    else if (selected == MaterialStatus.LOOSE) onDismiss()
+                    else onConfirm(selected, if (isDiscarding) discardReason.trim() else "")
+                },
                 enabled = !reasonMissing
             ) {
                 Text("保存")
@@ -524,6 +568,24 @@ fun StatusDialog(
                 Text("取消")
             }
         }
+    )
+}
+
+@Composable
+fun RequiredReasonField(value: String, onValueChange: (String) -> Unit, label: String) {
+    val missing = value.isBlank()
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.take(100)) },
+        label = { Text("$label（必填）") },
+        minLines = 2,
+        isError = missing,
+        supportingText = if (missing) {
+            { Text("请填写$label", color = MaterialTheme.colorScheme.error) }
+        } else {
+            null
+        },
+        modifier = Modifier.fillMaxWidth()
     )
 }
 

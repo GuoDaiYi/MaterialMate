@@ -22,7 +22,8 @@ data class InventoryItemEntity(
     val note: String,
     @ColumnInfo(defaultValue = "IN_STOCK") val status: String = "IN_STOCK",
     @ColumnInfo(defaultValue = "") val discardReason: String = "",
-    val createdAt: Long
+    val createdAt: Long,
+    @ColumnInfo(defaultValue = "0") val spoolRegistered: Boolean = false
 )
 
 @Entity(tableName = "brand")

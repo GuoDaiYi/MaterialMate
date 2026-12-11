@@ -8,11 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.materialmate.app.data.local.dao.DictionaryDao
 import com.materialmate.app.data.local.dao.InventoryDao
+import com.materialmate.app.data.local.dao.SpoolDao
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolEntity
+import com.materialmate.app.data.local.entity.SpoolSequenceEntity
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
@@ -24,9 +28,12 @@ import com.materialmate.app.domain.ColorCodes
         MaterialTypeEntity::class,
         MaterialSubtypeEntity::class,
         ColorLabelEntity::class,
-        WeightPresetEntity::class
+        WeightPresetEntity::class,
+        SpoolTypeEntity::class,
+        SpoolEntity::class,
+        SpoolSequenceEntity::class
     ],
-    version = 8,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +41,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun inventoryDao(): InventoryDao
 
     abstract fun dictionaryDao(): DictionaryDao
+
+    abstract fun spoolDao(): SpoolDao
 
     companion object {
 
@@ -143,6 +152,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `inventory_item` ADD COLUMN `spoolRegistered` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE `spool_type` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL COLLATE NOCASE, `code` TEXT NOT NULL COLLATE NOCASE, " +
+                        "`detachableByDefault` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX `index_spool_type_name` ON `spool_type` (`name`)")
+                db.execSQL("CREATE UNIQUE INDEX `index_spool_type_code` ON `spool_type` (`code`)")
+                db.execSQL(
+                    "CREATE TABLE `spool` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`number` TEXT NOT NULL, `typeId` INTEGER NOT NULL, `detachable` INTEGER NOT NULL, " +
+                        "`itemId` TEXT, `exhausted` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`typeId`) REFERENCES `spool_type`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION, " +
+                        "FOREIGN KEY(`itemId`) REFERENCES `inventory_item`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
+                )
+                db.execSQL("CREATE INDEX `index_spool_typeId` ON `spool` (`typeId`)")
+                db.execSQL("CREATE UNIQUE INDEX `index_spool_number` ON `spool` (`number`)")
+                db.execSQL("CREATE UNIQUE INDEX `index_spool_itemId` ON `spool` (`itemId`)")
+                db.execSQL("CREATE TABLE `spool_sequence` (`code` TEXT NOT NULL PRIMARY KEY, `lastNumber` INTEGER NOT NULL)")
+                db.execSQL(
+                    "CREATE TABLE `spool_release` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`spoolId` INTEGER NOT NULL, `ticketNo` TEXT NOT NULL, `reason` TEXT NOT NULL, " +
+                        "`reactivated` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`spoolId`) REFERENCES `spool`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX `index_spool_release_spoolId` ON `spool_release` (`spoolId`)")
+                db.execSQL(SeedData.spoolTypes)
+            }
+        }
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `spool_release`")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
                 .addMigrations(
@@ -152,7 +199,9 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
-                    MIGRATION_7_8
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
@@ -165,6 +214,11 @@ abstract class AppDatabase : RoomDatabase() {
 }
 
 internal object SeedData {
+
+    val spoolTypes = """
+        INSERT INTO `spool_type` (`name`, `code`, `detachableByDefault`) VALUES
+        ('拓竹原厂', 'BAM', 1), ('自行打印', 'DIY', 1), ('三绿原厂', 'SUN', 1), ('GEEK 原厂', 'GEK', 0)
+    """.trimIndent()
 
     val statements: List<String> = listOf(
         """
@@ -200,6 +254,7 @@ internal object SeedData {
         """
         INSERT INTO `weight_preset` (`grams`, `sortOrder`) VALUES
         (1000, 0), (500, 1), (2000, 2)
-        """.trimIndent()
+        """.trimIndent(),
+        spoolTypes
     )
 }

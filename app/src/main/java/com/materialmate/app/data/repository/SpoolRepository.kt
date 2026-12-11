@@ -1,0 +1,188 @@
+package com.materialmate.app.data.repository
+
+import androidx.room.withTransaction
+import com.materialmate.app.data.local.AppDatabase
+import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.SpoolEntity
+import com.materialmate.app.data.local.entity.SpoolSequenceEntity
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
+import com.materialmate.app.domain.MaterialStatus
+
+sealed interface SpoolAssignment {
+    data object None : SpoolAssignment
+    data class New(val typeId: Long, val detachable: Boolean) : SpoolAssignment
+    data class Existing(val spoolId: Long) : SpoolAssignment
+}
+
+class SpoolRequiredException : IllegalStateException("请先绑定料盘，再将耗材标记为已使用")
+
+class SpoolRepository(private val database: AppDatabase) {
+    private val dao = database.spoolDao()
+    private val inventory = database.inventoryDao()
+    val spools = dao.observeSpools()
+    val types = dao.observeTypes()
+
+    suspend fun countByType(id: Long): Int = dao.countByType(id)
+
+    suspend fun saveType(id: Long?, rawName: String, rawCode: String, detachable: Boolean) =
+        database.withTransaction {
+            val name = rawName.trim()
+            val code = rawCode.trim().uppercase()
+            require(name.length in 1..30) { "料盘种类名称需为 1–30 个字符" }
+            require(Regex("[A-Z]{1,3}").matches(code)) { "种类代号需为 1–3 个英文字母" }
+            val key = id ?: 0
+            require(!dao.typeNameExists(name, key)) { "料盘种类「$name」已存在" }
+            require(!dao.typeCodeExists(code, key)) { "种类代号「$code」已被使用" }
+            val type = SpoolTypeEntity(key, name, code, detachable)
+            if (id == null) dao.insertType(type)
+            else check(dao.updateType(type) > 0) { "该料盘种类已不存在" }
+        }
+
+    suspend fun deleteType(id: Long) = database.withTransaction {
+        require(dao.countByType(id) == 0) { "该种类仍有料盘，无法删除" }
+        dao.deleteType(id)
+    }
+
+    suspend fun addSpool(typeId: Long, detachable: Boolean): String = database.withTransaction {
+        createSpool(SpoolAssignment.New(typeId, detachable), itemId = null)
+    }
+
+    // 由耗材入库事务调用；任一盘失效时，整批耗材、料盘及流水号一并回滚。
+    internal suspend fun assignInbound(item: InventoryItemEntity, assignment: SpoolAssignment) {
+        when (assignment) {
+            SpoolAssignment.None -> Unit
+            is SpoolAssignment.New -> createSpool(assignment, item.id)
+            is SpoolAssignment.Existing -> attachAvailable(assignment.spoolId, item.id)
+        }
+    }
+
+    suspend fun bind(itemId: String, spoolId: Long) = database.withTransaction {
+        val item = requireNotNull(inventory.find(itemId)) { "该耗材已不存在" }
+        require(
+            item.remainingGrams > 0 &&
+                MaterialStatus.fromStorage(item.status) in listOf(MaterialStatus.UNOPENED, MaterialStatus.IN_USE)
+        ) { "只有尚有余量的耗材可以绑定料盘" }
+        require(dao.findByItem(itemId) == null) { "该耗材已有料盘" }
+        attachAvailable(spoolId, itemId)
+        inventory.markSpoolRegistered(itemId)
+    }
+
+    suspend fun release(spoolId: Long, expectedItemId: String?, target: MaterialStatus, reason: String) =
+        database.withTransaction {
+            val spool = requireSpool(spoolId)
+            require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认退绑" }
+            val item = requireNotNull(spool.itemId?.let { inventory.find(it) }) { "该料盘当前未绑定耗材" }
+            val status = MaterialStatus.fromStorage(item.status)
+            require(spool.detachable || status == MaterialStatus.IN_USE) {
+                "不可拆料盘用尽后需手动启用"
+            }
+            require(target == MaterialStatus.DISCARDED || (
+                target == MaterialStatus.LOOSE && status in setOf(MaterialStatus.USED_UP, MaterialStatus.IN_USE)
+            )) {
+                "请选择有效的退绑后耗材状态"
+            }
+            if (status == MaterialStatus.IN_USE || status == MaterialStatus.UNOPENED) validateReason(reason)
+            val discardReason = if (target == MaterialStatus.DISCARDED) {
+                item.discardReason.ifBlank { reason.trim().ifBlank { "耗材用尽后退绑料盘" } }
+            } else {
+                ""
+            }
+            inventory.updateStatus(item.id, target.storageValue, discardReason, item.remainingGrams)
+            detach(spool)
+        }
+
+    suspend fun reactivate(spoolId: Long, expectedItemId: String?, reason: String) = database.withTransaction {
+        val spool = requireSpool(spoolId)
+        require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认启用" }
+        require(spool.exhausted && !spool.detachable) { "只有已用尽的不可拆料盘可以启用" }
+        validateReason(reason)
+        val item = spool.itemId?.let { inventory.find(it) }
+        if (item != null && MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED) {
+            require(item.remainingGrams == 0) { "原耗材尚未用尽" }
+            inventory.updateStatus(item.id, MaterialStatus.LOOSE.storageValue, "", 0)
+        }
+        detach(spool)
+    }
+
+    internal suspend fun markLoose(item: InventoryItemEntity, reason: String) {
+        val spool = dao.findByItem(item.id)
+        if (spool != null) {
+            if (MaterialStatus.fromStorage(item.status) == MaterialStatus.IN_USE) validateReason(reason)
+            detach(spool)
+        }
+        inventory.updateStatus(item.id, MaterialStatus.LOOSE.storageValue, "", item.remainingGrams)
+        inventory.markSpoolRegistered(item.id)
+    }
+
+    suspend fun deleteSpool(spoolId: Long, expectedItemId: String?, deleteMaterial: Boolean) =
+        database.withTransaction {
+            val spool = requireSpool(spoolId)
+            require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认删除" }
+            dao.deleteSpool(spoolId)
+            spool.itemId?.let { id ->
+                if (deleteMaterial) inventory.deleteById(id) else inventory.markSpoolRegistered(id)
+            }
+        }
+
+    internal suspend fun prepareMaterialDeletion(
+        itemIds: List<String>,
+        expectedSpoolIds: Set<Long>,
+        deleteSpools: Boolean
+    ) {
+        val batches = itemIds.chunked(900)
+        require(batches.flatMap { dao.boundSpoolIds(it) }.toSet() == expectedSpoolIds) {
+            "料盘绑定已变化，请重新确认删除"
+        }
+        batches.forEach { ids ->
+            if (deleteSpools) dao.deleteForItems(ids) else dao.releaseForDeletedItems(ids)
+        }
+    }
+
+    internal suspend fun syncMaterialStatus(
+        item: InventoryItemEntity,
+        status: MaterialStatus,
+        assignment: SpoolAssignment? = null
+    ) {
+        when (status) {
+            MaterialStatus.USED_UP, MaterialStatus.DISCARDED -> dao.exhaustFixedSpool(item.id)
+            MaterialStatus.UNOPENED, MaterialStatus.IN_USE -> {
+                val spool = dao.findByItem(item.id)
+                require(spool?.exhausted != true) { "请先在料盘库存手动启用已用尽的料盘" }
+                val startsUse = status == MaterialStatus.IN_USE &&
+                    MaterialStatus.fromStorage(item.status) in setOf(MaterialStatus.UNOPENED, MaterialStatus.LOOSE)
+                if (startsUse && spool == null) {
+                    if (assignment == null || assignment == SpoolAssignment.None) throw SpoolRequiredException()
+                    assignInbound(item, assignment)
+                    inventory.markSpoolRegistered(item.id)
+                }
+            }
+            MaterialStatus.LOOSE -> Unit
+        }
+    }
+
+    private suspend fun requireSpool(id: Long) =
+        requireNotNull(dao.findSpool(id)) { "该料盘已不存在" }
+
+    private suspend fun createSpool(assignment: SpoolAssignment.New, itemId: String?): String {
+        val type = requireNotNull(dao.findType(assignment.typeId)) { "选中的料盘种类已不存在" }
+        val sequence = (dao.lastNumber(type.code) ?: 0) + 1
+        val number = "${type.code}-${sequence.toString().padStart(3, '0')}"
+        dao.insertSpool(SpoolEntity(number = number, typeId = type.id, detachable = assignment.detachable, itemId = itemId))
+        dao.saveSequence(SpoolSequenceEntity(type.code, sequence))
+        return number
+    }
+
+    private suspend fun attachAvailable(spoolId: Long, itemId: String) {
+        val spool = requireSpool(spoolId)
+        require(spool.itemId == null && !spool.exhausted) { "料盘 ${spool.number} 已不可用，请重新选择" }
+        dao.updateSpool(spool.copy(itemId = itemId))
+    }
+
+    private fun validateReason(rawReason: String): String = rawReason.trim().also { reason ->
+        require(reason.length in 1..100) { "请填写原因（1–100 字）" }
+    }
+
+    private suspend fun detach(spool: SpoolEntity) {
+        dao.updateSpool(spool.copy(itemId = null, exhausted = false))
+    }
+}

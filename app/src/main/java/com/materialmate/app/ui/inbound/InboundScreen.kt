@@ -55,12 +55,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorPickerSheet
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
+import com.materialmate.app.ui.components.SpoolPickerField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +72,7 @@ fun InboundScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showColorPicker by remember { mutableStateOf(false) }
+    var showSpoolPicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -83,120 +86,149 @@ fun InboundScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        PreviewCard(
-            brandName = state.selectedBrand?.name,
-            typeName = state.typeLabel,
-            colorSpec = state.colorSpec,
-            unitWeightGrams = state.selectedWeight?.grams
-        )
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+        ) {
+            PreviewCard(
+                brandName = state.selectedBrand?.name,
+                typeName = state.typeLabel,
+                colorSpec = state.colorSpec,
+                unitWeightGrams = state.selectedWeight?.grams
+            )
 
-        SectionLabel("耗材信息")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PickerField(
-                label = "耗材品牌",
-                options = state.dictionaries.brands,
-                selectedText = state.selectedBrand?.name,
-                optionText = { it.name },
-                onSelect = { viewModel.onBrandSelected(it.id) },
-                modifier = Modifier.weight(1f)
-            )
-            ColorField(
-                spec = state.colorSpec,
-                onClick = { showColorPicker = true },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PickerField(
-                label = "耗材种类",
-                options = state.dictionaries.types,
-                selectedText = state.selectedType?.name,
-                optionText = { it.name },
-                onSelect = { viewModel.onTypeSelected(it.id) },
-                modifier = Modifier.weight(1f)
-            )
-            PickerField(
-                label = "耗材子项",
-                options = state.dictionaries.subtypes,
-                selectedText = state.selectedSubtype?.name,
-                optionText = { it.name },
-                onSelect = { viewModel.onSubtypeSelected(it.id) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
+            SectionLabel("耗材信息")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PickerField(
+                    label = "耗材品牌",
+                    options = state.dictionaries.brands,
+                    selectedText = state.selectedBrand?.name,
+                    optionText = { it.name },
+                    onSelect = { viewModel.onBrandSelected(it.id) },
+                    modifier = Modifier.weight(1f)
+                )
+                ColorField(
+                    spec = state.colorSpec,
+                    onClick = { showColorPicker = true },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PickerField(
+                    label = "耗材种类",
+                    options = state.dictionaries.types,
+                    selectedText = state.selectedType?.name,
+                    optionText = { it.name },
+                    onSelect = { viewModel.onTypeSelected(it.id) },
+                    modifier = Modifier.weight(1f)
+                )
+                PickerField(
+                    label = "耗材子项",
+                    options = state.dictionaries.subtypes,
+                    selectedText = state.selectedSubtype?.name,
+                    optionText = { it.name },
+                    onSelect = { viewModel.onSubtypeSelected(it.id) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
 
-        SectionLabel("数量与价格")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PickerField(
-                label = "单卷重量",
-                options = state.dictionaries.weights,
-                selectedText = state.selectedWeight?.let {
-                    "${Formatters.gramsToKg(it.grams)} kg"
-                },
-                optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
-                onSelect = { viewModel.onWeightSelected(it.id) },
-                // 与同为数字的「卷数」保持一致，重量文字居中显示
-                centerValue = true,
-                modifier = Modifier.weight(1f)
-            )
-            RollsField(
-                value = state.rollsInput,
-                rolls = state.effectiveRolls,
-                isError = state.rollsError != null,
-                onValueChange = viewModel::onRollsChange,
-                onDecrease = { viewModel.onRollsStep(-1) },
-                onIncrease = { viewModel.onRollsStep(1) },
-                modifier = Modifier.weight(1f)
-            )
+            SectionLabel("数量与价格")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PickerField(
+                    label = "单卷重量",
+                    options = state.dictionaries.weights,
+                    selectedText = state.selectedWeight?.let {
+                        "${Formatters.gramsToKg(it.grams)} kg"
+                    },
+                    optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
+                    onSelect = { viewModel.onWeightSelected(it.id) },
+                    // 与同为数字的「卷数」保持一致，重量文字居中显示
+                    centerValue = true,
+                    modifier = Modifier.weight(1f)
+                )
+                RollsField(
+                    value = state.rollsInput,
+                    rolls = state.effectiveRolls,
+                    isError = state.rollsError != null,
+                    onValueChange = viewModel::onRollsChange,
+                    onDecrease = { viewModel.onRollsStep(-1) },
+                    onIncrease = { viewModel.onRollsStep(1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PriceField(
+                    label = "单卷价",
+                    value = state.unitPriceInput,
+                    isError = state.unitPriceError,
+                    onValueChange = viewModel::onUnitPriceChange,
+                    modifier = Modifier.weight(1f)
+                )
+                PriceField(
+                    label = "总价",
+                    value = state.totalPriceInput,
+                    isError = state.totalPriceError,
+                    onValueChange = viewModel::onTotalPriceChange,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val count = state.spoolAssignments.count { it != SpoolAssignment.None }
+                SpoolPickerField(
+                    value = if (count == 0) "无料盘" else "已选 $count 个",
+                    onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
+                        { showSpoolPicker = true }
+                    } else null,
+                    modifier = Modifier.weight(1f),
+                    label = "选择料盘"
+                )
+                OutlinedTextField(
+                    value = state.note,
+                    onValueChange = viewModel::onNoteChange,
+                    label = { Text("备注") },
+                    placeholder = { Text("可选") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PriceField(
-                label = "单卷价",
-                value = state.unitPriceInput,
-                isError = state.unitPriceError,
-                onValueChange = viewModel::onUnitPriceChange,
-                modifier = Modifier.weight(1f)
-            )
-            PriceField(
-                label = "总价",
-                value = state.totalPriceInput,
-                isError = state.totalPriceError,
-                onValueChange = viewModel::onTotalPriceChange,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = state.note,
-            onValueChange = viewModel::onNoteChange,
-            label = { Text("备注") },
-            placeholder = { Text("可选") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(Modifier.weight(1f))
 
         InboundSummaryBar(
             rolls = state.effectiveRolls,
             totalWeightGrams = state.totalWeightGrams,
             totalPriceCents = state.totalPriceCents,
             onConfirm = viewModel::requestConfirm
+        )
+    }
+
+    if (showSpoolPicker) {
+        BatchSpoolDialog(
+            initial = state.spoolAssignments,
+            types = state.spoolTypes,
+            available = state.spools,
+            onDismiss = { showSpoolPicker = false },
+            onConfirm = {
+                viewModel.onSpoolAssignmentsChange(it)
+                showSpoolPicker = false
+            }
         )
     }
 
@@ -241,6 +273,7 @@ fun InboundScreen(
                     }
                     ConfirmRow("单卷重量", Formatters.gramsToKgWithUnit(payload.unitWeightGrams))
                     ConfirmRow("卷数", "${payload.rolls} 卷")
+                    ConfirmRow("料盘", spoolAssignmentSummary(payload.spoolAssignments))
                     ConfirmRow(
                         "总重量",
                         Formatters.gramsToKgWithUnit(payload.unitWeightGrams * payload.rolls)

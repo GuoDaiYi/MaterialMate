@@ -9,7 +9,9 @@ import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.repository.DictionaryRepository
+import com.materialmate.app.data.repository.SpoolRepository
 import com.materialmate.app.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,11 +27,13 @@ data class SettingsUiState(
     val types: List<MaterialTypeEntity> = emptyList(),
     val subtypes: List<MaterialSubtypeEntity> = emptyList(),
     val colors: List<ColorLabelEntity> = emptyList(),
+    val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val message: String? = null
 )
 
 class SettingsViewModel(
-    private val dictionaryRepository: DictionaryRepository
+    private val dictionaryRepository: DictionaryRepository,
+    private val spoolRepository: SpoolRepository
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -38,9 +42,10 @@ class SettingsViewModel(
         dictionaryRepository.brands,
         dictionaryRepository.types,
         dictionaryRepository.subtypes,
-        dictionaryRepository.colors
-    ) { brands, types, subtypes, colors ->
-        SettingsUiState(brands, types, subtypes, colors)
+        dictionaryRepository.colors,
+        spoolRepository.types
+    ) { brands, types, subtypes, colors, spoolTypes ->
+        SettingsUiState(brands, types, subtypes, colors, spoolTypes)
     }.catch { error ->
         postMessage("读取字典失败：${error.message ?: "数据库异常"}")
         emit(SettingsUiState())
@@ -56,6 +61,24 @@ class SettingsViewModel(
     suspend fun typeUsage(name: String): Int = dictionaryRepository.countByType(name)
     suspend fun subtypeUsage(name: String): Int = dictionaryRepository.countBySubtype(name)
     suspend fun colorUsage(name: String): Int = dictionaryRepository.countByColor(name)
+    suspend fun spoolTypeUsage(id: Long): Int = spoolRepository.countByType(id)
+
+    fun saveSpoolType(type: SpoolTypeEntity?, name: String, code: String, detachable: Boolean) {
+        viewModelScope.launch {
+            try {
+                spoolRepository.saveType(type?.id, name, code, detachable)
+                postMessage(if (type == null) "料盘种类已添加" else "料盘种类已更新")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                postMessage(error.message ?: "保存料盘种类失败")
+            }
+        }
+    }
+
+    fun deleteSpoolType(type: SpoolTypeEntity) = delete("料盘种类", type.name) {
+        spoolRepository.deleteType(type.id)
+    }
 
     fun addBrand(name: String, code: String) {
         viewModelScope.launch {
@@ -161,7 +184,7 @@ class SettingsViewModel(
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SettingsViewModel(container.dictionaryRepository)
+                SettingsViewModel(container.dictionaryRepository, container.spoolRepository)
             }
         }
     }

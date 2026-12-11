@@ -8,6 +8,7 @@ import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.TicketNumbers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.util.UUID
@@ -30,7 +31,8 @@ data class MaterialInfo(
 
 class InventoryRepository(
     private val inventoryDao: InventoryDao,
-    private val database: AppDatabase
+    private val database: AppDatabase,
+    private val spoolRepository: SpoolRepository
 ) {
 
     val items: Flow<List<InventoryItemEntity>> = inventoryDao.observeAll()
@@ -48,10 +50,14 @@ class InventoryRepository(
         rollCount: Int,
         totalPriceCents: Long,
         inboundDate: LocalDate,
-        note: String
-    ): Result<List<String>> = runCatching {
+        note: String,
+        spoolAssignments: List<SpoolAssignment> = List(rollCount.coerceIn(0, 99)) { SpoolAssignment.None }
+    ): Result<List<String>> = try {
         require(rollCount in 1..99) { "卷数需在 1–99 之间" }
         require(totalPriceCents in 0..(Int.MAX_VALUE.toLong() * rollCount)) { "价格超出范围" }
+        require(spoolAssignments.size == rollCount) { "料盘配置与卷数不一致" }
+        val existingSpools = spoolAssignments.filterIsInstance<SpoolAssignment.Existing>().map { it.spoolId }
+        require(existingSpools.size == existingSpools.toSet().size) { "同一个料盘不能绑定多卷耗材" }
 
         val datePrefix = TicketNumbers.datePrefix(inboundDate)
         val ticketPrefix = TicketNumbers.prefix(
@@ -61,7 +67,7 @@ class InventoryRepository(
             typeName = typeName,
             subtypeName = subtypeName
         )
-        database.withTransaction {
+        val tickets = database.withTransaction {
             val existing = inventoryDao.ticketNumbersWithPrefix(ticketPrefix)
             val firstSequence = TicketNumbers.nextSequence(existing, ticketPrefix)
             val timestamp = System.currentTimeMillis()
@@ -85,38 +91,65 @@ class InventoryRepository(
                     inboundDate = displayDate,
                     note = trimmedNote,
                     status = MaterialStatus.UNOPENED.storageValue,
-                    createdAt = timestamp + roll
+                    createdAt = timestamp + roll,
+                    spoolRegistered = true
                 )
             }
             inventoryDao.insertAll(newItems)
+            newItems.zip(spoolAssignments).forEach { (item, assignment) ->
+                spoolRepository.assignInbound(item, assignment)
+            }
             newItems.map { it.ticketNo }
         }
+        Result.success(tickets)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     suspend fun updateRoll(
         id: String,
         remainingGrams: Int,
         note: String,
-        status: MaterialStatus
-    ) {
-        inventoryDao.updateRoll(id, remainingGrams, note.trim(), status.storageValue)
+        spoolAssignment: SpoolAssignment? = null
+    ) = database.withTransaction {
+        val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
+        require(MaterialStatus.fromStorage(item.status) != MaterialStatus.LOOSE) { "请先恢复散盘" }
+        val remaining = remainingGrams.coerceIn(0, item.unitWeightGrams)
+        val status = statusFromWeight(item, remaining, item.unitWeightGrams)
+        spoolRepository.syncMaterialStatus(item, status, spoolAssignment)
+        inventoryDao.updateRoll(id, remaining, note.trim(), status.storageValue)
     }
 
     suspend fun updateStatus(
         id: String,
         status: MaterialStatus,
-        discardReason: String,
-        remainingGrams: Int
-    ) {
+        reason: String,
+        spoolAssignment: SpoolAssignment? = null
+    ) = database.withTransaction {
+        val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
+        if (status == MaterialStatus.LOOSE) {
+            spoolRepository.markLoose(item, reason)
+            return@withTransaction
+        }
+        require(status != MaterialStatus.DISCARDED || reason.isNotBlank()) { "请填写废弃理由" }
+        val remaining = when (status) {
+            MaterialStatus.UNOPENED -> item.unitWeightGrams
+            MaterialStatus.USED_UP, MaterialStatus.LOOSE -> 0
+            MaterialStatus.IN_USE, MaterialStatus.DISCARDED -> item.remainingGrams
+        }
+        spoolRepository.syncMaterialStatus(item, status, spoolAssignment)
         inventoryDao.updateStatus(
             id = id,
             status = status.storageValue,
-            discardReason = discardReason.trim(),
-            remainingGrams = remainingGrams
+            discardReason = if (status == MaterialStatus.DISCARDED) reason.trim() else "",
+            remainingGrams = remaining
         )
     }
 
-    suspend fun delete(id: String) {
+    suspend fun delete(id: String, expectedSpoolIds: Set<Long>, deleteSpools: Boolean) = database.withTransaction {
+        spoolRepository.prepareMaterialDeletion(listOf(id), expectedSpoolIds, deleteSpools)
         inventoryDao.deleteById(id)
     }
 
@@ -124,7 +157,12 @@ class InventoryRepository(
      * 编辑单卷耗材的全部信息。品牌 / 种类 / 子项 / 颜色 / 日期发生变化时，
      * 按新组合重新生成入库单号（同一前缀内继续递增），其余情况保留原单号。
      */
-    suspend fun updateMaterial(item: InventoryItemEntity, info: MaterialInfo): String = database.withTransaction {
+    suspend fun updateMaterial(
+        id: String,
+        info: MaterialInfo,
+        spoolAssignment: SpoolAssignment? = null
+    ): String = database.withTransaction {
+        val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
         val newDate = runCatching { LocalDate.parse(info.inboundDate.trim()) }
             .getOrElse { LocalDate.parse(item.inboundDate) }
         val inboundDate = newDate.toString()
@@ -152,13 +190,8 @@ class InventoryRepository(
 
         // 单卷重量改小后剩余量不能超过整卷；状态跟随克数保持不变的人工终态除外
         val remaining = item.remainingGrams.coerceIn(0, info.unitWeightGrams)
-        val status = when {
-            MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED ->
-                MaterialStatus.DISCARDED
-            remaining <= 0 -> MaterialStatus.USED_UP
-            remaining >= info.unitWeightGrams -> MaterialStatus.UNOPENED
-            else -> MaterialStatus.IN_USE
-        }
+        val status = statusFromWeight(item, remaining, info.unitWeightGrams)
+        spoolRepository.syncMaterialStatus(item, status, spoolAssignment)
 
         inventoryDao.updateMaterial(
             id = item.id,
@@ -184,12 +217,24 @@ class InventoryRepository(
         typeName: String,
         subtypeName: String,
         colorName: String,
-        unitWeightGrams: Int
-    ): Int = inventoryDao.deleteGroup(
-        brandName = brandName,
-        typeName = typeName,
-        subtypeName = subtypeName,
-        colorName = colorName,
-        unitWeightGrams = unitWeightGrams
-    )
+        unitWeightGrams: Int,
+        expectedRollCount: Int,
+        expectedSpoolIds: Set<Long>,
+        deleteSpools: Boolean
+    ): Int = database.withTransaction {
+        val ids = inventoryDao.groupIds(brandName, typeName, subtypeName, colorName, unitWeightGrams)
+        require(ids.size == expectedRollCount) { "分组卷数已变化，请重新确认删除" }
+        spoolRepository.prepareMaterialDeletion(ids, expectedSpoolIds, deleteSpools)
+        inventoryDao.deleteGroup(brandName, typeName, subtypeName, colorName, unitWeightGrams)
+    }
+
+    private fun statusFromWeight(item: InventoryItemEntity, remaining: Int, weight: Int): MaterialStatus {
+        val current = MaterialStatus.fromStorage(item.status)
+        return when {
+            current == MaterialStatus.DISCARDED || current == MaterialStatus.LOOSE -> current
+            remaining <= 0 -> MaterialStatus.USED_UP
+            remaining >= weight -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
+        }
+    }
 }
