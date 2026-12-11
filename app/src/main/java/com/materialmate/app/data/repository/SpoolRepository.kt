@@ -57,15 +57,19 @@ class SpoolRepository(private val database: AppDatabase) {
     }
 
     suspend fun bind(itemId: String, spoolId: Long) = database.withTransaction {
-        val item = requireNotNull(inventory.find(itemId)) { "该耗材已不存在" }
-        require(
-            item.remainingGrams > 0 &&
-                MaterialStatus.fromStorage(item.status) in listOf(MaterialStatus.UNOPENED, MaterialStatus.IN_USE)
-        ) { "只有尚有余量的耗材可以绑定料盘" }
-        require(dao.findByItem(itemId) == null) { "该耗材已有料盘" }
+        val item = requireBindableItem(itemId)
         attachAvailable(spoolId, itemId)
-        inventory.markSpoolRegistered(itemId)
+        inventory.markSpoolRegistered(item.id)
     }
+
+    // 登记一个新盘并直接绑定到耗材；盘号生成、绑定和标记放在同一事务内
+    suspend fun createAndBind(itemId: String, typeId: Long, detachable: Boolean): String =
+        database.withTransaction {
+            val item = requireBindableItem(itemId)
+            val number = createSpool(SpoolAssignment.New(typeId, detachable), item.id)
+            inventory.markSpoolRegistered(item.id)
+            number
+        }
 
     suspend fun release(spoolId: Long, expectedItemId: String?, target: MaterialStatus, reason: String) =
         database.withTransaction {
@@ -162,6 +166,16 @@ class SpoolRepository(private val database: AppDatabase) {
 
     private suspend fun requireSpool(id: Long) =
         requireNotNull(dao.findSpool(id)) { "该料盘已不存在" }
+
+    private suspend fun requireBindableItem(itemId: String): InventoryItemEntity {
+        val item = requireNotNull(inventory.find(itemId)) { "该耗材已不存在" }
+        require(
+            item.remainingGrams > 0 &&
+                MaterialStatus.fromStorage(item.status) in listOf(MaterialStatus.UNOPENED, MaterialStatus.IN_USE)
+        ) { "只有尚有余量的耗材可以绑定料盘" }
+        require(dao.findByItem(itemId) == null) { "该耗材已有料盘" }
+        return item
+    }
 
     private suspend fun createSpool(assignment: SpoolAssignment.New, itemId: String?): String {
         val type = requireNotNull(dao.findType(assignment.typeId)) { "选中的料盘种类已不存在" }

@@ -169,33 +169,6 @@ private fun AddSpoolDialog(
 }
 
 @Composable
-fun BindSpoolDialog(
-    ticketNo: String,
-    available: List<SpoolRecord>,
-    onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit
-) {
-    var selectedId by remember { mutableStateOf<Long?>(null) }
-    val selected = available.firstOrNull { it.spool.id == selectedId }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("绑定料盘") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(ticketNo)
-                AvailableSpoolPicker(available, selectedId) { selectedId = it }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { selected?.let { onConfirm(it.spool.id) } }, enabled = selected != null) {
-                Text("确认绑定")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
-    )
-}
-
-@Composable
 fun RequiredSpoolDialog(
     prompt: SpoolBindingPrompt,
     types: List<SpoolTypeEntity>,

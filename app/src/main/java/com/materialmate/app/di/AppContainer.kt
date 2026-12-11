@@ -19,5 +19,10 @@ class AppContainer(context: Context) {
         InventoryRepository(database.inventoryDao(), database, spoolRepository)
 
     val dictionaryRepository: DictionaryRepository =
-        DictionaryRepository(database.dictionaryDao(), database.inventoryDao(), database)
+        DictionaryRepository(
+            database.dictionaryDao(),
+            database.inventoryDao(),
+            database.spoolDao(),
+            database
+        )
 }

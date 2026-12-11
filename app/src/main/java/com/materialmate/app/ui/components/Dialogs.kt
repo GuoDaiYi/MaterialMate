@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -37,9 +38,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.OriginalSpoolType
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -91,16 +94,30 @@ fun BrandDialog(
     initialName: String = "",
     initialCode: String = "",
     codesInUse: Set<String> = emptySet(),
+    showOriginalSpoolOption: Boolean = false,
+    spoolTypes: List<SpoolTypeEntity> = emptyList(),
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String) -> Unit
+    onConfirm: (name: String, code: String, createOriginalSpool: Boolean) -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var code by remember(initialCode) { mutableStateOf(initialCode) }
+    var addOriginalSpool by remember { mutableStateOf(showOriginalSpoolOption) }
     val suggestedCode = BrandCodes.of(name)
     val codeTrimmed = code.trim()
     val codeMissing = codeTrimmed.isEmpty()
     val codeTaken = !codeMissing && codesInUse.any { it.equals(codeTrimmed, ignoreCase = true) }
     val isBlank = name.isBlank()
+    val originalSpoolName = OriginalSpoolType.defaultName(name)
+    val originalSpoolCode = codeTrimmed.uppercase()
+    val originalNameTaken = !isBlank && spoolTypes.any {
+        it.name.equals(originalSpoolName, ignoreCase = true)
+    }
+    val originalCodeTaken = originalSpoolCode.isNotEmpty() && spoolTypes.any {
+        it.code.equals(originalSpoolCode, ignoreCase = true)
+    }
+    val canCreateOriginalSpool = showOriginalSpoolOption &&
+        !isBlank && !codeMissing && !codeTaken && !originalNameTaken && !originalCodeTaken
+    val createOriginalSpool = canCreateOriginalSpool && addOriginalSpool
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -138,11 +155,56 @@ fun BrandDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (showOriginalSpoolOption) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = canCreateOriginalSpool) {
+                                addOriginalSpool = !addOriginalSpool
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = createOriginalSpool,
+                            onCheckedChange = { addOriginalSpool = it },
+                            enabled = canCreateOriginalSpool
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "同时新增${if (isBlank) "该品牌" else "「${originalSpoolName}」"}料盘种类",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = if (codeMissing) {
+                                    "名称取「品牌名原厂」，代号沿用品牌标识"
+                                } else {
+                                    "代号 $originalSpoolCode · 默认可拆，可在料盘种类中修改"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            when {
+                                originalNameTaken -> Text(
+                                    text = "已存在同名料盘种类，不会重复创建",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                originalCodeTaken -> Text(
+                                    text = "料盘种类代号「$originalSpoolCode」已被使用，无法同时创建",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(name.trim(), codeTrimmed) },
+                onClick = { onConfirm(name.trim(), codeTrimmed, createOriginalSpool) },
                 enabled = !isBlank && !codeMissing && !codeTaken
             ) {
                 Text("保存")

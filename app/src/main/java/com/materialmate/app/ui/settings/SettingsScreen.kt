@@ -217,10 +217,12 @@ fun SettingsScreen(
         BrandDialog(
             title = "新增耗材品牌",
             codesInUse = state.brands.map { it.code }.filter { it.isNotBlank() }.toSet(),
+            showOriginalSpoolOption = true,
+            spoolTypes = state.spoolTypes,
             onDismiss = { addingBrand = false },
-            onConfirm = { name, code ->
+            onConfirm = { name, code, createOriginalSpool ->
                 addingBrand = false
-                viewModel.addBrand(name, code)
+                viewModel.addBrand(name, code, createOriginalSpool)
             }
         )
     }
@@ -236,7 +238,7 @@ fun SettingsScreen(
                 .filter { it.isNotBlank() }
                 .toSet(),
             onDismiss = { editingBrand = null },
-            onConfirm = { name, code ->
+            onConfirm = { name, code, _ ->
                 editingBrand = null
                 viewModel.renameBrand(brand, name, code)
             }

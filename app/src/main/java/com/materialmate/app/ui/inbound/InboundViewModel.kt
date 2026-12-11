@@ -312,10 +312,6 @@ class InboundViewModel(
 
     fun dismissConfirm() = _state.update { if (it.isSaving) it else it.copy(confirmPayload = null) }
 
-    fun resetDraft() = _state.update {
-        if (it.isSaving) it else it.cleared()
-    }
-
     fun confirmInbound() {
         val payload = _state.value.confirmPayload ?: return
         if (_state.value.isSaving) return

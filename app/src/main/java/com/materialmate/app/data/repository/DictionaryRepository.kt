@@ -4,16 +4,20 @@ import androidx.room.withTransaction
 import com.materialmate.app.data.local.AppDatabase
 import com.materialmate.app.data.local.dao.DictionaryDao
 import com.materialmate.app.data.local.dao.InventoryDao
+import com.materialmate.app.data.local.dao.SpoolDao
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.domain.OriginalSpoolType
 import kotlinx.coroutines.flow.Flow
 
 class DictionaryRepository(
     private val dictionaryDao: DictionaryDao,
     private val inventoryDao: InventoryDao,
+    private val spoolDao: SpoolDao,
     private val database: AppDatabase
 ) {
 
@@ -28,18 +32,46 @@ class DictionaryRepository(
     suspend fun countBySubtype(name: String): Int = inventoryDao.countBySubtype(name)
     suspend fun countByColor(name: String): Int = inventoryDao.countByColor(name)
 
-    suspend fun addBrand(rawName: String, rawCode: String): Result<Unit> = runCatching {
+    suspend fun addBrand(rawName: String, rawCode: String): Result<Unit> =
+        saveBrand(rawName, rawCode, createOriginalSpool = false)
+
+    // 新增品牌时顺带登记该品牌的原厂料盘种类，两步写入放在同一事务里，避免只成功一半
+    suspend fun addBrandWithOriginalSpool(rawName: String, rawCode: String): Result<Unit> =
+        saveBrand(rawName, rawCode, createOriginalSpool = true)
+
+    private suspend fun saveBrand(
+        rawName: String,
+        rawCode: String,
+        createOriginalSpool: Boolean
+    ): Result<Unit> = runCatching {
         val name = validateName(rawName, "品牌")
         val code = normalizeBrandCode(rawCode)
         require(!dictionaryDao.brandExists(name)) { "品牌「$name」已存在" }
         require(!dictionaryDao.brandCodeExists(code)) { "品牌标识「$code」已被使用" }
-        dictionaryDao.insertBrand(
-            BrandEntity(
-                name = name,
-                code = code,
-                sortOrder = dictionaryDao.nextBrandSortOrder()
+        if (createOriginalSpool) {
+            val spoolName = OriginalSpoolType.defaultName(name)
+            val spoolCode = code.uppercase()
+            require(!spoolDao.typeNameExists(spoolName, 0)) { "料盘种类「$spoolName」已存在" }
+            require(!spoolDao.typeCodeExists(spoolCode, 0)) { "料盘种类代号「$spoolCode」已被使用" }
+        }
+        database.withTransaction {
+            dictionaryDao.insertBrand(
+                BrandEntity(
+                    name = name,
+                    code = code,
+                    sortOrder = dictionaryDao.nextBrandSortOrder()
+                )
             )
-        )
+            if (createOriginalSpool) {
+                spoolDao.insertType(
+                    SpoolTypeEntity(
+                        name = OriginalSpoolType.defaultName(name),
+                        code = code.uppercase(),
+                        detachableByDefault = true
+                    )
+                )
+            }
+        }
         Unit
     }
 

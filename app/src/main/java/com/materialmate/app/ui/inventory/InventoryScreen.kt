@@ -1,6 +1,7 @@
 package com.materialmate.app.ui.inventory
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -78,6 +78,7 @@ import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.OriginalSpoolType
 import com.materialmate.app.domain.PriceMath
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorPickerContent
@@ -125,6 +126,7 @@ fun InventoryScreen(
 @Composable
 private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
+    var detailsItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var adjustingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
@@ -172,7 +174,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "耗材单号 / 品牌 / 种类 / 颜色 / 料盘 / 备注",
+                            text = "品牌 / 颜色 / 短号 / 全单号 / 料盘 / 备注",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -231,10 +233,8 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                         RollCard(
                             item = item,
                             spool = spool,
-                            onAdjust = { if (loose) restoringItem = it else adjustingItem = it },
-                            onEditInfo = { editingItem = it },
+                            onOpenDetails = { detailsItem = it },
                             onChangeStatus = { statusItem = it },
-                            onDelete = { deletingItem = it },
                             onSpool = when {
                                 spool != null -> { { openSpoolId = spool.spool.id } }
                                 canBindSpool(item) -> { { bindingItem = item } }
@@ -257,13 +257,53 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
         )
     }
     bindingItem?.let { item ->
-        BindSpoolDialog(
-            ticketNo = item.ticketNo,
+        val brand = state.dictionaries.brands.firstOrNull { it.name == item.brandName }
+        BindSpoolSheet(
+            item = item,
+            types = state.spoolTypes,
             available = state.spools.filter { it.isAvailable },
+            defaultNewType = brand?.let { OriginalSpoolType.find(it, state.spoolTypes) },
             onDismiss = { bindingItem = null },
-            onConfirm = {
+            onBindExisting = {
                 viewModel.bindSpool(item, it)
                 bindingItem = null
+            },
+            onBindNew = { typeId, detachable ->
+                viewModel.bindNewSpool(item, typeId, detachable)
+                bindingItem = null
+            }
+        )
+    }
+    detailsItem?.let { item ->
+        val spool = state.spoolByItemId[item.id]
+        RollDetailsSheet(
+            item = item,
+            spool = spool,
+            onDismiss = { detailsItem = null },
+            onAdjust = {
+                detailsItem = null
+                if (MaterialStatus.fromStorage(it.status) == MaterialStatus.LOOSE) {
+                    restoringItem = it
+                } else {
+                    adjustingItem = it
+                }
+            },
+            onEditInfo = {
+                detailsItem = null
+                editingItem = it
+            },
+            onChangeStatus = {
+                detailsItem = null
+                statusItem = it
+            },
+            onDelete = {
+                detailsItem = null
+                deletingItem = it
+            },
+            onSpool = when {
+                spool != null -> { { openSpoolId = spool.spool.id } }
+                canBindSpool(item) -> { { bindingItem = item } }
+                else -> null
             }
         )
     }
@@ -428,7 +468,7 @@ private fun StatCard(
     }
 }
 
-private val InventoryItemEntity.typeLabel: String
+internal val InventoryItemEntity.typeLabel: String
     get() = if (subtypeName.isBlank()) typeName else "$typeName-$subtypeName"
 
 @Composable
@@ -562,18 +602,18 @@ private fun ExpandToggleChip(expanded: Boolean) {
 private fun RollCard(
     item: InventoryItemEntity,
     spool: SpoolRecord?,
-    onAdjust: (InventoryItemEntity) -> Unit,
-    onEditInfo: (InventoryItemEntity) -> Unit,
+    onOpenDetails: (InventoryItemEntity) -> Unit,
     onChangeStatus: (InventoryItemEntity) -> Unit,
-    onDelete: (InventoryItemEntity) -> Unit,
     onSpool: (() -> Unit)?
 ) {
+    val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
+    val status = MaterialStatus.fromStorage(item.status)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            // 点击整张单卷卡即可打开剩余量调整窗口
-            .clickable { onAdjust(item) },
+            // 点击整张单卷卡打开详情：完整单号与各项维护操作都在抽屉里
+            .clickable { onOpenDetails(item) },
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(
@@ -581,21 +621,73 @@ private fun RollCard(
             color = MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            RollRow(
-                item = item,
-                onAdjust = onAdjust,
-                onEditInfo = onEditInfo,
-                onChangeStatus = onChangeStatus,
-                onDelete = onDelete
-            )
-            val spoolText = materialSpoolText(item, spool)
-            if (onSpool != null) {
-                TextButton(onClick = onSpool) {
-                    Text(if (spool == null) "$spoolText · 绑定料盘" else "料盘：$spoolText · ${spool.statusLabel}")
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                Text(
+                    text = shortRollNumber(item.ticketNo),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusChip(status = status, onClick = { onChangeStatus(item) })
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = shortInboundDate(item.inboundDate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            } else {
-                Text(spoolText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(percent / 100f)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "剩余 ${item.remainingGrams} g / ${item.unitWeightGrams} g · $percent%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    SpoolChip(item = item, spool = spool, onClick = onSpool)
+                }
+                if (status == MaterialStatus.DISCARDED && item.discardReason.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "废弃原因：${item.discardReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -614,106 +706,7 @@ private fun canBindSpool(item: InventoryItemEntity): Boolean =
     }
 
 @Composable
-private fun RollRow(
-    item: InventoryItemEntity,
-    onAdjust: (InventoryItemEntity) -> Unit,
-    onEditInfo: (InventoryItemEntity) -> Unit,
-    onChangeStatus: (InventoryItemEntity) -> Unit,
-    onDelete: (InventoryItemEntity) -> Unit
-) {
-    val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
-    val status = MaterialStatus.fromStorage(item.status)
-    val colorSpec = remember(item.id, item.colorName, item.colorHexes, item.colorHex) {
-        ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
-    }
-
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = item.ticketNo,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            StatusChip(
-                status = status,
-                onClick = { onChangeStatus(item) }
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${Formatters.centsToYuanWithSymbol(item.unitPriceCents)}/卷",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = "单卷 ${Formatters.gramsToKg(item.unitWeightGrams)} kg",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Text(
-                text = "入库 ${item.inboundDate}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SpoolGauge(
-                hexes = colorSpec.hexes,
-                percent = percent,
-                size = 40.dp,
-                // 每卷单独打散圈层次序：同一组颜色，不同卷看起来顺序不同
-                paintSeed = item.id.hashCode()
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "剩余 ${item.remainingGrams} g · $percent%",
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.note.ifBlank { "无备注" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (status == MaterialStatus.DISCARDED && item.discardReason.isNotBlank()) {
-                    Text(
-                        text = "废弃原因：${item.discardReason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            IconButton(onClick = { onEditInfo(item) }) {
-                Icon(Icons.Outlined.Tune, contentDescription = "编辑耗材信息")
-            }
-            IconButton(onClick = { onDelete(item) }) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusChip(
+internal fun StatusChip(
     status: MaterialStatus,
     onClick: () -> Unit
 ) {

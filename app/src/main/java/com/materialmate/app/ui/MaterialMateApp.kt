@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.ui.consume.ConsumeScreen
 import com.materialmate.app.ui.inbound.InboundScreen
 import com.materialmate.app.ui.inbound.InboundViewModel
 import com.materialmate.app.ui.inventory.InventoryScreen
@@ -45,6 +47,7 @@ private enum class AppDestination(
     val icon: ImageVector
 ) {
     Inbound("入库", "登记入库", Icons.Outlined.AddCircleOutline),
+    Consume("消耗", "登记消耗", Icons.Outlined.WaterDrop),
     Inventory("库存", "库存管理", Icons.Outlined.Inventory2),
     Stats("数据", "数据统计", Icons.Outlined.BarChart),
     Settings("设置", "设置", Icons.Outlined.Settings)
@@ -87,7 +90,7 @@ fun MaterialMateApp(
                         selected = destination == currentScreen,
                         onClick = {
                             if (destination != currentScreen) {
-                                if (currentScreen == AppDestination.Inbound) inboundViewModel.resetDraft()
+                                // 未提交的入库草稿在切换标签后保留，只有入库成功时才由 ViewModel 重置
                                 currentScreen = destination
                             }
                         },
@@ -103,6 +106,7 @@ fun MaterialMateApp(
             pageState.SaveableStateProvider(currentScreen.name) {
                 when (currentScreen) {
                     AppDestination.Inbound -> InboundScreen(inboundViewModel, snackbarHostState)
+                    AppDestination.Consume -> ConsumeScreen(container, snackbarHostState)
                     AppDestination.Inventory -> InventoryScreen(container, snackbarHostState)
                     AppDestination.Stats -> StatsScreen(container, snackbarHostState)
                     AppDestination.Settings -> SettingsScreen(container, snackbarHostState)

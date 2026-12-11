@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.OriginalSpoolType
 import com.materialmate.app.ui.components.ColorPickerSheet
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
@@ -73,6 +76,24 @@ fun InboundScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showColorPicker by remember { mutableStateOf(false) }
     var showSpoolPicker by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val defaultNewSpoolType = state.selectedBrand?.let { brand ->
+        OriginalSpoolType.find(brand, state.spoolTypes)
+    }
+    val closeSpoolPicker: () -> Unit = {
+        showSpoolPicker = false
+        // 退出配置料盘后部分设备会把焦点还给备注框并重新唤起键盘，这里主动清理焦点并收起键盘
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(showSpoolPicker) {
+        if (!showSpoolPicker) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -195,7 +216,11 @@ fun InboundScreen(
                 SpoolPickerField(
                     value = if (count == 0) "无料盘" else "已选 $count 个",
                     onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
-                        { showSpoolPicker = true }
+                        {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            showSpoolPicker = true
+                        }
                     } else null,
                     modifier = Modifier.weight(1f),
                     label = "选择料盘"
@@ -224,10 +249,11 @@ fun InboundScreen(
             initial = state.spoolAssignments,
             types = state.spoolTypes,
             available = state.spools,
-            onDismiss = { showSpoolPicker = false },
+            defaultNewType = defaultNewSpoolType,
+            onDismiss = closeSpoolPicker,
             onConfirm = {
                 viewModel.onSpoolAssignmentsChange(it)
-                showSpoolPicker = false
+                closeSpoolPicker()
             }
         )
     }

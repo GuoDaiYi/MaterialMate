@@ -254,6 +254,11 @@ class InventoryViewModel(
         "已为 ${item.ticketNo} 绑定料盘"
     }
 
+    fun bindNewSpool(item: InventoryItemEntity, typeId: Long, detachable: Boolean) = write {
+        val number = spoolRepository.createAndBind(item.id, typeId, detachable)
+        "已为 ${item.ticketNo} 登记并绑定料盘 $number"
+    }
+
     fun releaseSpool(record: SpoolRecord, target: MaterialStatus, reason: String) = write {
         spoolRepository.release(record.spool.id, record.spool.itemId, target, reason)
         "料盘 ${record.number} 已退绑"
@@ -336,18 +341,19 @@ class InventoryViewModel(
         text: String,
         spoolByItem: Map<String, SpoolRecord>
     ): List<InventoryGroup> {
-        if (text.isEmpty()) return groups
+        val term = text.removePrefix("#")
+        if (term.isEmpty()) return groups
         return groups.mapNotNull { group ->
-            if (group.brandName.contains(text, ignoreCase = true) ||
-                group.typeName.contains(text, ignoreCase = true) ||
-                group.subtypeName.contains(text, ignoreCase = true) ||
-                group.colorName.contains(text, ignoreCase = true)
+            if (group.brandName.contains(term, ignoreCase = true) ||
+                group.typeName.contains(term, ignoreCase = true) ||
+                group.subtypeName.contains(term, ignoreCase = true) ||
+                group.colorName.contains(term, ignoreCase = true)
             ) return@mapNotNull group
 
             val matches = group.items.filter {
-                it.ticketNo.contains(text, ignoreCase = true) || it.note.contains(text, ignoreCase = true) ||
+                it.ticketNo.contains(term, ignoreCase = true) || it.note.contains(term, ignoreCase = true) ||
                     spoolByItem[it.id]?.let { spool ->
-                        spool.displayName.contains(text, ignoreCase = true) || spool.typeCode.contains(text, ignoreCase = true)
+                        spool.displayName.contains(term, ignoreCase = true) || spool.typeCode.contains(term, ignoreCase = true)
                     } == true
             }
             if (matches.isEmpty()) null else group.copy(items = matches)

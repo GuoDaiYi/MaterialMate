@@ -18,12 +18,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
@@ -43,9 +45,11 @@ fun BatchSpoolDialog(
     initial: List<SpoolAssignment>,
     types: List<SpoolTypeEntity>,
     available: List<SpoolRecord>,
+    defaultNewType: SpoolTypeEntity? = null,
     onDismiss: () -> Unit,
     onConfirm: (List<SpoolAssignment>) -> Unit
 ) {
+    HideKeyboardOnDispose()
     var draft by remember(initial) { mutableStateOf(initial) }
     // null 表示列表；-1 表示把同一方案应用到全部卷。
     var editingIndex by remember { mutableStateOf<Int?>(null) }
@@ -59,6 +63,7 @@ fun BatchSpoolDialog(
             initial = draft.getOrElse(index) { SpoolAssignment.None },
             types = types,
             available = available.filterNot { it.spool.id in usedByOtherRolls },
+            defaultNewType = defaultNewType,
             allowExisting = index >= 0,
             onDismiss = { editingIndex = null },
             onConfirm = { assignment ->
@@ -119,10 +124,12 @@ private fun SpoolAssignmentDialog(
     initial: SpoolAssignment,
     types: List<SpoolTypeEntity>,
     available: List<SpoolRecord>,
+    defaultNewType: SpoolTypeEntity?,
     allowExisting: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (SpoolAssignment) -> Unit
 ) {
+    HideKeyboardOnDispose()
     var mode by remember {
         mutableStateOf(
             when (initial) {
@@ -132,7 +139,13 @@ private fun SpoolAssignmentDialog(
             }
         )
     }
-    var newSpool by remember { mutableStateOf(initial as? SpoolAssignment.New) }
+    // 新料盘默认选中当前品牌的原厂料盘种类；已经选过其它种类时保留用户的选择
+    val initialNew = (initial as? SpoolAssignment.New)
+        ?.takeIf { draft -> types.any { it.id == draft.typeId } }
+    val defaultNew = defaultNewType
+        ?.takeIf { type -> types.any { it.id == type.id } }
+        ?.let { SpoolAssignment.New(it.id, it.detachableByDefault) }
+    var newSpool by remember(initial, defaultNewType) { mutableStateOf(initialNew ?: defaultNew) }
     var existingId by remember { mutableStateOf((initial as? SpoolAssignment.Existing)?.spoolId) }
     val result = when (mode) {
         SpoolMode.NONE -> SpoolAssignment.None
@@ -168,6 +181,15 @@ private fun SpoolAssignmentDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("返回") } }
     )
+}
+
+// 退到上一层或关闭弹窗时收起键盘，避免搜索框销毁后输入法仍停留 / 重新弹出
+@Composable
+private fun HideKeyboardOnDispose() {
+    val keyboard = LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) {
+        onDispose { keyboard?.hide() }
+    }
 }
 
 internal fun spoolAssignmentSummary(assignments: List<SpoolAssignment>): String {

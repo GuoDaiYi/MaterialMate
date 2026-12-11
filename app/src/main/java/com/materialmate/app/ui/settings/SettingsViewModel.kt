@@ -80,10 +80,17 @@ class SettingsViewModel(
         spoolRepository.deleteType(type.id)
     }
 
-    fun addBrand(name: String, code: String) {
+    fun addBrand(name: String, code: String, createOriginalSpool: Boolean = false) {
         viewModelScope.launch {
-            dictionaryRepository.addBrand(name, code)
-                .onSuccess { postMessage("品牌已添加") }
+            val result = if (createOriginalSpool) {
+                dictionaryRepository.addBrandWithOriginalSpool(name, code)
+            } else {
+                dictionaryRepository.addBrand(name, code)
+            }
+            result
+                .onSuccess {
+                    postMessage(if (createOriginalSpool) "品牌与原厂料盘种类已添加" else "品牌已添加")
+                }
                 .onFailure { postMessage(it.message ?: "添加失败") }
         }
     }
