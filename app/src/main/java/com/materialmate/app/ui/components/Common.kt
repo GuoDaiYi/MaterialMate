@@ -226,8 +226,12 @@ fun SpoolGauge(
                     )
                 }
 
-                // 窗内六条同心筋条：每条单独一条 Path，才能按圈用不同颜色
-                val ribRadii = listOf(21.6f, 25.2f, 28.8f, 32.4f, 36.0f, 39.6f).map(::radius)
+                // 窗内六条同心筋条：每条单独一条 Path，才能按圈用不同颜色。
+                // 沿观察窗径向等距排布，内外各留约 0.8% 净距：最内 21.6%、步长 3.25%，
+                // 染色加粗后半宽 0.875%，最外一条外缘 38.725% 不会压到窗框内缘 39.545%。
+                val ribStart = 21.6f
+                val ribStep = 3.25f
+                val ribRadii = List(RIB_COUNT) { slot -> radius(ribStart + slot * ribStep) }
                 val ribPaths = ribRadii.map { r ->
                     val rect = Rect(center.x - r, center.y - r, center.x + r, center.y + r)
                     Path().apply {
