@@ -263,9 +263,11 @@ fun MultiLineChart(
     val allValues = series.flatMap { entry -> entry.values.filterNotNull() }
     val rawMin = (allValues.minOrNull() ?: 0.0).let { if (includeZero) minOf(0.0, it) else it }
     val rawMax = allValues.maxOrNull() ?: 0.0
+    val padding = if (rawMax > rawMin) (rawMax - rawMin) * 0.12 else 1.0
     val scale = niceScale(
-        min = if (rawMax > rawMin) rawMin - (rawMax - rawMin) * 0.12 else rawMin * 0.9,
-        max = if (rawMax > rawMin) rawMax + (rawMax - rawMin) * 0.12 else rawMax * 1.1 + 1.0,
+        // includeZero 的图表（库存走势）纵轴从 0 起，不能在 0 以下留出负刻度
+        min = if (includeZero) 0.0 else if (rawMax > rawMin) rawMin - padding else rawMin * 0.9,
+        max = if (rawMax > rawMin) rawMax + padding else rawMax * 1.1 + 1.0,
         targetTicks = 3
     )
     val ticks = scale.ticks()

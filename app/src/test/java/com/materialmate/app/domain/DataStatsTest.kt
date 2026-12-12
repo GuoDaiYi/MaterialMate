@@ -3,6 +3,7 @@ package com.materialmate.app.domain
 import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,7 +80,57 @@ class DataStatsTest {
         assertEquals(2, stats.priceSpecs.first().purchaseRolls)
         // 两卷都是 1 kg：均价 = (68 + 72) / 2 元/kg
         assertEquals(7000L, stats.priceSpecs.first().averageCentsPerKg)
-        assertEquals(1, stats.brandPrices.size)
+        // 同一月份的两笔采购在折线上合并为一个点
+        assertEquals(1, stats.priceSpecs.first().points.size)
+    }
+
+    @Test
+    fun autoWindowShrinksToDailyWhenHistoryIsShort() {
+        val roll = item("a", inboundDate = today.minusDays(9).toString())
+        val stats = StatsEngine.analyze(
+            items = listOf(roll),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        assertTrue(stats.bucketDaily)
+        assertEquals(10, stats.buckets.size)
+        assertEquals(today.minusDays(9), stats.buckets.first().start)
+        assertEquals(today, stats.buckets.last().end)
+    }
+
+    @Test
+    fun autoWindowGrowsToMonthlyWhenHistoryIsLong() {
+        val roll = item("a", inboundDate = today.minusDays(100).toString())
+        val stats = StatsEngine.analyze(
+            items = listOf(roll),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        assertFalse(stats.bucketDaily)
+        // 2026-09-02 起：9 / 10 / 11 / 12 月共 4 个桶
+        assertEquals(4, stats.buckets.size)
+        assertEquals(9, stats.buckets.first().start.monthValue)
+    }
+
+    @Test
+    fun priceLineOnlyUsesMonthsWithPurchaseRecords() {
+        val january = item("a", inboundDate = "2026-01-10", priceCents = 6400)
+        val march = item("b", inboundDate = "2026-03-10", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(january, march),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        val spec = stats.priceSpecs.first()
+        assertEquals(2, spec.points.size)
+        assertEquals("1 月", spec.points[0].monthLabel)
+        assertEquals("3 月", spec.points[1].monthLabel)
     }
 
     @Test
@@ -140,6 +191,9 @@ class DataStatsTest {
         )
         assertEquals(240L, stats.currentStockGrams)
         assertEquals(240L, stats.inventoryTrend.points.last().grams)
+        // 库存走势自动从最早入库月份（2026-11）画到当月（2026-12）
+        assertEquals(2, stats.inventoryTrend.points.size)
+        assertEquals("2026 年 11 月", stats.inventoryTrend.points.first().fullLabel)
         // 760 g / 30 天 ≈ 25.3 g/天，240 g 只够约 9 天
         assertEquals(9, stats.daysOfStock)
         assertEquals(1, stats.replenishments.size)

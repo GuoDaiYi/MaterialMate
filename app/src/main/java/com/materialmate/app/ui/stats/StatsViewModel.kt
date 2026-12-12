@@ -9,7 +9,6 @@ import com.materialmate.app.data.repository.ConsumptionRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.DataStats
-import com.materialmate.app.domain.SpecKey
 import com.materialmate.app.domain.StatsEngine
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.StatsTab
@@ -25,7 +24,7 @@ import java.time.LocalDate
 
 data class StatsUiState(
     val tab: StatsTab = StatsTab.CONSUMPTION,
-    val range: StatsRange = StatsRange.LAST_30_DAYS,
+    val range: StatsRange = StatsRange.AUTO,
     val category: String? = null,
     val stats: DataStats? = null,
     val message: String? = null
@@ -37,9 +36,8 @@ class StatsViewModel(
 ) : ViewModel() {
 
     private val tab = MutableStateFlow(StatsTab.CONSUMPTION)
-    private val range = MutableStateFlow(StatsRange.LAST_30_DAYS)
+    private val range = MutableStateFlow(StatsRange.AUTO)
     private val category = MutableStateFlow<String?>(null)
-    private val selectedSpec = MutableStateFlow<SpecKey?>(null)
     private val date = MutableStateFlow(LocalDate.now())
     private val message = MutableStateFlow<String?>(null)
 
@@ -62,16 +60,14 @@ class StatsViewModel(
     val state: StateFlow<StatsUiState> = combine(
         data,
         filters,
-        selectedSpec,
         date
-    ) { (items, logs), (currentTab, currentRange, currentCategory), spec, today ->
+    ) { (items, logs), (currentTab, currentRange, currentCategory), today ->
         val stats = StatsEngine.analyze(
             items = items,
             logs = logs,
             today = today,
             range = currentRange,
-            category = currentCategory,
-            selectedSpecKey = spec
+            category = currentCategory
         )
         StatsUiState(
             tab = currentTab,
@@ -103,11 +99,6 @@ class StatsViewModel(
     /** [name] 为 null 表示全部品类。 */
     fun onCategoryChange(name: String?) {
         category.value = name
-        selectedSpec.value = null
-    }
-
-    fun onSelectSpec(key: SpecKey) {
-        selectedSpec.value = key
     }
 
     fun consumeMessage() {

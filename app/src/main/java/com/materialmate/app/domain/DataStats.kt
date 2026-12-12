@@ -22,12 +22,16 @@ enum class StatsTab(val label: String) {
     INVENTORY("库存")
 }
 
-/** 数据页时间范围：7 天 / 30 天看日，3 个月 / 1 年看月。 */
+/**
+ * 数据页时间范围：默认「自动」，按记录数据的最早日期到今天自动决定窗口；
+ * 另保留 7 天 / 30 天 / 3 个月 / 1 年四个手动窗口。
+ */
 enum class StatsRange(
     val label: String,
     val days: Long? = null,
     val months: Int? = null
 ) {
+    AUTO("自动"),
     LAST_7_DAYS("7 天", days = 7),
     LAST_30_DAYS("30 天", days = 30),
     LAST_3_MONTHS("3 个月", months = 3),
@@ -35,7 +39,7 @@ enum class StatsRange(
 
     val isDaily: Boolean get() = days != null
 
-    /** 窗口天数，用于把「本期」折算成日均 / 年化。 */
+    /** 窗口天数，用于把「本期」折算成日均 / 年化。自动窗口由实际记录跨度决定。 */
     val windowDays: Long
         get() = days ?: (months ?: 1) * 30L
 }
@@ -86,12 +90,6 @@ data class SpecPrice(
     val hasChange: Boolean get() = points.size >= 2
 }
 
-data class BrandPrice(
-    val brandName: String,
-    val centsPerKg: Long,
-    val purchaseGrams: Long
-)
-
 data class UsageRank(
     val name: String,
     val grams: Long,
@@ -131,8 +129,10 @@ data class AgingStock(
 data class DataStats(
     val categories: List<String> = emptyList(),
     val category: String? = null,
-    val range: StatsRange = StatsRange.LAST_30_DAYS,
+    val range: StatsRange = StatsRange.AUTO,
     val buckets: List<DataBucket> = emptyList(),
+    /** 当前窗口是否按天分桶；自动模式在记录跨度较短时按天、较长时按月。 */
+    val bucketDaily: Boolean = false,
     val totalUsageGrams: Long = 0,
     val totalUsageCostCents: Long = 0,
     val totalPurchaseGrams: Long = 0,
@@ -152,8 +152,6 @@ data class DataStats(
     val rollsByStatus: Map<MaterialStatus, Int> = emptyMap(),
     val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
     val priceSpecs: List<SpecPrice> = emptyList(),
-    val selectedSpecIndex: Int = 0,
-    val brandPrices: List<BrandPrice> = emptyList(),
     val inventoryTrend: InventoryTrend = InventoryTrend(),
     val replenishments: List<ReplenishSuggestion> = emptyList(),
     val aging: AgingStock = AgingStock(),
@@ -162,10 +160,7 @@ data class DataStats(
     val estimateSharePercent: Int = 0,
     val ledgerStartLabel: String? = null,
     val hasData: Boolean = false
-) {
-    val selectedSpec: SpecPrice?
-        get() = priceSpecs.getOrNull(selectedSpecIndex)
-}
+)
 
 /**
  * 数据统计引擎。
@@ -181,9 +176,13 @@ object StatsEngine {
     private const val TARGET_COVER_DAYS = 45
     private const val RECENT_USAGE_DAYS = 30L
     private const val AGING_DAYS = 60L
-    private const val PRICE_TREND_MONTHS = 12
-    private const val INVENTORY_TREND_MONTHS = 12
     private const val FORECAST_MONTHS = 3
+
+    /** 自动窗口：跨度不超过该天数按天分桶，超过则按月分桶。 */
+    private const val AUTO_DAILY_MAX_DAYS = 45L
+
+    /** 自动按月窗口最多向前展开的月份数，避免异常入库日期把图表拉得过长。 */
+    private const val AUTO_MAX_MONTHS = 60
 
     fun categoryOptions(items: List<InventoryItemEntity>): List<String> =
         items.asSequence()
@@ -198,8 +197,7 @@ object StatsEngine {
         logs: List<ConsumptionLogEntity>,
         today: LocalDate,
         range: StatsRange,
-        category: String?,
-        selectedSpecKey: SpecKey? = null
+        category: String?
     ): DataStats {
         val categories = categoryOptions(items)
         val safeCategory = category?.takeIf { it in categories }
@@ -214,23 +212,23 @@ object StatsEngine {
         }
 
         val ledgerStart = ledgerStart(logs)
-        val window = buildBuckets(today, range).toMutableList()
-        val bucketIndexByDate = HashMap<LocalDate, Int>()
-        val bucketIndexByMonth = HashMap<YearMonth, Int>()
-        window.forEachIndexed { index, bucket ->
-            if (range.isDaily) {
-                bucketIndexByDate[bucket.start] = index
-            } else {
-                bucketIndexByMonth[YearMonth.from(bucket.start)] = index
-            }
-        }
-
         val categoryLogs = if (safeCategory == null) {
             logs
         } else {
             logs.filter { it.typeName == safeCategory }
         }
         val logsByItem = categoryLogs.groupBy { it.itemId }
+        val statsWindow = resolveWindow(range, scoped, categoryLogs, today)
+        val window = statsWindow.buckets.toMutableList()
+        val bucketIndexByDate = HashMap<LocalDate, Int>()
+        val bucketIndexByMonth = HashMap<YearMonth, Int>()
+        window.forEachIndexed { index, bucket ->
+            if (statsWindow.daily) {
+                bucketIndexByDate[bucket.start] = index
+            } else {
+                bucketIndexByMonth[YearMonth.from(bucket.start)] = index
+            }
+        }
 
         // ── 采购：完全按入库记录归桶，不做估算 ─────────────────────────
         var totalPurchaseGrams = 0L
@@ -239,7 +237,7 @@ object StatsEngine {
         scoped.forEach { item ->
             val date = parseDate(item.inboundDate) ?: today
             if (date < window.first().start || date > today) return@forEach
-            val index = if (range.isDaily) {
+            val index = if (statsWindow.daily) {
                 bucketIndexByDate[date]
             } else {
                 bucketIndexByMonth[YearMonth.from(date)]
@@ -266,7 +264,7 @@ object StatsEngine {
             if (date < window.first().start || date > today) return@forEach
             val grams = usageGrams(log) ?: return@forEach
             val cost = grams.toDouble() * log.unitPriceCents / log.unitWeightGrams.coerceAtLeast(1)
-            val index = if (range.isDaily) {
+            val index = if (statsWindow.daily) {
                 bucketIndexByDate[date]
             } else {
                 bucketIndexByMonth[YearMonth.from(date)]
@@ -346,30 +344,9 @@ object StatsEngine {
             .groupBy {
                 SpecKey(it.brandName, it.typeName, it.subtypeName, it.unitWeightGrams)
             }
-        val twelveMonthsStart = YearMonth.from(today).minusMonths((PRICE_TREND_MONTHS - 1).toLong()).atDay(1)
         val specPrices = specGroups.map { (key, group) ->
-            buildSpecPrice(key, group, scoped, twelveMonthsStart, today)
+            buildSpecPrice(key, group, scoped)
         }.sortedByDescending { it.purchaseAmountCents }
-
-        val selectedKey = selectedSpecKey?.takeIf { key -> specPrices.any { it.key == key } }
-        val selectedIndex = selectedKey?.let { key -> specPrices.indexOfFirst { it.key == key } }
-            ?.takeIf { it >= 0 } ?: 0
-
-        // ── 品牌均价（同一品类下横向比价）──────────────────────────────
-        val brandPrices = specGroups
-            .flatMap { it.value }
-            .groupBy { it.brandName }
-            .map { (brand, group) ->
-                val grams = group.sumOf { it.unitWeightGrams.toLong() }
-                val amount = group.sumOf { it.unitPriceCents.toLong() }
-                BrandPrice(
-                    brandName = brand,
-                    centsPerKg = if (grams > 0) amount * 1000 / grams else 0,
-                    purchaseGrams = grams
-                )
-            }
-            .sortedByDescending { it.purchaseGrams }
-            .take(6)
 
         // ── 库存结构 / 损耗 / 库龄 ─────────────────────────────────────
         val rollsByStatus = HashMap<MaterialStatus, Int>()
@@ -434,6 +411,7 @@ object StatsEngine {
             category = safeCategory,
             range = range,
             buckets = window,
+            bucketDaily = statsWindow.daily,
             totalUsageGrams = totalUsageGrams.roundToLong(),
             totalUsageCostCents = totalUsageCost.roundToLong(),
             totalPurchaseGrams = totalPurchaseGrams,
@@ -444,7 +422,7 @@ object StatsEngine {
             } else {
                 0
             },
-            avgDailyUsageGrams = if (range.windowDays > 0) totalUsageGrams / range.windowDays else 0.0,
+            avgDailyUsageGrams = if (statsWindow.days > 0) totalUsageGrams / statsWindow.days else 0.0,
             currentStockGrams = currentStockGrams,
             currentStockValueCents = currentStockValue,
             currentRolls = stockItems.size,
@@ -466,8 +444,6 @@ object StatsEngine {
             rollsByStatus = rollsByStatus,
             gramsByStatus = gramsByStatus,
             priceSpecs = specPrices,
-            selectedSpecIndex = selectedIndex,
-            brandPrices = brandPrices,
             inventoryTrend = inventoryTrend,
             replenishments = replenishments,
             aging = aging,
@@ -535,37 +511,125 @@ object StatsEngine {
         }
     }
 
+    private data class StatsWindow(
+        val buckets: List<DataBucket>,
+        val daily: Boolean,
+        val days: Long
+    )
+
+    /**
+     * 解析统计窗口。
+     *
+     * 自动模式（默认）以「当前品类最早一条入库 / 流水记录」为起点：
+     * - 跨度 ≤ 45 天：按天分桶，记录少时窗口自然收窄；
+     * - 跨度 > 45 天：按月分桶，记录多时窗口自然拉长（最多 60 个月）。
+     */
+    private fun resolveWindow(
+        range: StatsRange,
+        items: List<InventoryItemEntity>,
+        logs: List<ConsumptionLogEntity>,
+        today: LocalDate
+    ): StatsWindow {
+        if (range != StatsRange.AUTO) {
+            return StatsWindow(
+                buckets = buildBuckets(today, range),
+                daily = range.isDaily,
+                days = range.windowDays
+            )
+        }
+        val earliest = earliestRecordDate(items, logs, today)
+        val start = earliest ?: today.minusDays(29)
+        val spanDays = daysInclusive(start, today).coerceAtLeast(1)
+        return if (spanDays <= AUTO_DAILY_MAX_DAYS) {
+            StatsWindow(
+                buckets = buildDailyBuckets(start, today),
+                daily = true,
+                days = spanDays
+            )
+        } else {
+            StatsWindow(
+                buckets = buildMonthlyBuckets(start, today),
+                daily = false,
+                days = spanDays
+            )
+        }
+    }
+
+    private fun earliestRecordDate(
+        items: List<InventoryItemEntity>,
+        logs: List<ConsumptionLogEntity>,
+        today: LocalDate
+    ): LocalDate? {
+        var earliest: LocalDate? = null
+        items.forEach { item ->
+            val date = parseDate(item.inboundDate) ?: return@forEach
+            if (date.isAfter(today)) return@forEach
+            if (earliest == null || date.isBefore(earliest)) earliest = date
+        }
+        logs.forEach { log ->
+            val date = epochDate(log.occurredAt)
+            if (date.isAfter(today)) return@forEach
+            if (earliest == null || date.isBefore(earliest)) earliest = date
+        }
+        return earliest
+    }
+
     private fun buildBuckets(today: LocalDate, range: StatsRange): List<DataBucket> {
         val crossYear = today.minusMonths(11).year != today.year
         return if (range.isDaily) {
             val days = range.days ?: 7
             (0 until days.toInt()).map { offset ->
                 val date = today.minusDays((days - 1 - offset))
-                DataBucket(
-                    label = "${date.monthValue}/${date.dayOfMonth}",
-                    fullLabel = "${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",
-                    start = date,
-                    end = date
-                )
+                dailyBucket(date)
             }
         } else {
             val months = range.months ?: 12
             val currentMonth = YearMonth.from(today)
             (0 until months).map { offset ->
                 val month = currentMonth.minusMonths((months - 1 - offset).toLong())
-                val start = month.atDay(1)
-                DataBucket(
-                    label = if (crossYear) {
-                        "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
-                    } else {
-                        "${month.monthValue} 月"
-                    },
-                    fullLabel = "${month.year} 年 ${month.monthValue} 月",
-                    start = start,
-                    end = minOf(month.atEndOfMonth(), today)
-                )
+                monthBucket(month, today, crossYear)
             }
         }
+    }
+
+    private fun buildDailyBuckets(start: LocalDate, end: LocalDate): List<DataBucket> {
+        val days = daysInclusive(start, end).toInt().coerceAtLeast(1)
+        return (0 until days).map { offset -> dailyBucket(start.plusDays(offset.toLong())) }
+    }
+
+    private fun buildMonthlyBuckets(start: LocalDate, end: LocalDate): List<DataBucket> {
+        val firstMonth = YearMonth.from(start)
+        val lastMonth = YearMonth.from(end)
+        val totalMonths = (ChronoUnit.MONTHS.between(firstMonth, lastMonth).toInt() + 1)
+            .coerceAtLeast(1)
+        val visibleMonths = totalMonths.coerceAtMost(AUTO_MAX_MONTHS)
+        val visibleFirst = lastMonth.minusMonths((visibleMonths - 1).toLong())
+        val crossYear = visibleFirst.year != lastMonth.year
+        return (0 until visibleMonths).map { offset ->
+            val month = visibleFirst.plusMonths(offset.toLong())
+            monthBucket(month, end, crossYear)
+        }
+    }
+
+    private fun dailyBucket(date: LocalDate): DataBucket = DataBucket(
+        label = "${date.monthValue}/${date.dayOfMonth}",
+        fullLabel = "${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",
+        start = date,
+        end = date
+    )
+
+    private fun monthBucket(month: YearMonth, end: LocalDate, crossYear: Boolean): DataBucket {
+        val start = month.atDay(1)
+        return DataBucket(
+            label = if (crossYear) {
+                "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+            } else {
+                "${month.monthValue} 月"
+            },
+            fullLabel = "${month.year} 年 ${month.monthValue} 月",
+            start = start,
+            end = minOf(month.atEndOfMonth(), end)
+        )
     }
 
     /**
@@ -698,8 +762,17 @@ object StatsEngine {
         dailyUsage: Double
     ): InventoryTrend {
         val currentMonth = YearMonth.from(today)
-        val months = (0 until INVENTORY_TREND_MONTHS)
-            .map { offset -> currentMonth.minusMonths((INVENTORY_TREND_MONTHS - 1 - offset).toLong()) }
+        // 库存走势同样按记录自动伸缩：从最早入库月份画到当月，最多 60 个月。
+        val earliestMonth = items.asSequence()
+            .mapNotNull { parseDate(it.inboundDate) }
+            .filter { !it.isAfter(today) }
+            .minOrNull()
+            ?.let(YearMonth::from)
+            ?: currentMonth
+        val monthCount = (ChronoUnit.MONTHS.between(earliestMonth, currentMonth).toInt() + 1)
+            .coerceIn(1, AUTO_MAX_MONTHS)
+        val months = (0 until monthCount)
+            .map { offset -> currentMonth.minusMonths((monthCount - 1 - offset).toLong()) }
         val crossYear = months.first().year != months.last().year
         val anchorDate = ledgerStart?.minusDays(1)
         val startStock = if (ledgerStart == null) {
@@ -849,33 +922,43 @@ object StatsEngine {
     private fun buildSpecPrice(
         key: SpecKey,
         group: List<InventoryItemEntity>,
-        allItems: List<InventoryItemEntity>,
-        twelveMonthsStart: LocalDate,
-        today: LocalDate
+        allItems: List<InventoryItemEntity>
     ): SpecPrice {
         val totalGrams = group.sumOf { it.unitWeightGrams.toLong() }
         val totalAmount = group.sumOf { it.unitPriceCents.toLong() }
         val sorted = group.sortedWith(
-            compareBy<InventoryItemEntity> { parseDate(it.inboundDate) ?: today }
+            compareBy<InventoryItemEntity> { parseDate(it.inboundDate) ?: LocalDate.MIN }
                 .thenBy { it.createdAt }
         )
         val first = sorted.first().unitPriceCents
         val latest = sorted.last().unitPriceCents
-        val points = (0 until PRICE_TREND_MONTHS).mapNotNull { offset ->
-            val month = YearMonth.from(today).minusMonths((PRICE_TREND_MONTHS - 1 - offset).toLong())
-            val monthItems = allItems.filter { item ->
+
+        // 折线只画该规格实际发生采购的月份：记录少时自动收窄，记录多时自动拉长。
+        val itemsByMonth = allItems.asSequence()
+            .filter { item ->
                 item.brandName == key.brandName &&
                     item.typeName == key.typeName &&
                     item.subtypeName == key.subtypeName &&
-                    item.unitWeightGrams == key.unitWeightGrams &&
-                    parseDate(item.inboundDate)?.let { YearMonth.from(it) == month } == true
+                    item.unitWeightGrams == key.unitWeightGrams
             }
+            .mapNotNull { item ->
+                val date = parseDate(item.inboundDate) ?: return@mapNotNull null
+                YearMonth.from(date) to item
+            }
+            .groupBy({ it.first }, { it.second })
+            .toSortedMap()
+        val crossYear = itemsByMonth.isNotEmpty() &&
+            itemsByMonth.keys.first().year != itemsByMonth.keys.last().year
+        val points = itemsByMonth.map { (month, monthItems) ->
             val grams = monthItems.sumOf { it.unitWeightGrams.toLong() }
-            if (grams <= 0) return@mapNotNull null
             val amount = monthItems.sumOf { it.unitPriceCents.toLong() }
             PricePoint(
-                monthLabel = "${month.monthValue} 月",
-                centsPerKg = amount * 1000 / grams
+                monthLabel = if (crossYear) {
+                    "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+                } else {
+                    "${month.monthValue} 月"
+                },
+                centsPerKg = if (grams > 0) amount * 1000 / grams else 0L
             )
         }
         return SpecPrice(

@@ -2,15 +2,16 @@ package com.materialmate.app.ui.stats
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,11 +51,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -63,7 +67,6 @@ import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.InventoryPoint
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.ReplenishSuggestion
-import com.materialmate.app.domain.SpecKey
 import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.StatsTab
@@ -127,7 +130,7 @@ fun StatsScreen(
             ) {
                 when (state.tab) {
                     StatsTab.CONSUMPTION -> consumptionItems(stats, palette, viewModel)
-                    StatsTab.PURCHASE -> purchaseItems(stats, palette, viewModel)
+                    StatsTab.PURCHASE -> purchaseItems(stats, palette)
                     StatsTab.INVENTORY -> inventoryItems(stats, palette)
                 }
                 item { DataNote(stats) }
@@ -169,24 +172,38 @@ private fun StatsFilterHeader(
                     )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatsRange.entries.forEach { option ->
-                    FilterChip(
-                        selected = option == range,
-                        onClick = { onRangeChange(option) },
-                        label = { Text(option.label) }
-                    )
+            // 库存是当前快照，不需要时间范围；只在消耗 / 采购页展示。
+            if (tab != StatsTab.INVENTORY) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatsRange.entries.forEach { option ->
+                            FilterChip(
+                                selected = option == range,
+                                onClick = { onRangeChange(option) },
+                                label = { Text(option.label) }
+                            )
+                        }
+                    }
                 }
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (tab == StatsTab.INVENTORY) 8.dp else 2.dp,
+                        bottom = 8.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CategoryFilterChip(
@@ -355,7 +372,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.consumptionItems(
 }
 
 private fun consumptionSubtitle(stats: DataStats): String {
-    val base = if (stats.range.isDaily) "按天统计 · 实际消耗流水" else "按月统计 · 实际消耗流水"
+    val base = if (stats.bucketDaily) "按天统计 · 实际消耗流水" else "按月统计 · 实际消耗流水"
     return if (stats.estimateSharePercent > 0) {
         "$base · 其中约 ${stats.estimateSharePercent}% 为历史估算"
     } else {
@@ -398,8 +415,7 @@ private fun RankingRow(rank: UsageRank, color: Color) {
 
 private fun androidx.compose.foundation.lazy.LazyListScope.purchaseItems(
     stats: DataStats,
-    palette: List<Color>,
-    viewModel: StatsViewModel
+    palette: List<Color>
 ) {
     item {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,81 +440,101 @@ private fun androidx.compose.foundation.lazy.LazyListScope.purchaseItems(
         }
     }
 
-    item {
-        PriceTrendCard(
-            stats = stats,
-            palette = palette,
-            onSelectSpec = viewModel::onSelectSpec
-        )
-    }
-
-    item { SpecComparisonCard(stats, palette) }
-
-    item { BrandPriceCard(stats, palette) }
+    item { SpecPriceCarousel(stats, palette) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PriceTrendCard(
-    stats: DataStats,
-    palette: List<Color>,
-    onSelectSpec: (SpecKey) -> Unit
-) {
+private fun SpecPriceCarousel(stats: DataStats, palette: List<Color>) {
     SectionCard(
-        title = "同规格均价走势",
-        subtitle = "近 12 个月 · 同品牌 + 种类 + 子项 + 单卷重量，颜色不参与分组"
+        title = "同规格比价",
+        subtitle = "左右滑动 · 每个规格一张卡 · 折线为该规格采购均价（元/kg）"
     ) {
         if (stats.priceSpecs.isEmpty()) {
             EmptyHint("该时间段没有采购记录")
             return@SectionCard
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            stats.priceSpecs.forEach { spec ->
-                FilterChip(
-                    selected = spec.key == stats.selectedSpec?.key,
-                    onClick = { onSelectSpec(spec.key) },
-                    label = {
-                        Text(
-                            text = specChipLabel(spec.key),
-                            maxLines = 1
-                        )
-                    }
-                )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val cardWidth = if (stats.priceSpecs.size == 1) {
+                maxWidth.coerceAtMost(380.dp)
+            } else {
+                (maxWidth * 0.9f).coerceAtLeast(240.dp).coerceAtMost(380.dp)
+            }
+            val listState = rememberLazyListState()
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+            ) {
+                itemsIndexed(
+                    items = stats.priceSpecs,
+                    key = { _, spec -> spec.displayName }
+                ) { index, spec ->
+                    SpecPriceCard(
+                        spec = spec,
+                        color = palette[index % palette.size],
+                        width = cardWidth
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "共 ${stats.priceSpecs.size} 个规格，左右滑动查看",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
 
-        val selected = stats.selectedSpec
-        if (selected == null || selected.points.isEmpty()) {
-            EmptyHint("该规格近 12 个月没有采购记录")
-        } else {
-            MultiLineChart(
-                labels = selected.points.map { it.monthLabel },
-                series = listOf(
-                    ChartSeries(
-                        name = selected.displayName,
-                        color = palette.first(),
-                        values = selected.points.map { it.centsPerKg / 100.0 }
-                    )
-                ),
-                axisText = { "¥${it.roundToInt()}" },
-                height = 186.dp
+@Composable
+private fun SpecPriceCard(spec: SpecPrice, color: Color, width: Dp) {
+    Surface(
+        modifier = Modifier.width(width),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = spec.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "${spec.purchaseRolls} 卷 · ${kgText(spec.purchaseGrams)} · 购入 ${yuanText(spec.purchaseAmountCents)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                PriceMetric("平均", "¥${Formatters.centsToYuan(selected.averageCentsPerKg)}/kg")
-                PriceMetric("最新", "¥${Formatters.centsToYuan(selected.latestCentsPerKg)}")
-                PriceMetric(
-                    label = "涨跌",
-                    value = if (selected.hasChange) percentText(selected.changePercent) else "—",
-                    color = changeColor(selected.changePercent)
+            if (spec.points.isEmpty()) {
+                EmptyHint("该规格暂无采购记录")
+            } else {
+                MultiLineChart(
+                    labels = spec.points.map { it.monthLabel },
+                    series = listOf(
+                        ChartSeries(
+                            name = spec.displayName,
+                            color = color,
+                            values = spec.points.map { it.centsPerKg / 100.0 }
+                        )
+                    ),
+                    axisText = { "¥${it.roundToInt()}" },
+                    height = 142.dp
                 )
-                PriceMetric("购入", "${selected.purchaseRolls} 卷")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PriceMetric("均价", "¥${Formatters.centsToYuan(spec.averageCentsPerKg)}/kg")
+                    PriceMetric("最新", "¥${Formatters.centsToYuan(spec.latestCentsPerKg)}")
+                    PriceMetric(
+                        label = "涨跌",
+                        value = if (spec.hasChange) percentText(spec.changePercent) else "—",
+                        color = changeColor(spec.changePercent)
+                    )
+                }
             }
         }
     }
@@ -514,115 +550,11 @@ private fun PriceMetric(label: String, value: String, color: Color = MaterialThe
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             color = color,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun SpecComparisonCard(stats: DataStats, palette: List<Color>) {
-    SectionCard(
-        title = "同规格比价",
-        subtitle = "均价 = 购入金额 ÷ 重量；涨跌 = 最新一次 vs 期内首次"
-    ) {
-        if (stats.priceSpecs.isEmpty()) {
-            EmptyHint("该时间段没有采购记录")
-            return@SectionCard
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            TableHeader("耗材规格", Modifier.weight(2.15f), TextAlign.Start)
-            TableHeader("均价", Modifier.weight(0.85f))
-            TableHeader("最新", Modifier.weight(0.85f))
-            TableHeader("涨跌", Modifier.weight(0.7f))
-        }
-        Spacer(Modifier.height(4.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        stats.priceSpecs.take(8).forEach { spec ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(modifier = Modifier.weight(2.15f), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).background(palette[spec.hashCode().and(Int.MAX_VALUE) % palette.size], CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = spec.displayName,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                TableCell("¥${Formatters.centsToYuan(spec.averageCentsPerKg)}", Modifier.weight(0.85f))
-                TableCell("¥${Formatters.centsToYuan(spec.latestCentsPerKg)}", Modifier.weight(0.85f))
-                TableCell(
-                    text = if (spec.hasChange) percentText(spec.changePercent) else "—",
-                    modifier = Modifier.weight(0.7f),
-                    color = changeColor(spec.changePercent)
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun BrandPriceCard(stats: DataStats, palette: List<Color>) {
-    SectionCard(
-        title = "品牌均价",
-        subtitle = if (stats.category == null) {
-            "当前时间范围内各品牌购入均价"
-        } else {
-            "${stats.category} · 各品牌购入均价"
-        }
-    ) {
-        if (stats.brandPrices.isEmpty()) {
-            EmptyHint("该时间段没有采购记录")
-            return@SectionCard
-        }
-        val max = stats.brandPrices.maxOf { it.centsPerKg }.coerceAtLeast(1)
-        stats.brandPrices.forEachIndexed { index, brand ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = brand.brandName,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    modifier = Modifier.width(54.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(brand.centsPerKg.toFloat() / max)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette[index % palette.size])
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "¥${Formatters.centsToYuan(brand.centsPerKg)}/kg",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.width(64.dp),
-                    textAlign = TextAlign.End
-                )
-            }
-        }
     }
 }
 
@@ -1000,37 +932,13 @@ private fun DataNote(stats: DataStats) {
                     if (stats.estimateSharePercent > 0) "（本窗口约 ${stats.estimateSharePercent}% 为估算）" else ""
             )
         }
-        add("采购按入库日期归期，不做估算；库存走势由采购、消耗、废弃、删除记录共同推导。")
+        add("时间范围默认「自动」：按已有记录自动收窄或拉长窗口；记录跨度 ≤ 45 天按天、更长按月。")
+        add("采购按入库日期归期，不做估算；库存走势由采购、消耗、废弃、删除记录共同推导，并自动覆盖已有记录。")
     }
     Text(
         text = lines.joinToString("\n"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
-@Composable
-private fun TableHeader(text: String, modifier: Modifier, align: TextAlign = TextAlign.End) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = align,
-        modifier = modifier,
-        maxLines = 1
-    )
-}
-
-@Composable
-private fun TableCell(text: String, modifier: Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        textAlign = TextAlign.End,
-        color = color,
-        modifier = modifier,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
     )
 }
 
@@ -1063,8 +971,3 @@ private fun changeColor(percent: Int): Color = when {
 
 private fun percentText(percent: Int): String =
     if (percent > 0) "+$percent%" else "$percent%"
-
-private fun specChipLabel(key: SpecKey): String {
-    val type = if (key.subtypeName.isBlank()) key.typeName else "${key.typeName} ${key.subtypeName}"
-    return "${key.brandName} $type ${Formatters.gramsToKg(key.unitWeightGrams)}kg"
-}
