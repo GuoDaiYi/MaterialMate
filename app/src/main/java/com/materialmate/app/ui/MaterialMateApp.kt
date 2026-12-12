@@ -108,7 +108,7 @@ fun MaterialMateApp(
                     snackbarData = data,
                     containerColor = Color.Black,
                     contentColor = Color.White,
-                    actionColor = Color.Transparent,
+                    actionColor = Color(0xFFFFD180),
                     actionContentColor = Color(0xFFFFD180),
                     dismissActionContentColor = Color.White
                 )
