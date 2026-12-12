@@ -7,6 +7,7 @@ import com.materialmate.app.data.local.entity.SpoolEntity
 import com.materialmate.app.data.local.entity.SpoolSequenceEntity
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.ConsumptionKind
 
 sealed interface SpoolAssignment {
     data object None : SpoolAssignment
@@ -92,6 +93,11 @@ class SpoolRepository(private val database: AppDatabase) {
                 ""
             }
             inventory.updateStatus(item.id, target.storageValue, discardReason, item.remainingGrams)
+            if (target == MaterialStatus.DISCARDED && status != MaterialStatus.DISCARDED) {
+                database.consumptionLogDao().logChange(
+                    item, ConsumptionKind.DISCARD, item.remainingGrams, -item.remainingGrams, discardReason
+                )
+            }
             detach(spool)
         }
 
@@ -124,7 +130,15 @@ class SpoolRepository(private val database: AppDatabase) {
             require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认删除" }
             dao.deleteSpool(spoolId)
             spool.itemId?.let { id ->
-                if (deleteMaterial) inventory.deleteById(id) else inventory.markSpoolRegistered(id)
+                if (deleteMaterial) {
+                    val item = inventory.find(id)
+                    if (item != null && MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED) {
+                        database.consumptionLogDao().logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+                    }
+                    inventory.deleteById(id)
+                } else {
+                    inventory.markSpoolRegistered(id)
+                }
             }
         }
 

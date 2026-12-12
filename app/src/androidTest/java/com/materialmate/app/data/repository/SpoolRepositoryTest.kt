@@ -29,7 +29,7 @@ class SpoolRepositoryTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         spools = SpoolRepository(database)
-        inventory = InventoryRepository(database.inventoryDao(), database, spools)
+        inventory = InventoryRepository(database.inventoryDao(), database.consumptionLogDao(), database, spools)
         spools.saveType(null, "测试料盘", "TST", detachable = true)
         typeId = spools.types.first().single().id
     }

@@ -50,8 +50,12 @@ class StatsViewModel(
         consumptionRepository.logs.catch { error ->
             message.value = "读取消耗流水失败：${error.message ?: "数据库异常"}"
             emit(emptyList())
+        },
+        consumptionRepository.purchases.catch { error ->
+            message.value = "读取采购流水失败：${error.message ?: "数据库异常"}"
+            emit(emptyList())
         }
-    ) { items, logs -> items to logs }
+    ) { items, logs, purchases -> Triple(items, logs, purchases) }
 
     private val filters = combine(tab, range, category) { currentTab, currentRange, currentCategory ->
         Triple(currentTab, currentRange, currentCategory)
@@ -61,13 +65,14 @@ class StatsViewModel(
         data,
         filters,
         date
-    ) { (items, logs), (currentTab, currentRange, currentCategory), today ->
+    ) { (items, logs, purchases), (currentTab, currentRange, currentCategory), today ->
         val stats = StatsEngine.analyze(
             items = items,
             logs = logs,
             today = today,
             range = currentRange,
-            category = currentCategory
+            category = currentCategory,
+            purchases = purchases
         )
         StatsUiState(
             tab = currentTab,
@@ -80,7 +85,7 @@ class StatsViewModel(
         .catch { error ->
             emit(StatsUiState(message = "统计数据计算失败：${error.message ?: "请重试"}"))
         }
-        .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage) }
+        .combine(message) { snapshot, currentMessage -> snapshot.copy(message = currentMessage ?: snapshot.message) }
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,

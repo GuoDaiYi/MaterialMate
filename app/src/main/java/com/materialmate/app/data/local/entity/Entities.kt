@@ -56,7 +56,24 @@ data class ConsumptionLogEntity(
     val brandName: String,
     val typeName: String,
     val subtypeName: String,
-    val colorName: String
+    val colorName: String,
+    @ColumnInfo(defaultValue = "''") val detail: String = ""
+)
+
+/** 采购批次快照独立于库存；删除或编辑单卷不改变已登记的支出。 */
+@Entity(tableName = "purchase_record")
+data class PurchaseRecordEntity(
+    @PrimaryKey val id: String,
+    val inboundDate: String,
+    val recordedAt: Long,
+    val brandName: String,
+    val typeName: String,
+    val subtypeName: String,
+    val colorName: String,
+    val unitWeightGrams: Int,
+    val rolls: Int,
+    val amountCents: Long,
+    val imported: Boolean = false
 )
 
 @Entity(tableName = "brand")

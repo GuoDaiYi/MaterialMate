@@ -6,6 +6,7 @@ import com.materialmate.app.data.local.dao.ConsumptionLogDao
 import com.materialmate.app.data.local.dao.InventoryDao
 import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.PurchaseRecordEntity
 import com.materialmate.app.domain.BrandCodes
 import com.materialmate.app.domain.ColorCodes
 import com.materialmate.app.domain.ConsumptionKind
@@ -100,6 +101,20 @@ class InventoryRepository(
                 )
             }
             inventoryDao.insertAll(newItems)
+            consumptionLogDao.insertPurchase(
+                PurchaseRecordEntity(
+                    id = newItems.first().id,
+                    inboundDate = displayDate,
+                    recordedAt = timestamp,
+                    brandName = brandName,
+                    typeName = typeName,
+                    subtypeName = subtypeName,
+                    colorName = colorName,
+                    unitWeightGrams = unitWeightGrams,
+                    rolls = rollCount,
+                    amountCents = totalPriceCents
+                )
+            )
             newItems.zip(spoolAssignments).forEach { (item, assignment) ->
                 spoolRepository.assignInbound(item, assignment)
             }
@@ -141,6 +156,9 @@ class InventoryRepository(
         val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
         if (status == MaterialStatus.LOOSE) {
             spoolRepository.markLoose(item, reason)
+            if (MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED) {
+                consumptionLogDao.logChange(item, ConsumptionKind.RESTORE, item.remainingGrams, item.remainingGrams, reason.trim())
+            }
             return@withTransaction
         }
         require(status != MaterialStatus.DISCARDED || reason.isNotBlank()) { "请填写废弃理由" }
@@ -161,13 +179,16 @@ class InventoryRepository(
             if (MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED &&
                 item.remainingGrams > 0
             ) {
-                logChange(
+                consumptionLogDao.logChange(
                     item = item,
                     kind = ConsumptionKind.DISCARD,
                     remainingAfter = item.remainingGrams,
-                    deltaOverride = -item.remainingGrams
+                    deltaOverride = -item.remainingGrams,
+                    detail = reason.trim()
                 )
             }
+        } else if (MaterialStatus.fromStorage(item.status) == MaterialStatus.DISCARDED) {
+            consumptionLogDao.logChange(item, ConsumptionKind.RESTORE, remaining, remaining, reason.trim())
         } else {
             logChange(item = item, kind = ConsumptionKind.ADJUST, remainingAfter = remaining)
         }
@@ -179,7 +200,7 @@ class InventoryRepository(
         if (item != null && item.remainingGrams > 0 &&
             MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED
         ) {
-            logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+            consumptionLogDao.logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
         }
         inventoryDao.deleteById(id)
     }
@@ -240,7 +261,7 @@ class InventoryRepository(
             note = info.note.trim(),
             status = status.storageValue
         )
-        logChange(item, ConsumptionKind.ADJUST, remaining)
+        if (status != MaterialStatus.DISCARDED) logChange(item, ConsumptionKind.ADJUST, remaining)
         ticketNo
     }
 
@@ -262,36 +283,15 @@ class InventoryRepository(
             if (item.remainingGrams > 0 &&
                 MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED
             ) {
-                logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+                consumptionLogDao.logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
             }
         }
         inventoryDao.deleteGroup(brandName, typeName, subtypeName, colorName, unitWeightGrams)
     }
 
     /** 把一次库存变化写进流水；克数不变（例如只改备注 / 日期）时不产生流水。 */
-    private suspend fun logChange(
-        item: InventoryItemEntity,
-        kind: ConsumptionKind,
-        remainingAfter: Int,
-        deltaOverride: Int? = null
-    ) {
-        val delta = deltaOverride ?: (remainingAfter - item.remainingGrams)
-        if (delta == 0) return
-        consumptionLogDao.insert(
-            ConsumptionLogEntity(
-                itemId = item.id,
-                occurredAt = System.currentTimeMillis(),
-                kind = kind.storageValue,
-                gramsDelta = delta,
-                remainingAfter = remainingAfter,
-                unitWeightGrams = item.unitWeightGrams,
-                unitPriceCents = item.unitPriceCents,
-                brandName = item.brandName,
-                typeName = item.typeName,
-                subtypeName = item.subtypeName,
-                colorName = item.colorName
-            )
-        )
+    private suspend fun logChange(item: InventoryItemEntity, kind: ConsumptionKind, remainingAfter: Int) {
+        consumptionLogDao.logChange(item, kind, remainingAfter)
     }
 
     private fun statusFromWeight(item: InventoryItemEntity, remaining: Int, weight: Int): MaterialStatus {
@@ -304,3 +304,30 @@ class InventoryRepository(
         }
     }
 }
+
+internal suspend fun ConsumptionLogDao.logChange(
+    item: InventoryItemEntity,
+    kind: ConsumptionKind,
+    remainingAfter: Int,
+    deltaOverride: Int? = null,
+    detail: String = ""
+    ) {
+    val delta = deltaOverride ?: (remainingAfter - item.remainingGrams)
+    if (delta == 0) return
+    insert(
+        ConsumptionLogEntity(
+            itemId = item.id,
+            occurredAt = System.currentTimeMillis(),
+            kind = kind.storageValue,
+            gramsDelta = delta,
+            remainingAfter = remainingAfter,
+            unitWeightGrams = item.unitWeightGrams,
+            unitPriceCents = item.unitPriceCents,
+            brandName = item.brandName,
+            typeName = item.typeName,
+            subtypeName = item.subtypeName,
+            colorName = item.colorName,
+            detail = detail
+        )
+    )
+    }

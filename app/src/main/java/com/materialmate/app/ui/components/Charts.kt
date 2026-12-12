@@ -2,6 +2,7 @@ package com.materialmate.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -106,7 +108,9 @@ fun StackedBarChart(
     emptyText: String = "暂无数据",
     /** 可选平均值虚线，用于消耗走势的日均 / 月均 */
     average: Double? = null,
-    averageLabel: String? = null
+    averageLabel: String? = null,
+    selectedIndex: Int? = null,
+    onSelect: ((Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
@@ -118,17 +122,19 @@ fun StackedBarChart(
         series.sumOf { it.values.getOrNull(index) ?: 0.0 }
     }
     val maxValue = totals.maxOrNull() ?: 0.0
+    val scale = niceScale(min = 0.0, max = maxValue, targetTicks = 3)
+    val ticks = scale.ticks()
+    val axisWidth = ticks.maxOf { measurer.measure(axisText(it), axisStyle).size.width }
+    val selection = Modifier.chartSelection(labels.size, axisWidth, 4.dp, onSelect)
 
-    Canvas(modifier = modifier.fillMaxWidth().height(height)) {
+    Canvas(modifier = modifier.fillMaxWidth().height(height).then(selection)) {
         if (labels.isEmpty() || maxValue <= 0.0) {
             drawEmptyText(measurer, emptyText, axisStyle)
             return@Canvas
         }
 
         // 纵轴上下限取整到「好看」的刻度，柱顶数字不会被裁掉
-        val scale = niceScale(min = 0.0, max = maxValue, targetTicks = 3)
-        val ticks = scale.ticks()
-        val yLabelWidth = ticks.maxOf { measurer.measure(axisText(it), axisStyle).size.width }
+        val yLabelWidth = axisWidth
         val labelGap = 6.dp.toPx()
         val totalLabelHeight = measurer.measure("0", totalStyle).size.height
         val axisLabelHeight = measurer.measure("0", axisStyle).size.height
@@ -167,6 +173,9 @@ fun StackedBarChart(
         val showTotals = slot >= widestTotal + 6.dp.toPx()
 
         labels.indices.forEach { index ->
+            if (index == selectedIndex) {
+                drawRect(scheme.primary.copy(alpha = 0.12f), Offset(plotLeft + index * slot, plotTop), Size(slot, plotHeight))
+            }
             val left = plotLeft + slot * index + (slot - barWidth) / 2f
             val totalValue = totals[index]
             if (totalValue > 0.0) {
@@ -253,7 +262,9 @@ fun MultiLineChart(
     height: Dp = 176.dp,
     emptyText: String = "暂无数据",
     /** 库存走势等非负数据从 0 开始画，避免纵轴出现负刻度 */
-    includeZero: Boolean = false
+    includeZero: Boolean = false,
+    selectedIndex: Int? = null,
+    onSelect: ((Int) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
@@ -271,14 +282,16 @@ fun MultiLineChart(
         targetTicks = 3
     )
     val ticks = scale.ticks()
+    val axisWidth = ticks.maxOf { measurer.measure(axisText(it), axisStyle).size.width }
+    val selection = Modifier.chartSelection(labels.size, axisWidth, 6.dp, onSelect)
 
-    Canvas(modifier = modifier.fillMaxWidth().height(height)) {
+    Canvas(modifier = modifier.fillMaxWidth().height(height).then(selection)) {
         if (labels.isEmpty() || allValues.isEmpty()) {
             drawEmptyText(measurer, emptyText, axisStyle)
             return@Canvas
         }
 
-        val yLabelWidth = ticks.maxOf { measurer.measure(axisText(it), axisStyle).size.width }
+        val yLabelWidth = axisWidth
         val labelGap = 6.dp.toPx()
         val axisLabelHeight = measurer.measure("0", axisStyle).size.height
 
@@ -288,6 +301,9 @@ fun MultiLineChart(
         val plotBottom = size.height - axisLabelHeight - 6.dp.toPx()
         val plotHeight = plotBottom - plotTop
         val slot = (plotRight - plotLeft) / labels.size
+        if (selectedIndex != null && selectedIndex in labels.indices) {
+            drawRect(scheme.primary.copy(alpha = 0.12f), Offset(plotLeft + selectedIndex * slot, plotTop), Size(slot, plotHeight))
+        }
 
         ticks.forEach { value ->
             val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
@@ -364,6 +380,21 @@ fun MultiLineChart(
                     y = plotBottom + 4.dp.toPx()
                 )
             )
+        }
+    }
+}
+
+private fun Modifier.chartSelection(
+    count: Int,
+    axisWidth: Int,
+    rightPadding: Dp,
+    onSelect: ((Int) -> Unit)?
+): Modifier = if (onSelect == null || count == 0) this else pointerInput(count, axisWidth, rightPadding, onSelect) {
+    detectTapGestures { tap ->
+        val left = axisWidth + 6.dp.toPx()
+        val width = size.width - rightPadding.toPx() - left
+        if (width > 0 && tap.x >= left && tap.x < left + width) {
+            onSelect(((tap.x - left) / width * count).toInt().coerceIn(0, count - 1))
         }
     }
 }

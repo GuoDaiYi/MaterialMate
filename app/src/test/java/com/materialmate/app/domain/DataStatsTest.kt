@@ -2,6 +2,7 @@ package com.materialmate.app.domain
 
 import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.data.local.entity.PurchaseRecordEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -64,6 +65,38 @@ class DataStatsTest {
         subtypeName = item.subtypeName,
         colorName = color
     )
+
+    @Test
+    fun purchaseLedgerRetainsDeletedStockAndSeparatesSameDayPrices() {
+        val first = PurchaseRecordEntity(
+            "first", today.toString(), 1, "拓竹", "PLA", "Basic", "白", 500, 2, 8000
+        )
+        val second = first.copy(id = "second", recordedAt = 2, rolls = 1, amountCents = 3500)
+        val stats = StatsEngine.analyze(emptyList(), emptyList(), today, StatsRange.AUTO, "PLA", listOf(first, second))
+        val prices = stats.ledger.prices.values.single()
+        assertTrue(stats.hasData)
+        assertEquals(11500L, stats.totalPurchaseAmountCents)
+        assertEquals(listOf(4000L, 3500L), prices.map { it.centsPerRoll })
+        assertEquals(listOf(8000L, 7000L), prices.map { it.centsPerKg })
+        assertEquals(2, stats.ledger.expenses.size)
+        assertEquals(0L, stats.currentStockGrams)
+    }
+
+    @Test
+    fun stockTimelineReconcilesWithCurrentStockAfterDeletion() {
+        val roll = item("deleted", inboundDate = "2026-10-01")
+        val purchase = PurchaseRecordEntity(
+            roll.id, roll.inboundDate, roll.createdAt, roll.brandName, roll.typeName,
+            roll.subtypeName, roll.colorName, 1000, 1, 6900
+        )
+        val use = log(roll, 200, LocalDate.of(2026, 11, 15), remainingAfter = 800)
+        val deletion = log(roll, 800, today, ConsumptionKind.REMOVE, remainingAfter = 0)
+        val stats = StatsEngine.analyze(emptyList(), listOf(use, deletion), today, StatsRange.AUTO, null, listOf(purchase))
+        assertEquals(800L, stats.inventoryTrend.points[1].grams)
+        assertEquals(0L, stats.inventoryTrend.points.last().grams)
+        assertEquals(2, stats.ledger.expenses.size)
+        assertEquals(0L, stats.ledger.stock.first().balanceGrams)
+    }
 
     @Test
     fun sameSpecMergesColorsIntoOnePriceLine() {

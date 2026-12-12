@@ -10,7 +10,8 @@ enum class ConsumptionKind(val storageValue: String) {
     CONSUME("CONSUME"),
     ADJUST("ADJUST"),
     DISCARD("DISCARD"),
-    REMOVE("REMOVE");
+    REMOVE("REMOVE"),
+    RESTORE("RESTORE");
 
     companion object {
         fun fromStorage(value: String): ConsumptionKind =

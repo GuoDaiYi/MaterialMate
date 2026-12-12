@@ -16,6 +16,7 @@ import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
+import com.materialmate.app.data.local.entity.PurchaseRecordEntity
 import com.materialmate.app.data.local.entity.SpoolEntity
 import com.materialmate.app.data.local.entity.SpoolSequenceEntity
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
@@ -34,9 +35,10 @@ import com.materialmate.app.domain.ColorCodes
         SpoolTypeEntity::class,
         SpoolEntity::class,
         SpoolSequenceEntity::class,
-        ConsumptionLogEntity::class
+        ConsumptionLogEntity::class,
+        PurchaseRecordEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -225,6 +227,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `consumption_log` ADD COLUMN `detail` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE `purchase_record` (`id` TEXT NOT NULL PRIMARY KEY, " +
+                        "`inboundDate` TEXT NOT NULL, `recordedAt` INTEGER NOT NULL, " +
+                        "`brandName` TEXT NOT NULL, `typeName` TEXT NOT NULL, " +
+                        "`subtypeName` TEXT NOT NULL, `colorName` TEXT NOT NULL, " +
+                        "`unitWeightGrams` INTEGER NOT NULL, `rolls` INTEGER NOT NULL, " +
+                        "`amountCents` INTEGER NOT NULL, `imported` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "INSERT INTO `purchase_record` SELECT `id`, `inboundDate`, `createdAt`, " +
+                        "`brandName`, `typeName`, `subtypeName`, `colorName`, `unitWeightGrams`, " +
+                        "1, `unitPriceCents`, 1 FROM `inventory_item`"
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "materialmate.db")
                 .addMigrations(
@@ -237,7 +258,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
-                    MIGRATION_10_11
+                    MIGRATION_10_11,
+                    MIGRATION_11_12
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
