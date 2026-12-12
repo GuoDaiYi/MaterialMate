@@ -14,17 +14,6 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** 数据页三个视角；页面显示顺序为花销 / 库存 / 价格。 */
-enum class StatsTab(val label: String) {
-    CONSUMPTION("花销"),
-    PURCHASE("价格"),
-    INVENTORY("库存");
-
-    companion object {
-        val displayOrder = listOf(CONSUMPTION, INVENTORY, PURCHASE)
-    }
-}
-
 /**
  * 数据页时间范围：默认「自动」，按记录数据的最早日期到今天自动决定窗口；
  * 另保留 7 天 / 30 天 / 3 个月 / 1 年四个手动窗口。
@@ -35,9 +24,11 @@ enum class StatsRange(
     val months: Int? = null
 ) {
     AUTO("自动"),
+    TODAY("1 天", days = 1),
     LAST_7_DAYS("7 天", days = 7),
     LAST_30_DAYS("30 天", days = 30),
     LAST_3_MONTHS("3 个月", months = 3),
+    LAST_6_MONTHS("6 个月", months = 6),
     LAST_12_MONTHS("1 年", months = 12);
 
     val isDaily: Boolean get() = days != null
@@ -45,6 +36,18 @@ enum class StatsRange(
     /** 窗口天数，用于把「本期」折算成日均 / 年化。自动窗口由实际记录跨度决定。 */
     val windowDays: Long
         get() = days ?: (months ?: 1) * 30L
+
+    companion object {
+        /** 数据页消耗趋势可选的窗口：1 天 / 7 天 / 30 天 / 3 个月 / 6 个月 / 1 年。 */
+        val consumptionTrendRanges = listOf(
+            TODAY,
+            LAST_7_DAYS,
+            LAST_30_DAYS,
+            LAST_3_MONTHS,
+            LAST_6_MONTHS,
+            LAST_12_MONTHS
+        )
+    }
 }
 
 /** 一个统计桶：日视图是一天，月视图是一个月。 */
@@ -88,7 +91,8 @@ data class SpecPrice(
     val latestCentsPerKg: Long,
     val firstCentsPerKg: Long,
     val changePercent: Int,
-    val points: List<PricePoint>
+    val points: List<PricePoint>,
+    val latestDate: LocalDate? = null
 ) {
     val hasChange: Boolean get() = points.size >= 2
 }
@@ -146,7 +150,6 @@ data class DataStats(
     val avgDailyUsageGrams: Double = 0.0,
     val currentStockGrams: Long = 0,
     val currentStockValueCents: Long = 0,
-    val currentRolls: Int = 0,
     val daysOfStock: Int? = null,
     val usageRanking: List<UsageRank> = emptyList(),
     val discardRolls: Int = 0,
@@ -156,6 +159,8 @@ data class DataStats(
     val rollsByStatus: Map<MaterialStatus, Int> = emptyMap(),
     val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
     val priceSpecs: List<SpecPrice> = emptyList(),
+    /** 每种规格的全部采购历史，按日期正序；供价格卡片与测试使用。 */
+    val priceHistory: Map<SpecKey, List<PurchaseEntry>> = emptyMap(),
     val inventoryTrend: InventoryTrend = InventoryTrend(),
     val replenishments: List<ReplenishSuggestion> = emptyList(),
     val aging: AgingStock = AgingStock(),
@@ -351,15 +356,25 @@ object StatsEngine {
             null
         }
 
-        // ── 同规格价格（颜色不参与分组）─────────────────────────────────
-        val specGroups = scoped
-            .filter { item -> parseDate(item.inboundDate)?.let { it in window.first().start..today } == true }
-            .groupBy {
-                SpecKey(it.brandName, it.typeName, it.subtypeName, it.unitWeightGrams)
+        // ── 同规格价格与完整采购历史（颜色不参与分组）─────────────────
+        val purchaseHistory = scopedPurchases
+            .mapNotNull { record ->
+                val date = parseDate(record.inboundDate) ?: return@mapNotNull null
+                if (date > today) return@mapNotNull null
+                PurchaseEntry(date, record)
             }
-        val specPrices = specGroups.map { (key, group) ->
-            buildSpecPrice(key, group, scoped)
-        }.sortedByDescending { it.purchaseAmountCents }
+            .groupBy {
+                SpecKey(it.record.brandName, it.record.typeName, it.record.subtypeName, it.record.unitWeightGrams)
+            }
+            .mapValues { (_, entries) ->
+                entries.sortedWith(compareBy({ it.date }, { it.record.recordedAt }, { it.record.id }))
+            }
+        val specPrices = purchaseHistory
+            .map { (key, entries) -> buildSpecPrice(key, entries) }
+            .sortedWith(
+                compareByDescending<SpecPrice> { it.latestDate ?: LocalDate.MIN }
+                    .thenBy { it.displayName }
+            )
 
         // ── 库存结构 / 损耗 / 库龄 ─────────────────────────────────────
         val rollsByStatus = HashMap<MaterialStatus, Int>()
@@ -441,7 +456,6 @@ object StatsEngine {
             avgDailyUsageGrams = if (statsWindow.days > 0) totalUsageGrams / statsWindow.days else 0.0,
             currentStockGrams = currentStockGrams,
             currentStockValueCents = currentStockValue,
-            currentRolls = stockItems.size,
             daysOfStock = daysOfStock,
             usageRanking = ranking,
             discardRolls = discarded.size,
@@ -460,6 +474,7 @@ object StatsEngine {
             rollsByStatus = rollsByStatus,
             gramsByStatus = gramsByStatus,
             priceSpecs = specPrices,
+            priceHistory = purchaseHistory,
             inventoryTrend = inventoryTrend,
             replenishments = replenishments,
             aging = aging,
@@ -907,59 +922,50 @@ object StatsEngine {
         return stock.roundToLong().coerceAtLeast(0)
     }
 
-    private fun buildSpecPrice(
-        key: SpecKey,
-        group: List<InventoryItemEntity>,
-        allItems: List<InventoryItemEntity>
-    ): SpecPrice {
-        val totalGrams = group.sumOf { it.unitWeightGrams.toLong() }
-        val totalAmount = group.sumOf { it.unitPriceCents.toLong() }
-        val sorted = group.sortedWith(
-            compareBy<InventoryItemEntity> { parseDate(it.inboundDate) ?: LocalDate.MIN }
-                .thenBy { it.createdAt }
+    /** 由采购记录构造同规格价格走势；颜色不参与，金额按实际采购克数加权。 */
+    private fun buildSpecPrice(key: SpecKey, entries: List<PurchaseEntry>): SpecPrice {
+        val totalGrams = entries.sumOf { it.grams }
+        val totalAmount = entries.sumOf { it.record.amountCents }
+        val sorted = entries.sortedWith(
+            compareBy<PurchaseEntry> { it.date }
+                .thenBy { it.record.recordedAt }
+                .thenBy { it.record.id }
         )
-        val first = sorted.first().unitPriceCents
-        val latest = sorted.last().unitPriceCents
+        val first = sorted.first()
+        val latest = sorted.last()
+        val firstPerKg = first.centsPerKg ?: 0L
+        val latestPerKg = latest.centsPerKg ?: 0L
 
-        // 折线只画该规格实际发生采购的月份：记录少时自动收窄，记录多时自动拉长。
-        val itemsByMonth = allItems.asSequence()
-            .filter { item ->
-                item.brandName == key.brandName &&
-                    item.typeName == key.typeName &&
-                    item.subtypeName == key.subtypeName &&
-                    item.unitWeightGrams == key.unitWeightGrams
-            }
-            .mapNotNull { item ->
-                val date = parseDate(item.inboundDate) ?: return@mapNotNull null
-                YearMonth.from(date) to item
-            }
-            .groupBy({ it.first }, { it.second })
-            .toSortedMap()
-        val crossYear = itemsByMonth.isNotEmpty() &&
-            itemsByMonth.keys.first().year != itemsByMonth.keys.last().year
-        val points = itemsByMonth.map { (month, monthItems) ->
-            val grams = monthItems.sumOf { it.unitWeightGrams.toLong() }
-            val amount = monthItems.sumOf { it.unitPriceCents.toLong() }
+        val byMonth = sorted.groupBy { YearMonth.from(it.date) }.toSortedMap()
+        val crossYear = byMonth.isNotEmpty() && byMonth.keys.first().year != byMonth.keys.last().year
+        val points = byMonth.map { (month, monthEntries) ->
+            val monthGrams = monthEntries.sumOf { it.grams }
+            val monthAmount = monthEntries.sumOf { it.record.amountCents }
             PricePoint(
                 monthLabel = if (crossYear) {
                     "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
                 } else {
                     "${month.monthValue} 月"
                 },
-                centsPerKg = if (grams > 0) amount * 1000 / grams else 0L
+                centsPerKg = if (monthGrams > 0) monthAmount * 1000 / monthGrams else 0L
             )
         }
         return SpecPrice(
             key = key,
             displayName = key.displayName,
-            purchaseRolls = group.size,
+            purchaseRolls = sorted.sumOf { it.record.rolls },
             purchaseGrams = totalGrams,
             purchaseAmountCents = totalAmount,
             averageCentsPerKg = if (totalGrams > 0) totalAmount * 1000 / totalGrams else 0,
-            latestCentsPerKg = latest.toLong(),
-            firstCentsPerKg = first.toLong(),
-            changePercent = if (first > 0) ((latest - first) * 100.0 / first).roundToInt() else 0,
-            points = points
+            latestCentsPerKg = latestPerKg,
+            firstCentsPerKg = firstPerKg,
+            changePercent = if (firstPerKg > 0) {
+                ((latestPerKg - firstPerKg) * 100.0 / firstPerKg).roundToInt()
+            } else {
+                0
+            },
+            points = points,
+            latestDate = latest.date
         )
     }
 

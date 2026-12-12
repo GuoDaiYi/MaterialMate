@@ -82,8 +82,7 @@ import com.materialmate.app.domain.OriginalSpoolType
 import com.materialmate.app.domain.PriceMath
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorPickerContent
-import com.materialmate.app.ui.components.ColorSwatch
-import com.materialmate.app.ui.components.SortMenuChip
+import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
@@ -109,7 +108,7 @@ fun InventoryScreen(
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(selected = !showSpools, onClick = { showSpools = false }, label = { Text("耗材") })
@@ -150,14 +149,14 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
     val searching = state.query.isNotBlank()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 0.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(top = 0.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
             item {
                 Box(
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)
+                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp)
                 ) {
-                    StatsGrid(state.stats)
+                    InventoryStatsBar(state.stats)
                 }
             }
 
@@ -168,12 +167,10 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                         searchInput = it.take(50)
                         viewModel.onQueryChange(searchInput)
                     },
-                    // 胶囊形输入框里长标签会被轮廓缺口挤压换行，标签只留「搜索」两字，
-                    // 完整范围提示放到 placeholder（聚焦后才显示）
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "品牌 / 颜色 / 短号 / 全单号 / 料盘 / 备注",
+                            text = "品牌 / 颜色 / 单号 / 料盘",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -207,24 +204,32 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${state.groups.count { group -> group.items.any { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED } }} 组 · ${state.groups.sumOf { group -> group.items.count { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED } }} 卷可用",
+                        text = "${state.groups.size} 组 · " +
+                            "${state.groups.sumOf { group -> group.items.size }} 卷",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    SortMenuChip(
-                        options = InventorySort.entries,
-                        selected = state.sort,
-                        label = { it.label },
-                        onSelect = viewModel::onSortChange
+                    FilterMenuChip(
+                        title = "状态",
+                        selected = state.filters.status,
+                        options = MaterialStatus.entries.toList(),
+                        optionLabel = { it.label },
+                        onSelect = viewModel::onStatusFilterChange
                     )
+                    if (state.filters.isActive) {
+                        TextButton(onClick = viewModel::clearFilters) { Text("清除") }
+                    }
                 }
             }
 
             if (state.groups.isEmpty()) {
                 item {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        EmptyState(isEmptyInventory = state.isEmpty)
+                        EmptyState(
+                            isEmptyInventory = state.isEmpty,
+                            hasFilter = state.query.isNotBlank() || state.filters.isActive
+                        )
                     }
                 }
             }
@@ -250,7 +255,6 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                 ) { item ->
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         val spool = state.spoolByItemId[item.id]
-                        val loose = MaterialStatus.fromStorage(item.status) == MaterialStatus.LOOSE
                         RollCard(
                             item = item,
                             spool = spool,
@@ -410,29 +414,39 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
 }
 
 @Composable
-private fun StatsGrid(stats: InventoryStats) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard(
-                title = "在库卷数",
-                value = "${stats.rollCount} 卷",
+private fun InventoryStatsBar(stats: InventoryStats) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SummaryCell(
+                label = "卷数",
+                value = "${stats.rollCount}",
                 modifier = Modifier.weight(1f)
             )
-            StatCard(
-                title = "剩余合计",
-                value = "${stats.remainingGrams} g",
+            SummaryDivider()
+            SummaryCell(
+                label = "剩余",
+                value = Formatters.gramsToKgWithUnit(stats.remainingGrams.toLong()),
                 modifier = Modifier.weight(1f)
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard(
-                title = "估算价值",
+            SummaryDivider()
+            SummaryCell(
+                label = "估值",
                 value = Formatters.centsToYuanWithSymbol(stats.estimatedValueCents),
                 modifier = Modifier.weight(1f)
             )
-            StatCard(
-                title = "耗材种类",
-                value = "${stats.typeCount} 项",
+            SummaryDivider()
+            SummaryCell(
+                label = "种类",
+                value = "${stats.typeCount}",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -440,32 +454,38 @@ private fun StatsGrid(stats: InventoryStats) {
 }
 
 @Composable
-private fun StatCard(
-    title: String,
+private fun SummaryCell(
+    label: String,
     value: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Column(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
+}
+
+@Composable
+private fun SummaryDivider() {
+    Box(
+        modifier = Modifier
+            .height(24.dp)
+            .width(1.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
 }
 
 internal val InventoryItemEntity.typeLabel: String
@@ -479,22 +499,22 @@ private fun InventoryGroupHeader(
     onDeleteGroup: (InventoryGroup) -> Unit
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
-    // 分组头改为通栏：左右顶到屏幕边缘，吸顶时顶部也贴边；底部保留 20dp 圆角
+    // 分组头改为通栏：左右顶到屏幕边缘，吸顶时顶部也贴边；底部保留 16dp 圆角
     val headerShape = RoundedCornerShape(
         topStart = 0.dp,
         topEnd = 0.dp,
-        bottomStart = 20.dp,
-        bottomEnd = 20.dp
+        bottomStart = 16.dp,
+        bottomEnd = 16.dp
     )
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 18.dp,
+                elevation = 12.dp,
                 shape = headerShape,
                 clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.62f),
-                spotColor = Color.Black.copy(alpha = 0.62f)
+                ambientColor = Color.Black.copy(alpha = 0.42f),
+                spotColor = Color.Black.copy(alpha = 0.42f)
             )
             .clip(headerShape)
             .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle)),
@@ -505,95 +525,83 @@ private fun InventoryGroupHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 12.dp, top = 7.dp, end = 6.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpoolGauge(
                 hexes = group.colorHexes,
                 percent = percent,
-                size = 56.dp,
+                size = 44.dp,
                 // 同一组色的卷在料盘上的圈层次序可以不同，用分组键做稳定种子
                 paintSeed = group.storageKey.hashCode()
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    // 大标题只保留品牌与种类，子项移到副标题，避免组合名过长
-                    text = "${group.brandName} · ${group.typeName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorDots(hexes = group.colorHexes, size = 12.dp)
+                    ColorDots(hexes = group.colorHexes, size = 11.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = listOfNotNull(
-                            group.colorName,
-                            group.subtypeName.ifBlank { null },
-                            "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
-                        ).joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // 大标题只保留品牌与种类，子项移到副标题，避免组合名过长
+                        text = "${group.brandName} · ${group.typeName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${group.rollCount} 卷 · " +
-                        "${group.remainingGrams}/${group.totalGrams} g · $percent%",
+                    text = listOfNotNull(
+                        group.colorName,
+                        group.subtypeName.ifBlank { null },
+                        "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
+                    ).joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "${group.remainingGrams} g",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Text(
+                    text = "${group.rollCount} 卷 · $percent%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
             // 整组删除：品牌 + 种类 + 子项 + 颜色 + 单卷重量相同的一批耗材一次删掉
             IconButton(
                 onClick = { onDeleteGroup(group) },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(32.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
                     contentDescription = "删除该组耗材",
-                    tint = MaterialTheme.colorScheme.error
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            // 展开与折叠共用同一个胶囊按钮，只切换图标方向与文字
-            if (onToggle != null) ExpandToggleChip(expanded = expanded)
-        }
-    }
-}
-
-@Composable
-private fun ExpandToggleChip(expanded: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (expanded) {
-                    Icons.Outlined.ExpandLess
-                } else {
-                    Icons.Outlined.ExpandMore
-                },
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = if (expanded) "收起" else "展开",
-                style = MaterialTheme.typography.labelMedium
-            )
+            if (onToggle != null) {
+                IconButton(
+                    onClick = onToggle,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expanded) "收起" else "展开",
+                        modifier = Modifier.size(21.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -611,10 +619,10 @@ private fun RollCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             // 点击整张单卷卡打开详情：完整单号与各项维护操作都在抽屉里
             .clickable { onOpenDetails(item) },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(
             width = 1.dp,
@@ -622,26 +630,34 @@ private fun RollCard(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             ) {
                 Text(
                     text = shortRollNumber(item.ticketNo),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusChip(status = status, onClick = { onChangeStatus(item) })
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${item.remainingGrams} g",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = shortInboundDate(item.inboundDate),
@@ -649,31 +665,29 @@ private fun RollCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(Modifier.height(5.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(percent / 100f)
-                            .height(5.dp)
+                            .weight(1f)
+                            .height(4.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
-                Spacer(Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(percent / 100f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "剩余 ${item.remainingGrams} g / ${item.unitWeightGrams} g · $percent%",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "$percent%",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 1
                     )
                     Spacer(Modifier.width(6.dp))
                     SpoolChip(item = item, spool = spool, onClick = onSpool)
@@ -739,7 +753,7 @@ internal fun StatusChip(
 }
 
 @Composable
-private fun EmptyState(isEmptyInventory: Boolean) {
+private fun EmptyState(isEmptyInventory: Boolean, hasFilter: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -758,7 +772,11 @@ private fun EmptyState(isEmptyInventory: Boolean) {
             style = MaterialTheme.typography.titleMedium
         )
         Text(
-            text = if (isEmptyInventory) "去「入库」登记第一份耗材吧" else "换个关键词试试",
+            text = when {
+                isEmptyInventory -> "去「入库」登记第一份耗材吧"
+                hasFilter -> "清除筛选或换个关键词"
+                else -> "换个关键词试试"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

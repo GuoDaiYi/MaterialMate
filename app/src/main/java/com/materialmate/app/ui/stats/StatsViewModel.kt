@@ -11,7 +11,6 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.StatsEngine
 import com.materialmate.app.domain.StatsRange
-import com.materialmate.app.domain.StatsTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,10 +22,10 @@ import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 
 data class StatsUiState(
-    val tab: StatsTab = StatsTab.CONSUMPTION,
-    val range: StatsRange = StatsRange.AUTO,
-    val category: String? = null,
-    val stats: DataStats? = null,
+    val trendRange: StatsRange = StatsRange.LAST_7_DAYS,
+    val todayGrams: Long = 0,
+    val todayCostCents: Long = 0,
+    val trend: DataStats? = null,
     val message: String? = null
 )
 
@@ -35,9 +34,7 @@ class StatsViewModel(
     private val consumptionRepository: ConsumptionRepository
 ) : ViewModel() {
 
-    private val tab = MutableStateFlow(StatsTab.CONSUMPTION)
-    private val range = MutableStateFlow(StatsRange.AUTO)
-    private val category = MutableStateFlow<String?>(null)
+    private val trendRange = MutableStateFlow(StatsRange.LAST_7_DAYS)
     private val date = MutableStateFlow(LocalDate.now())
     private val message = MutableStateFlow<String?>(null)
 
@@ -57,29 +54,36 @@ class StatsViewModel(
         }
     ) { items, logs, purchases -> Triple(items, logs, purchases) }
 
-    private val filters = combine(tab, range, category) { currentTab, currentRange, currentCategory ->
-        Triple(currentTab, currentRange, currentCategory)
-    }
-
     val state: StateFlow<StatsUiState> = combine(
         data,
-        filters,
+        trendRange,
         date
-    ) { (items, logs, purchases), (currentTab, currentRange, currentCategory), today ->
-        val stats = StatsEngine.analyze(
+    ) { (items, logs, purchases), range, today ->
+        val todayStats = StatsEngine.analyze(
             items = items,
             logs = logs,
             today = today,
-            range = currentRange,
-            category = currentCategory,
+            range = StatsRange.TODAY,
+            category = null,
             purchases = purchases
         )
+        val trendStats = if (range == StatsRange.TODAY) {
+            todayStats
+        } else {
+            StatsEngine.analyze(
+                items = items,
+                logs = logs,
+                today = today,
+                range = range,
+                category = null,
+                purchases = purchases
+            )
+        }
         StatsUiState(
-            tab = currentTab,
-            range = currentRange,
-            // 品类被改名 / 删除后引擎会回落到全部品类，界面以引擎结果为准
-            category = stats.category,
-            stats = stats
+            trendRange = range,
+            todayGrams = todayStats.totalUsageGrams,
+            todayCostCents = todayStats.totalUsageCostCents,
+            trend = trendStats
         )
     }
         .catch { error ->
@@ -93,17 +97,8 @@ class StatsViewModel(
             initialValue = StatsUiState()
         )
 
-    fun onTabChange(value: StatsTab) {
-        tab.value = value
-    }
-
-    fun onRangeChange(value: StatsRange) {
-        range.value = value
-    }
-
-    /** [name] 为 null 表示全部品类。 */
-    fun onCategoryChange(name: String?) {
-        category.value = name
+    fun onTrendRangeChange(value: StatsRange) {
+        trendRange.value = value
     }
 
     fun consumeMessage() {

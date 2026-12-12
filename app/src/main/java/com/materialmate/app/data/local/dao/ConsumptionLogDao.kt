@@ -22,10 +22,13 @@ interface ConsumptionLogDao {
     suspend fun all(): List<ConsumptionLogEntity>
 
     @Insert
-    suspend fun insert(log: ConsumptionLogEntity)
+    suspend fun insert(log: ConsumptionLogEntity): Long
 
     @Insert
     suspend fun insertAll(logs: List<ConsumptionLogEntity>)
+
+    @Query("DELETE FROM consumption_log WHERE id = :id AND itemId = :itemId")
+    suspend fun deleteByIdForItem(id: Long, itemId: String): Int
 
     @Query("SELECT MIN(occurredAt) FROM consumption_log")
     suspend fun earliestOccurredAt(): Long?

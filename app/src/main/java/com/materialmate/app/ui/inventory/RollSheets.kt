@@ -312,15 +312,16 @@ internal fun RollDetailsSheet(
                 ) {
                     Text("调整状态")
                 }
-                TextButton(
+                OutlinedButton(
                     onClick = {
                         onDismiss()
                         onDelete(item)
                     },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColors(
+                    colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
-                    )
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
                 ) {
                     Text("删除")
                 }

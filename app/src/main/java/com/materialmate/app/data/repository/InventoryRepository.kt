@@ -130,6 +130,7 @@ class InventoryRepository(
     /**
      * 更新单卷剩余量。默认把手动调整记成 ADJUST；消耗页传入 [ConsumptionKind.CONSUME]，
      * 流水与克数在同一个事务里写入，数据页可以直接按天还原真实消耗。
+     * 返回本次写入的流水 id，供消耗页「撤回」使用。
      */
     suspend fun updateRoll(
         id: String,
@@ -137,7 +138,7 @@ class InventoryRepository(
         note: String,
         spoolAssignment: SpoolAssignment? = null,
         logKind: ConsumptionKind = ConsumptionKind.ADJUST
-    ) = database.withTransaction {
+    ): Long? = database.withTransaction {
         val item = requireNotNull(inventoryDao.find(id)) { "该耗材已不存在" }
         require(MaterialStatus.fromStorage(item.status) != MaterialStatus.LOOSE) { "请先恢复散盘" }
         val remaining = remainingGrams.coerceIn(0, item.unitWeightGrams)
@@ -145,6 +146,29 @@ class InventoryRepository(
         spoolRepository.syncMaterialStatus(item, status, spoolAssignment)
         inventoryDao.updateRoll(id, remaining, note.trim(), status.storageValue)
         logChange(item, logKind, remaining)
+    }
+
+    /**
+     * 撤回刚刚登记的一次消耗：删除对应流水并恢复克数 / 状态。
+     * 只允许撤回本卷自己的流水，记录已变化时拒绝，避免误删其他事件。
+     */
+    suspend fun undoConsume(
+        itemId: String,
+        logId: Long,
+        previousRemainingGrams: Int,
+        previousStatus: MaterialStatus
+    ) = database.withTransaction {
+        val item = requireNotNull(inventoryDao.find(itemId)) { "该耗材已不存在" }
+        val deleted = consumptionLogDao.deleteByIdForItem(logId, itemId)
+        require(deleted > 0) { "这条消耗记录已变化，无法撤回" }
+        val remaining = previousRemainingGrams.coerceIn(0, item.unitWeightGrams)
+        val status = when {
+            previousStatus == MaterialStatus.DISCARDED || previousStatus == MaterialStatus.LOOSE -> previousStatus
+            remaining <= 0 -> MaterialStatus.USED_UP
+            remaining >= item.unitWeightGrams -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
+        }
+        inventoryDao.restoreRoll(itemId, remaining, status.storageValue)
     }
 
     suspend fun updateStatus(
@@ -290,9 +314,11 @@ class InventoryRepository(
     }
 
     /** 把一次库存变化写进流水；克数不变（例如只改备注 / 日期）时不产生流水。 */
-    private suspend fun logChange(item: InventoryItemEntity, kind: ConsumptionKind, remainingAfter: Int) {
-        consumptionLogDao.logChange(item, kind, remainingAfter)
-    }
+    private suspend fun logChange(
+        item: InventoryItemEntity,
+        kind: ConsumptionKind,
+        remainingAfter: Int
+    ): Long? = consumptionLogDao.logChange(item, kind, remainingAfter)
 
     private fun statusFromWeight(item: InventoryItemEntity, remaining: Int, weight: Int): MaterialStatus {
         val current = MaterialStatus.fromStorage(item.status)
@@ -311,10 +337,10 @@ internal suspend fun ConsumptionLogDao.logChange(
     remainingAfter: Int,
     deltaOverride: Int? = null,
     detail: String = ""
-    ) {
+): Long? {
     val delta = deltaOverride ?: (remainingAfter - item.remainingGrams)
-    if (delta == 0) return
-    insert(
+    if (delta == 0) return null
+    return insert(
         ConsumptionLogEntity(
             itemId = item.id,
             occurredAt = System.currentTimeMillis(),
@@ -330,4 +356,4 @@ internal suspend fun ConsumptionLogDao.logChange(
             detail = detail
         )
     )
-    }
+}

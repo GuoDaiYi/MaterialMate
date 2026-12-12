@@ -63,3 +63,58 @@ fun <T> SortMenuChip(
         }
     }
 }
+
+/**
+ * 通用筛选胶囊：默认显示 [title]，选中后显示「标题 · 取值」。
+ * 下拉第一项为「全部」，选择后回调 null 清除该维度。
+ */
+@Composable
+fun <T> FilterMenuChip(
+    title: String,
+    selected: T?,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T?) -> Unit,
+    modifier: Modifier = Modifier,
+    allLabel: String = "全部"
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        FilterChip(
+            selected = selected != null,
+            onClick = { expanded = true },
+            label = {
+                Text(
+                    text = selected?.let { "$title · ${optionLabel(it)}" } ?: title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = "选择$title",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("$allLabel$title") },
+                onClick = {
+                    onSelect(null)
+                    expanded = false
+                }
+            )
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}

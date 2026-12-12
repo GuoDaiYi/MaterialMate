@@ -1,23 +1,31 @@
 package com.materialmate.app.ui.inventory
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -41,58 +49,125 @@ import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.ui.components.AvailableSpoolPicker
+import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.RequiredReasonField
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.components.detachabilityLabel
+
+private enum class SpoolStatusFilter(val label: String) {
+    AVAILABLE("空闲"),
+    BOUND("已绑定"),
+    EXHAUSTED("已用尽")
+}
+
+private fun SpoolRecord.matchesStatus(filter: SpoolStatusFilter?): Boolean = when (filter) {
+    null -> true
+    SpoolStatusFilter.AVAILABLE -> isAvailable
+    SpoolStatusFilter.BOUND -> spool.itemId != null && !spool.exhausted
+    SpoolStatusFilter.EXHAUSTED -> spool.exhausted
+}
 
 @Composable
 fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     var query by rememberSaveable { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<Long?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf<SpoolStatusFilter?>(null) }
+    var typeFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val available = state.spools.count { it.isAvailable }
     val exhausted = state.spools.count { it.spool.exhausted }
-    val matches = remember(state.spools, query) {
+    val bound = state.spools.size - available - exhausted
+    val typeOptions = remember(state.spools) {
+        state.spools.map { it.typeName }.distinct().sorted()
+    }
+    val matches = remember(state.spools, query, statusFilter, typeFilter) {
         val term = query.trim()
-        state.spools.filter {
-            it.displayName.contains(term, ignoreCase = true) ||
-                it.typeCode.contains(term, ignoreCase = true) ||
-                it.statusLabel.contains(term) ||
-                it.materialTicketNo?.contains(term, ignoreCase = true) == true
+        state.spools.filter { record ->
+            record.matchesStatus(statusFilter) &&
+                (typeFilter == null || record.typeName == typeFilter) &&
+                (term.isEmpty() ||
+                    record.displayName.contains(term, ignoreCase = true) ||
+                    record.typeCode.contains(term, ignoreCase = true) ||
+                    record.statusLabel.contains(term) ||
+                    record.materialTicketNo?.contains(term, ignoreCase = true) == true)
         }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("料盘库存", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { adding = true }) { Text("新增料盘") }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "料盘库存",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "空闲 $available · 已绑定 $bound · 已用尽 $exhausted",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = { adding = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("新增料盘")
+                }
             }
-            Text(
-                "空闲 $available · 已绑定 ${state.spools.size - available - exhausted} · 已用尽 $exhausted",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        item {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it.take(50) },
-                label = { Text("搜索料盘") },
                 placeholder = { Text("盘号 / 种类 / 状态 / 耗材单号") },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.fillMaxWidth()
             )
         }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterMenuChip(
+                    title = "种类",
+                    selected = typeFilter,
+                    options = typeOptions,
+                    optionLabel = { it },
+                    onSelect = { typeFilter = it }
+                )
+                FilterMenuChip(
+                    title = "状态",
+                    selected = statusFilter,
+                    options = SpoolStatusFilter.entries,
+                    optionLabel = { it.label },
+                    onSelect = { statusFilter = it }
+                )
+                if (statusFilter != null || typeFilter != null) {
+                    TextButton(onClick = {
+                        statusFilter = null
+                        typeFilter = null
+                    }) { Text("清除") }
+                }
+            }
+        }
         if (matches.isEmpty()) {
             item {
                 Text(
-                    if (state.spools.isEmpty()) "暂无料盘，可单独登记一个料盘。" else "没有匹配的料盘。",
+                    if (state.spools.isEmpty()) "暂无料盘" else "没有匹配的料盘",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
@@ -102,22 +177,42 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
             Surface(
                 onClick = { selectedId = record.spool.id },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(record.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "${detachabilityLabel(record.spool.detachable)} · ${record.statusLabel}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    record.materialTicketNo?.let {
-                        Text("绑定耗材：$it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                record.number,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                record.typeName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = listOfNotNull(
+                                detachabilityLabel(record.spool.detachable),
+                                record.materialTicketNo?.let { "绑定 $it" }
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    SpoolStatusPill(record)
                 }
             }
         }
@@ -134,6 +229,31 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     }
     state.spools.firstOrNull { it.spool.id == selectedId }?.let {
         SpoolDetails(it, viewModel) { selectedId = null }
+    }
+}
+
+@Composable
+private fun SpoolStatusPill(record: SpoolRecord) {
+    val container = when {
+        record.isAvailable -> MaterialTheme.colorScheme.secondaryContainer
+        record.spool.exhausted -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val content = when {
+        record.isAvailable -> MaterialTheme.colorScheme.onSecondaryContainer
+        record.spool.exhausted -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+        contentColor = content
+    ) {
+        Text(
+            text = record.statusLabel,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -155,7 +275,6 @@ private fun AddSpoolDialog(
                     typeId = id
                     detachable = canDetach
                 }
-                Text("系统将自动分配盘号，新增后可在耗材入库或库存中绑定。")
             }
         },
         confirmButton = {

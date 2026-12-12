@@ -28,6 +28,10 @@ interface InventoryDao {
     )
     suspend fun updateRoll(id: String, remainingGrams: Int, note: String, status: String)
 
+    // 撤回消耗：只恢复克数与状态，不改备注
+    @Query("UPDATE inventory_item SET remainingGrams = :remainingGrams, status = :status WHERE id = :id")
+    suspend fun restoreRoll(id: String, remainingGrams: Int, status: String)
+
     @Query(
         "UPDATE inventory_item SET status = :status, discardReason = :discardReason, " +
             "remainingGrams = :remainingGrams WHERE id = :id"

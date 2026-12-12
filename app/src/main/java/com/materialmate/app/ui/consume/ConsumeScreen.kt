@@ -3,6 +3,7 @@ package com.materialmate.app.ui.consume
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,20 +22,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,14 +60,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.ui.components.ColorDots
+import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.SortMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConsumeScreen(
     container: AppContainer,
@@ -68,17 +77,6 @@ fun ConsumeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-
-    // 选中一卷后把登记面板顶到下方，同时把该卷滚到列表可见区域，避免被面板挡住
-    LaunchedEffect(state.selected?.item?.id) {
-        val id = state.selected?.item?.id ?: return@LaunchedEffect
-        val index = state.rolls.indexOfFirst { it.item.id == id }
-        if (index >= 0) {
-            // 等登记面板完成一次布局、列表视口缩小时再滚动，否则选中项会被面板盖住
-            delay(120)
-            listState.animateScrollToItem(index + 3)
-        }
-    }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -96,7 +94,7 @@ fun ConsumeScreen(
             state = listState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 OutlinedTextField(
@@ -105,7 +103,7 @@ fun ConsumeScreen(
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
-                            text = "品牌 / 颜色 / 短号 / 单号 / 料盘",
+                            text = "品牌 / 颜色 / 单号 / 料盘",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -128,7 +126,42 @@ fun ConsumeScreen(
 
             item {
                 Row(
-                    modifier = Modifier.padding(horizontal = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterMenuChip(
+                        title = "品牌",
+                        selected = state.filters.brand,
+                        options = state.brandOptions,
+                        optionLabel = { it },
+                        onSelect = viewModel::onBrandFilterChange
+                    )
+                    FilterMenuChip(
+                        title = "种类",
+                        selected = state.filters.type,
+                        options = state.typeOptions,
+                        optionLabel = { it },
+                        onSelect = viewModel::onTypeFilterChange
+                    )
+                    FilterMenuChip(
+                        title = "状态",
+                        selected = state.filters.status,
+                        options = listOf(MaterialStatus.IN_USE, MaterialStatus.UNOPENED),
+                        optionLabel = { it.label },
+                        onSelect = viewModel::onStatusFilterChange
+                    )
+                    if (state.filters.isActive) {
+                        TextButton(onClick = viewModel::clearFilters) { Text("清除") }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -156,7 +189,7 @@ fun ConsumeScreen(
                 item {
                     EmptyConsumeState(
                         hasAny = state.allCount > 0,
-                        hasQuery = state.query.isNotBlank()
+                        hasQuery = state.query.isNotBlank() || state.filters.isActive
                     )
                 }
             }
@@ -168,29 +201,18 @@ fun ConsumeScreen(
                     onClick = { viewModel.select(roll) }
                 )
             }
-
-            if (state.allCount > 0) {
-                item {
-                    Text(
-                        text = "散盘、已废弃和已用尽的耗材不在此页登记消耗。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                    )
-                }
-            }
         }
+    }
 
-        state.selected?.let { selected ->
-            ConsumePanel(
-                state = state,
-                selected = selected,
-                onInputChange = viewModel::onConsumeInputChange,
-                onQuickAmount = viewModel::setQuickAmount,
-                onClear = viewModel::clearSelection,
-                onConfirm = viewModel::confirm
-            )
-        }
+    state.selected?.let { selected ->
+        ConsumeSheet(
+            state = state,
+            selected = selected,
+            onInputChange = viewModel::onConsumeInputChange,
+            onQuickAmount = viewModel::setQuickAmount,
+            onClear = viewModel::clearSelection,
+            onConfirm = viewModel::confirm
+        )
     }
 
     bindingPrompt?.let { prompt ->
@@ -201,6 +223,22 @@ fun ConsumeScreen(
             onDismiss = viewModel::dismissBindingPrompt,
             onConfirm = viewModel::confirmBindingPrompt
         )
+    }
+
+    state.result?.let { result ->
+        LaunchedEffect(result) {
+            val outcome = snackbarHostState.showSnackbar(
+                message = "已登记消耗 ${result.grams} g · 剩余 ${result.remainingAfter} g",
+                actionLabel = "撤回",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (outcome == SnackbarResult.ActionPerformed) {
+                viewModel.undoLastConsume()
+            } else {
+                viewModel.dismissResult()
+            }
+        }
     }
 }
 
@@ -213,7 +251,8 @@ private fun ConsumableRow(
     val colorSpec = remember(roll.item.id, roll.item.colorName, roll.item.colorHexes, roll.item.colorHex) {
         ColorSpec.fromItem(roll.item.colorName, roll.item.colorHexes, roll.item.colorHex)
     }
-    val shape = RoundedCornerShape(18.dp)
+    val percent = Formatters.remainingPercent(roll.remainingGrams, roll.item.unitWeightGrams)
+    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -227,19 +266,28 @@ private fun ConsumableRow(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ColorDots(hexes = colorSpec.hexes, size = 24.dp)
+            SpoolGauge(
+                hexes = colorSpec.hexes,
+                percent = percent,
+                size = 42.dp,
+                paintSeed = roll.item.id.hashCode()
+            )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${roll.item.brandName} · ${roll.item.typeLabel}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ColorDots(hexes = colorSpec.hexes, size = 10.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${roll.item.brandName} · ${roll.item.typeLabel}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     text = "${roll.shortNumber} · ${roll.item.colorName} · " +
                         (roll.spool?.number ?: "无料盘"),
@@ -258,7 +306,7 @@ private fun ConsumableRow(
                     maxLines = 1
                 )
                 Text(
-                    text = roll.status.label,
+                    text = "$percent% · ${roll.status.label}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -268,9 +316,9 @@ private fun ConsumableRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ConsumePanel(
+private fun ConsumeSheet(
     state: ConsumeUiState,
     selected: ConsumableRoll,
     onInputChange: (String) -> Unit,
@@ -278,32 +326,37 @@ private fun ConsumePanel(
     onClear: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorSpec = remember(selected.item.id, selected.item.colorName, selected.item.colorHexes, selected.item.colorHex) {
         ColorSpec.fromItem(selected.item.colorName, selected.item.colorHexes, selected.item.colorHex)
     }
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
-    val quickAmounts = listOf(10, 20, 50, 100)
-        .filter { it < selected.remainingGrams }
-        .toMutableList()
-        .apply { add(selected.remainingGrams) }
+    val presets = listOf(50, 100, 200)
+    val after = state.remainingAfter ?: selected.remainingGrams
+    val statusAfter = state.statusAfter ?: selected.status
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        shadowElevation = 12.dp
+    ModalBottomSheet(
+        onDismissRequest = onClear,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = Color.Black.copy(alpha = 0.32f)
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "登记消耗",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = "${selected.shortNumber} · ${selected.item.brandName} · " +
-                            "${selected.item.typeLabel} · ${selected.item.colorName}",
+                            selected.item.typeLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -315,11 +368,12 @@ private fun ConsumePanel(
                 }
             }
 
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SpoolGauge(
                     hexes = colorSpec.hexes,
                     percent = percent,
-                    size = 56.dp,
+                    size = 58.dp,
                     paintSeed = selected.item.id.hashCode()
                 )
                 Spacer(Modifier.width(12.dp))
@@ -330,9 +384,11 @@ private fun ConsumePanel(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "单卷 ${Formatters.gramsToKg(selected.item.unitWeightGrams)} kg · $percent%",
+                        text = "${selected.item.colorName} · $percent%",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -342,29 +398,35 @@ private fun ConsumePanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${state.remainingAfter ?: selected.remainingGrams} g",
+                        text = "$after g",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = (state.statusAfter ?: selected.status).label,
+                        text = statusAfter.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                quickAmounts.forEach { amount ->
-                    val isLast = amount == selected.remainingGrams
+                presets.forEach { amount ->
                     AmountChip(
-                        label = if (isLast) "用完" else "$amount g",
+                        label = "$amount g",
                         selected = state.consumeGrams == amount,
+                        enabled = amount < selected.remainingGrams,
                         onClick = { onQuickAmount(amount) }
                     )
                 }
+                AmountChip(
+                    label = "用尽",
+                    selected = state.consumeGrams == selected.remainingGrams,
+                    enabled = true,
+                    onClick = { onQuickAmount(selected.remainingGrams) }
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -375,9 +437,7 @@ private fun ConsumePanel(
                 suffix = { Text("g") },
                 singleLine = true,
                 isError = state.inputError != null,
-                supportingText = {
-                    Text(state.inputError ?: "输入本次消耗克数")
-                },
+                supportingText = state.inputError?.let { error -> { Text(error) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -387,7 +447,7 @@ private fun ConsumePanel(
                 enabled = state.canConfirm,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
             ) {
                 Text(
                     when {
@@ -406,29 +466,29 @@ private fun ConsumePanel(
 private fun AmountChip(
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(999.dp)
     Surface(
         modifier = Modifier
             .clip(shape)
-            .clickable(onClick = onClick),
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
+        color = when {
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surface
         },
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        contentColor = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
@@ -465,11 +525,6 @@ private fun EmptyConsumeState(hasAny: Boolean, hasQuery: Boolean) {
                 else -> "暂无可消耗耗材"
             },
             style = MaterialTheme.typography.titleMedium
-        )
-        Text(
-            text = if (hasAny) "换个关键词试试，或先到库存页处理散盘 / 已用尽耗材" else "先去「入库」登记第一份耗材吧",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
