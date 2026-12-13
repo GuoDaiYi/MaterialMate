@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.SpoolRecord
+import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.MaterialInfo
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorPick
@@ -87,6 +88,9 @@ import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
 import java.time.LocalDate
+
+/** 编辑窗口里「当前重量不在单卷重量字典中」时使用的占位 id（真实字典 id 均为正数）。 */
+private const val NON_DICTIONARY_WEIGHT_ID = -1L
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -816,10 +820,25 @@ private fun MaterialInfoDialog(
         )
     }
     var showColorPicker by remember { mutableStateOf(false) }
-    var weight by remember(item.id, dictionaries.weights) {
+    // 入库时自定义的重量不在字典里（自定义重量只对入库草稿生效），
+    // 这里把当前重量补成一个选项，避免打开编辑窗口就被静默改成字典第一个预设。
+    val weightOptions = remember(item.id, item.unitWeightGrams, dictionaries.weights) {
+        if (dictionaries.weights.any { it.grams == item.unitWeightGrams }) {
+            dictionaries.weights
+        } else {
+            listOf(
+                WeightPresetEntity(
+                    id = NON_DICTIONARY_WEIGHT_ID,
+                    grams = item.unitWeightGrams,
+                    sortOrder = Int.MIN_VALUE
+                )
+            ) + dictionaries.weights
+        }
+    }
+    var weight by remember(item.id, weightOptions) {
         mutableStateOf(
-            dictionaries.weights.firstOrNull { it.grams == item.unitWeightGrams }
-                ?: dictionaries.weights.firstOrNull()
+            weightOptions.firstOrNull { it.grams == item.unitWeightGrams }
+                ?: weightOptions.firstOrNull()
         )
     }
     var priceText by remember(item.id) {
@@ -877,7 +896,7 @@ private fun MaterialInfoDialog(
                 )
                 DialogPicker(
                     label = "单卷重量",
-                    options = dictionaries.weights,
+                    options = weightOptions,
                     selected = weight,
                     optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
                     onSelect = { weight = it }

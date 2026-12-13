@@ -22,6 +22,7 @@ import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.PriceMath
+import com.materialmate.app.domain.WeightInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +69,8 @@ data class InboundUiState(
     val selectedSubtypeId: Long? = null,
     val selectedColors: List<ColorPick> = emptyList(),
     val selectedWeightId: Long? = null,
+    /** 入库时自定义的单卷重量（克）；非空时覆盖字典选中的重量，且不写入字典。 */
+    val customWeightGrams: Int? = null,
     val rollsInput: String = "1",
     val unitPriceInput: String = "",
     val totalPriceInput: String = "",
@@ -108,6 +111,10 @@ data class InboundUiState(
     val selectedWeight: WeightPresetEntity?
         get() = dictionaries.weights.firstOrNull { it.id == selectedWeightId }
 
+    /** 当前生效的单卷重量：自定义重量优先，其次才是字典预设。 */
+    val selectedWeightGrams: Int?
+        get() = customWeightGrams ?: selectedWeight?.grams
+
     val effectiveRolls: Int
         get() {
             val value = parsedRolls ?: return 1
@@ -139,7 +146,7 @@ data class InboundUiState(
             ?.takeIf { it <= PriceMath.totalFromUnit(Int.MAX_VALUE, effectiveRolls) }
 
     val totalWeightGrams: Int
-        get() = (selectedWeight?.grams ?: 0) * effectiveRolls
+        get() = (selectedWeightGrams ?: 0) * effectiveRolls
 
     val totalPriceCents: Long
         get() = when (lastEditedPrice) {
@@ -188,13 +195,20 @@ class InboundViewModel(
                 }
                 .collect { dictionaries ->
                 _state.update { current ->
+                    // 自定义重量生效时不要再回落到字典默认值，否则切换标签 / 字典刷新会丢掉草稿
+                    val resolvedWeightId = if (current.customWeightGrams != null) {
+                        null
+                    } else {
+                        current.selectedWeightId
+                            ?.takeIf { id -> dictionaries.weights.any { it.id == id } }
+                            ?: defaultWeightId(dictionaries)
+                    }
                     current.copy(
                         dictionaries = dictionaries,
                         selectedSubtypeId = current.selectedSubtypeId
                             ?.takeIf { id -> dictionaries.subtypes.any { it.id == id } }
                             ?: defaultSubtypeId(dictionaries),
-                        selectedWeightId = current.selectedWeightId
-                            ?: defaultWeightId(dictionaries)
+                        selectedWeightId = resolvedWeightId
                     )
                 }
             }
@@ -222,7 +236,24 @@ class InboundViewModel(
         state.copy(selectedColors = sorted)
     }
 
-    fun onWeightSelected(id: Long) = _state.update { it.copy(selectedWeightId = id) }
+    fun onWeightSelected(id: Long) =
+        _state.update { it.copy(selectedWeightId = id, customWeightGrams = null) }
+
+    /**
+     * 应用入库时自定义的单卷重量。与字典预设克数相同时直接选中该预设，
+     * 否则只在当前草稿内生效（不写库，下次进入入库页回到默认 1 kg）。
+     */
+    fun onCustomWeightSelected(grams: Int) = _state.update { state ->
+        if (!WeightInput.isAllowed(grams)) {
+            return@update state.copy(message = "自定义单卷重量需在 ${WeightInput.RANGE_HINT} kg 之间")
+        }
+        val preset = state.dictionaries.weights.firstOrNull { it.grams == grams }
+        if (preset != null) {
+            state.copy(selectedWeightId = preset.id, customWeightGrams = null)
+        } else {
+            state.copy(selectedWeightId = null, customWeightGrams = grams)
+        }
+    }
 
     fun onRollsChange(input: String) {
         _state.update { state ->
@@ -273,7 +304,7 @@ class InboundViewModel(
         val type = current.selectedType ?: return postMessage("请先选择种类")
         val subtype = current.selectedSubtype ?: return postMessage("请先选择子项")
         val colorSpec = current.colorSpec ?: return postMessage("请先选择颜色")
-        val weight = current.selectedWeight ?: return postMessage("请先选择单卷重量")
+        val weightGrams = current.selectedWeightGrams ?: return postMessage("请先选择单卷重量")
 
         if (current.rollsInput.isBlank()) return postMessage("请填写卷数")
         current.rollsError?.let { return postMessage(it) }
@@ -298,7 +329,7 @@ class InboundViewModel(
                     colorCode = colorSpec.joinedCodes,
                     colorHex = colorSpec.primaryHex,
                     colorHexes = colorSpec.joinedHexes,
-                    unitWeightGrams = weight.grams,
+                    unitWeightGrams = weightGrams,
                     rolls = current.effectiveRolls,
                     unitPriceCents = PriceMath.parseInputToCents(current.unitPriceInput) ?: 0,
                     totalPriceCents = current.totalPriceCents,
@@ -364,6 +395,7 @@ class InboundViewModel(
         dictionaries = dictionaries,
         selectedSubtypeId = defaultSubtypeId(dictionaries),
         selectedWeightId = defaultWeightId(dictionaries),
+        customWeightGrams = null,
         spoolTypes = spoolTypes,
         spools = spools
     )

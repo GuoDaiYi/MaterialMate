@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,10 +58,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.OriginalSpoolType
+import com.materialmate.app.domain.WeightInput
 import com.materialmate.app.ui.components.ColorPickerSheet
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
@@ -76,6 +79,7 @@ fun InboundScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showColorPicker by remember { mutableStateOf(false) }
     var showSpoolPicker by remember { mutableStateOf(false) }
+    var showCustomWeight by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val defaultNewSpoolType = state.selectedBrand?.let { brand ->
@@ -114,7 +118,7 @@ fun InboundScreen(
                 brandName = state.selectedBrand?.name,
                 typeName = state.typeLabel,
                 colorSpec = state.colorSpec,
-                unitWeightGrams = state.selectedWeight?.grams
+                unitWeightGrams = state.selectedWeightGrams
             )
 
             SectionLabel("耗材信息")
@@ -165,16 +169,11 @@ fun InboundScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PickerField(
-                    label = "单卷重量",
-                    options = state.dictionaries.weights,
-                    selectedText = state.selectedWeight?.let {
-                        "${Formatters.gramsToKg(it.grams)} kg"
-                    },
-                    optionText = { "${Formatters.gramsToKg(it.grams)} kg" },
+                WeightField(
+                    weights = state.dictionaries.weights,
+                    selectedGrams = state.selectedWeightGrams,
                     onSelect = { viewModel.onWeightSelected(it.id) },
-                    // 与同为数字的「卷数」保持一致，重量文字居中显示
-                    centerValue = true,
+                    onCustomClick = { showCustomWeight = true },
                     modifier = Modifier.weight(1f)
                 )
                 RollsField(
@@ -268,6 +267,17 @@ fun InboundScreen(
             onConfirm = { picks ->
                 viewModel.onColorsChanged(picks)
                 showColorPicker = false
+            }
+        )
+    }
+
+    if (showCustomWeight) {
+        CustomWeightDialog(
+            initialGrams = state.customWeightGrams,
+            onDismiss = { showCustomWeight = false },
+            onConfirm = { grams ->
+                viewModel.onCustomWeightSelected(grams)
+                showCustomWeight = false
             }
         )
     }
@@ -555,7 +565,6 @@ private fun <T> PickerField(
     optionText: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    centerValue: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     optionLeading: (@Composable (T) -> Unit)? = null
 ) {
@@ -577,7 +586,7 @@ private fun <T> PickerField(
                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
             },
             textStyle = LocalTextStyle.current.copy(
-                textAlign = if (centerValue) TextAlign.Center else TextAlign.Start
+                textAlign = TextAlign.Start
             ),
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -599,6 +608,111 @@ private fun <T> PickerField(
             }
         }
     }
+}
+
+/**
+ * 单卷重量下拉：字典预设 + 末尾「自定义…」入口。
+ * 自定义重量只在本次入库草稿内生效，不会写进单卷重量字典。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WeightField(
+    weights: List<WeightPresetEntity>,
+    selectedGrams: Int?,
+    onSelect: (WeightPresetEntity) -> Unit,
+    onCustomClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selectedGrams?.let { Formatters.gramsToKgWithUnit(it) } ?: "",
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("单卷重量") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            // 与同为数字的「卷数」保持一致，重量文字居中显示
+            textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            weights.forEach { preset ->
+                DropdownMenuItem(
+                    text = { Text(Formatters.gramsToKgWithUnit(preset.grams)) },
+                    onClick = {
+                        onSelect(preset)
+                        expanded = false
+                    }
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("自定义…") },
+                onClick = {
+                    expanded = false
+                    onCustomClick()
+                }
+            )
+        }
+    }
+}
+
+/** 自定义单卷重量窗口：千克输入，最多 3 位小数，范围 0.05–20 kg。 */
+@Composable
+private fun CustomWeightDialog(
+    initialGrams: Int?,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var text by remember(initialGrams) {
+        mutableStateOf(initialGrams?.let { Formatters.gramsToKg(it) } ?: "")
+    }
+    val grams = WeightInput.parseGrams(text)
+    val isError = text.isNotBlank() && grams == null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义单卷重量") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(8) },
+                label = { Text("单卷重量") },
+                suffix = { Text("kg") },
+                placeholder = { Text(WeightInput.RANGE_HINT) },
+                singleLine = true,
+                isError = isError,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { grams?.let(onConfirm) },
+                enabled = grams != null
+            ) {
+                Text("确定")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
 }
 
 /** 颜色格：只读输入框 + 透明点击层，点一下打开选色弹层。 */
