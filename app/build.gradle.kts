@@ -13,8 +13,8 @@ android {
         applicationId = "com.materialmate.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 31
-        versionName = "3.10"
+        versionCode = 32
+        versionName = "3.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

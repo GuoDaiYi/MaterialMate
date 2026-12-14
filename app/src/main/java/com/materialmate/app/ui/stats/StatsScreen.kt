@@ -172,8 +172,9 @@ private fun TodayCard(grams: Long, costCents: Long) {
 /* ────────────────────────── 颜色库存 ────────────────────────── */
 
 private const val COLOR_STOCK_COLUMNS = 5
-private val COLOR_STOCK_BAR_HEIGHT = 56.dp
-private val COLOR_STOCK_BAR_WIDTH = 16.dp
+// v3.11 起竖条整体缩到原来的一半，看板更轻、行距更紧凑
+private val COLOR_STOCK_BAR_HEIGHT = 28.dp
+private val COLOR_STOCK_BAR_WIDTH = 8.dp
 
 /**
  * 颜色库存看板：每个颜色一个竖条，一行 5 个，颜色多时自动换行。
@@ -276,12 +277,12 @@ private fun ColorStockColumn(
             modifier = Modifier
                 .width(COLOR_STOCK_BAR_WIDTH)
                 .height(COLOR_STOCK_BAR_HEIGHT)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(3.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant,
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(3.dp)
                 ),
             contentAlignment = Alignment.BottomCenter
         ) {
@@ -289,13 +290,13 @@ private fun ColorStockColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(fraction)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(2.dp))
                     .background(barColor)
                     // 白 / 黑等极端明度的线材靠一圈细描边与轨道区分
                     .border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(5.dp)
+                        shape = RoundedCornerShape(2.dp)
                     )
             )
         }
