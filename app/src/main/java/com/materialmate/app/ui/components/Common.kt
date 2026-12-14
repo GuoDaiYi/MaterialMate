@@ -52,6 +52,26 @@ fun parseHexColor(hex: String): Color = try {    val normalized = if (hex.starts
     Color(0xFF8B93A3)
 }
 
+/**
+ * 线材色用于色块 / 竖条时的可读性修正，规则与料盘（[SpoolGauge]）一致：
+ * 深色主题下过暗的线材提亮、浅色主题下过亮的线材压暗，半透明色保持原样。
+ * 只影响展示，不改写库存里保存的颜色值。
+ */
+fun filamentDisplayColor(
+    hex: String,
+    isDark: Boolean,
+    onSurface: Color,
+    onSurfaceVariant: Color
+): Color {
+    val base = parseHexColor(hex)
+    return when {
+        base.alpha < 1f -> base
+        isDark && base.luminance() < 0.12f -> lerp(base, onSurface, 0.35f)
+        base.luminance() > 0.8f -> lerp(base, onSurfaceVariant, 0.62f)
+        else -> base
+    }
+}
+
 /** 半透明色的棋盘格跟随主题，深浅色下都能看清底纹；供单色与多色圆形色标共用。 */
 @Composable
 private fun Checkerboard(modifier: Modifier = Modifier) {

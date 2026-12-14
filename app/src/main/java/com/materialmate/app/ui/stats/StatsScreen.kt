@@ -2,6 +2,7 @@ package com.materialmate.app.ui.stats
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,10 +58,10 @@ import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.ui.components.ChartSeries
-import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.MultiLineChart
 import com.materialmate.app.ui.components.StackedBarChart
 import com.materialmate.app.ui.components.chartPalette
+import com.materialmate.app.ui.components.filamentDisplayColor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -169,9 +171,15 @@ private fun TodayCard(grams: Long, costCents: Long) {
 
 /* ────────────────────────── 颜色库存 ────────────────────────── */
 
+private const val COLOR_STOCK_COLUMNS = 5
+private val COLOR_STOCK_BAR_HEIGHT = 56.dp
+private val COLOR_STOCK_BAR_WIDTH = 16.dp
+
 /**
- * 颜色库存看板：每个颜色一行，显示卷数与剩余克数，并用横条表示相对数量。
+ * 颜色库存看板：每个颜色一个竖条，一行 5 个，颜色多时自动换行。
  *
+ * 竖条高度以**库存最多的颜色为 100%**（其余颜色按剩余克数与它相除），
+ * 竖条用该颜色自己的 HEX 填充，浅色（白）与深色（黑）在轨道描边下都能看清。
  * 多色卷（丝绸料）按所含每个颜色各计一次，因此不在标题上展示跨颜色合计，
  * 只在底部用小字说明，避免用户误以为各颜色之和等于总库存。
  */
@@ -207,52 +215,35 @@ private fun ColorStockCard(stocks: List<ColorStock>, multiColorRolls: Int) {
                 return@Column
             }
             val maxGrams = stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L)
-            stocks.forEach { stock ->
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorSwatch(hex = stock.hex, size = 14.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = stock.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${stock.rolls} 卷",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = Formatters.gramsToKgWithUnit(stock.remainingGrams),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Spacer(Modifier.height(5.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(
-                                fraction = (stock.remainingGrams.toFloat() / maxGrams)
-                                    .coerceIn(0.04f, 1f)
+            Spacer(Modifier.height(12.dp))
+            // 网格与「选择耗材颜色」弹层一致：一行 5 个、列间距 4dp、行间距 8dp
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                stocks.chunked(COLOR_STOCK_COLUMNS).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        row.forEach { stock ->
+                            ColorStockColumn(
+                                stock = stock,
+                                fraction = (stock.remainingGrams.toFloat() / maxGrams).coerceIn(0f, 1f),
+                                modifier = Modifier.weight(1f)
                             )
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
+                        }
+                        // 最后一行不足 5 个时补空位，保持列宽与上一行一致
+                        repeat(COLOR_STOCK_COLUMNS - row.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "竖条以库存最多的颜色为 100%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (multiColorRolls > 0) {
-                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "多色卷按所含颜色各计一次（共 $multiColorRolls 卷）",
                     style = MaterialTheme.typography.labelSmall,
@@ -260,6 +251,73 @@ private fun ColorStockCard(stocks: List<ColorStock>, multiColorRolls: Int) {
                 )
             }
         }
+    }
+}
+
+/** 网格里的一个颜色：竖条 + 颜色名 + 卷数 + 剩余克数。 */
+@Composable
+private fun ColorStockColumn(
+    stock: ColorStock,
+    fraction: Float,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        val scheme = MaterialTheme.colorScheme
+        val barColor = filamentDisplayColor(
+            hex = stock.hex,
+            isDark = scheme.surface.luminance() < 0.5f,
+            onSurface = scheme.onSurface,
+            onSurfaceVariant = scheme.onSurfaceVariant
+        )
+        Box(
+            modifier = Modifier
+                .width(COLOR_STOCK_BAR_WIDTH)
+                .height(COLOR_STOCK_BAR_HEIGHT)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    shape = RoundedCornerShape(6.dp)
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(fraction)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(barColor)
+                    // 白 / 黑等极端明度的线材靠一圈细描边与轨道区分
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(5.dp)
+                    )
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stock.name,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${stock.rolls} 卷",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Text(
+            text = Formatters.gramsToKgWithUnit(stock.remainingGrams),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
