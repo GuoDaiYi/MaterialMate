@@ -306,7 +306,7 @@ private fun ConsumableRow(
                     maxLines = 1
                 )
                 Text(
-                    text = "$percent% · ${roll.status.label}",
+                    text = "$percent%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -333,7 +333,6 @@ private fun ConsumeSheet(
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
     val presets = listOf(50, 100, 200)
     val after = state.remainingAfter ?: selected.remainingGrams
-    val statusAfter = state.statusAfter ?: selected.status
 
     ModalBottomSheet(
         onDismissRequest = onClear,
@@ -402,11 +401,6 @@ private fun ConsumeSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = statusAfter.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
