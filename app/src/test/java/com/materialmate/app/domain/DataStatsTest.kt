@@ -162,8 +162,8 @@ class DataStatsTest {
         )
         val spec = stats.priceSpecs.first()
         assertEquals(2, spec.points.size)
-        assertEquals("1 月", spec.points[0].monthLabel)
-        assertEquals("3 月", spec.points[1].monthLabel)
+        assertEquals("1 月", spec.points[0].label)
+        assertEquals("3 月", spec.points[1].label)
     }
 
     @Test
@@ -179,11 +179,12 @@ class DataStatsTest {
         )
         val spec = stats.priceSpecs.first()
         val axis = spec.axis()
-        // 采购跨度 1 月 → 3 月：横轴逐月展开，2 月没有采购，值为 null
-        assertEquals(3, spec.spanMonths)
+        // 采购跨度 1 月 → 3 月（59 天）：按月展开，2 月没有采购，值为 null
+        assertEquals(PriceAxisUnit.MONTH, spec.unit)
+        assertEquals(PriceAxisUnit.MONTH, axis.unit)
+        assertEquals(3, axis.spanUnits)
         assertEquals(listOf("1 月", "2 月", "3 月"), axis.labels)
         assertEquals(listOf(6400L, null, 7200L), axis.values)
-        assertFalse(axis.crossYear)
     }
 
     @Test
@@ -198,10 +199,47 @@ class DataStatsTest {
             category = null
         )
         val axis = stats.priceSpecs.first().axis()
-        assertEquals(5, axis.spanMonths)
+        assertEquals(PriceAxisUnit.MONTH, axis.unit)
+        assertEquals(5, axis.spanUnits)
         assertEquals(listOf("25/11", "25/12", "26/01", "26/02", "26/03"), axis.labels)
         assertEquals(listOf(6400L, null, null, null, 7200L), axis.values)
-        assertTrue(axis.crossYear)
+    }
+
+    @Test
+    fun priceAxisUsesDaysWhenPurchaseSpanIsShort() {
+        val december = item("a", inboundDate = "2026-12-01", priceCents = 6900)
+        val later = item("b", inboundDate = "2026-12-04", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(december, later),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        val spec = stats.priceSpecs.first()
+        val axis = spec.axis()
+        // 跨度 3 天：按天展开，中间没有采购的日期为 null
+        assertEquals(PriceAxisUnit.DAY, spec.unit)
+        assertEquals(listOf("12/1", "12/2", "12/3", "12/4"), axis.labels)
+        assertEquals(listOf(6900L, null, null, 7200L), axis.values)
+        assertEquals(2, spec.points.size)
+    }
+
+    @Test
+    fun priceAxisSwitchesToMonthsBeyondFortyFiveDays() {
+        val june = item("a", inboundDate = "2026-06-01", priceCents = 6900)
+        val august = item("b", inboundDate = "2026-08-01", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(june, august),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        val axis = stats.priceSpecs.first().axis()
+        assertEquals(PriceAxisUnit.MONTH, axis.unit)
+        assertEquals(listOf("6 月", "7 月", "8 月"), axis.labels)
+        assertEquals(listOf(6900L, null, 7200L), axis.values)
     }
 
     @Test

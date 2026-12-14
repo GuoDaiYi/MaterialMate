@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -396,15 +395,6 @@ private fun ConsumptionTrendCard(
 
 /* ────────────────────────── 价格走势 ────────────────────────── */
 
-/** 横轴每多一个月份，卡片就加宽 48dp：采购跨度越长，价格卡越宽。 */
-private val PRICE_MONTH_SLOT = 48.dp
-
-/** 卡片内纵轴标签、间距与内边距占用的固定宽度。 */
-private val PRICE_CARD_CHROME = 80.dp
-
-/** 跨度很短的价格卡收窄后的下限，仍要放得下最新价与涨跌幅。 */
-private val PRICE_CARD_MIN_WIDTH = 200.dp
-
 @Composable
 private fun PriceCarouselHeader() {
     Row(
@@ -448,27 +438,20 @@ private fun PriceCarousel(specs: List<SpecPrice>, palette: List<Color>) {
 
     val listState = rememberLazyListState()
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        // 上限仍是一屏一张卡（父宽 90%），下限是短跨度卡片的收窄宽度：
-        // 跨度短时卡片变窄、一屏能看到更多规格；跨度长时保持原来的满宽卡片。
-        val maxCardWidth = maxWidth * 0.9f
-        val minCardWidth = minOf(PRICE_CARD_MIN_WIDTH, maxCardWidth)
-        LazyRow(
-            state = listState,
-            flingBehavior = flingBehavior,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(specs, key = { it.displayName }) { spec ->
-                val axis = remember(spec) { spec.axis() }
-                val desired = PRICE_MONTH_SLOT * axis.spanMonths.coerceAtLeast(1) + PRICE_CARD_CHROME
-                PriceSpecCard(
-                    spec = spec,
-                    axis = axis,
-                    color = palette[(spec.displayName.hashCode() and Int.MAX_VALUE) % palette.size],
-                    modifier = Modifier.width(desired.coerceIn(minCardWidth, maxCardWidth))
-                )
-            }
+    LazyRow(
+        state = listState,
+        flingBehavior = flingBehavior,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        items(specs, key = { it.displayName }) { spec ->
+            PriceSpecCard(
+                spec = spec,
+                axis = remember(spec) { spec.axis() },
+                color = palette[(spec.displayName.hashCode() and Int.MAX_VALUE) % palette.size],
+                // 每张卡固定同宽（父宽 90%），不随采购跨度伸缩
+                modifier = Modifier.fillParentMaxWidth(0.9f)
+            )
         }
     }
 }
