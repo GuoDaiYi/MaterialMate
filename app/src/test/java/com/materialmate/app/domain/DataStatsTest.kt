@@ -167,6 +167,44 @@ class DataStatsTest {
     }
 
     @Test
+    fun priceAxisExpandsPurchaseSpanAndLeavesEmptyMonths() {
+        val january = item("a", inboundDate = "2026-01-10", priceCents = 6400)
+        val march = item("b", inboundDate = "2026-03-10", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(january, march),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        val spec = stats.priceSpecs.first()
+        val axis = spec.axis()
+        // 采购跨度 1 月 → 3 月：横轴逐月展开，2 月没有采购，值为 null
+        assertEquals(3, spec.spanMonths)
+        assertEquals(listOf("1 月", "2 月", "3 月"), axis.labels)
+        assertEquals(listOf(6400L, null, 7200L), axis.values)
+        assertFalse(axis.crossYear)
+    }
+
+    @Test
+    fun priceAxisCrossesYearsWithYearLabels() {
+        val november = item("a", inboundDate = "2025-11-10", priceCents = 6400)
+        val march = item("b", inboundDate = "2026-03-10", priceCents = 7200)
+        val stats = StatsEngine.analyze(
+            items = listOf(november, march),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        val axis = stats.priceSpecs.first().axis()
+        assertEquals(5, axis.spanMonths)
+        assertEquals(listOf("25/11", "25/12", "26/01", "26/02", "26/03"), axis.labels)
+        assertEquals(listOf(6400L, null, null, null, 7200L), axis.values)
+        assertTrue(axis.crossYear)
+    }
+
+    @Test
     fun actualConsumptionComesFromLedgerByDay() {
         val roll = item("a", remaining = 700, inboundDate = "2026-11-01", status = MaterialStatus.IN_USE)
         val log = log(roll, grams = 300, date = today.minusDays(2))

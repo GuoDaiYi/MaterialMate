@@ -78,9 +78,27 @@ data class SpecKey(
         }
 }
 
-data class PricePoint(val monthLabel: String, val centsPerKg: Long)
+data class PricePoint(
+    /** 该点所属的采购月份 */
+    val month: YearMonth,
+    val monthLabel: String,
+    val centsPerKg: Long
+)
 
-/** 同一规格在统计窗口内的购入价格汇总；[points] 固定看近 12 个月。 */
+/**
+ * 价格折线的逐月横轴：从首次采购月展开到最近采购月，没有采购的月份值为 null，
+ * 让折线各点的横向位置与真实时间跨度一致（数据页按 [spanMonths] 决定卡片宽度）。
+ */
+data class PriceAxis(
+    val labels: List<String>,
+    val values: List<Long?>,
+    /** 横轴跨越的月份数（含首尾）；没有采购记录时为 0 */
+    val spanMonths: Int,
+    /** 首次与最近采购月跨年时，标签带两位年份（如 26/03） */
+    val crossYear: Boolean
+)
+
+/** 同一规格的购入价格汇总；[points] 只包含实际采购月份，逐月横轴见 [SpecPrice.axis]。 */
 data class SpecPrice(
     val key: SpecKey,
     val displayName: String,
@@ -95,6 +113,52 @@ data class SpecPrice(
     val latestDate: LocalDate? = null
 ) {
     val hasChange: Boolean get() = points.size >= 2
+
+    /** 首次采购月（横轴起点）。 */
+    val firstMonth: YearMonth? get() = points.minOfOrNull { it.month }
+
+    /** 最近采购月（横轴终点）。 */
+    val latestMonth: YearMonth? get() = points.maxOfOrNull { it.month }
+
+    /** 首次采购月 → 最近采购月跨越的月份数（含首尾），没有采购记录时为 0。 */
+    val spanMonths: Int
+        get() {
+            val first = firstMonth ?: return 0
+            val latest = latestMonth ?: return 0
+            return ChronoUnit.MONTHS.between(first, latest).toInt() + 1
+        }
+
+    /**
+     * 逐月展开的横轴：只有实际采购的月份有值，其余月份为 null（折线跨过空月相连）。
+     * 数据页用 [spanMonths] 决定价格卡片宽度，所以采购跨度越长卡片越宽。
+     */
+    fun axis(): PriceAxis {
+        val first = firstMonth ?: return PriceAxis(emptyList(), emptyList(), 0, false)
+        val latest = latestMonth ?: return PriceAxis(emptyList(), emptyList(), 0, false)
+        val crossYear = first.year != latest.year
+        val byMonth = points.associateBy { it.month }
+        val labels = ArrayList<String>(spanMonths)
+        val values = ArrayList<Long?>(spanMonths)
+        var month = first
+        while (!month.isAfter(latest)) {
+            labels += priceMonthLabel(month, crossYear)
+            values += byMonth[month]?.centsPerKg
+            month = month.plusMonths(1)
+        }
+        return PriceAxis(
+            labels = labels,
+            values = values,
+            spanMonths = labels.size,
+            crossYear = crossYear
+        )
+    }
+}
+
+/** 价格横轴标签：跨度跨年时用「25/11」，否则用「11 月」。 */
+private fun priceMonthLabel(month: YearMonth, crossYear: Boolean): String = if (crossYear) {
+    "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+} else {
+    "${month.monthValue} 月"
 }
 
 data class UsageRank(
@@ -966,11 +1030,8 @@ object StatsEngine {
             val monthGrams = monthEntries.sumOf { it.grams }
             val monthAmount = monthEntries.sumOf { it.record.amountCents }
             PricePoint(
-                monthLabel = if (crossYear) {
-                    "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
-                } else {
-                    "${month.monthValue} 月"
-                },
+                month = month,
+                monthLabel = priceMonthLabel(month, crossYear),
                 centsPerKg = if (monthGrams > 0) monthAmount * 1000 / monthGrams else 0L
             )
         }

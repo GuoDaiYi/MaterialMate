@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorStock
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.PriceAxis
 import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.ui.components.ChartSeries
@@ -393,6 +396,15 @@ private fun ConsumptionTrendCard(
 
 /* ────────────────────────── 价格走势 ────────────────────────── */
 
+/** 横轴每多一个月份，卡片就加宽 48dp：采购跨度越长，价格卡越宽。 */
+private val PRICE_MONTH_SLOT = 48.dp
+
+/** 卡片内纵轴标签、间距与内边距占用的固定宽度。 */
+private val PRICE_CARD_CHROME = 80.dp
+
+/** 跨度很短的价格卡收窄后的下限，仍要放得下最新价与涨跌幅。 */
+private val PRICE_CARD_MIN_WIDTH = 200.dp
+
 @Composable
 private fun PriceCarouselHeader() {
     Row(
@@ -436,18 +448,27 @@ private fun PriceCarousel(specs: List<SpecPrice>, palette: List<Color>) {
 
     val listState = rememberLazyListState()
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
-    LazyRow(
-        state = listState,
-        flingBehavior = flingBehavior,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        items(specs, key = { it.displayName }) { spec ->
-            PriceSpecCard(
-                spec = spec,
-                color = palette[(spec.displayName.hashCode() and Int.MAX_VALUE) % palette.size],
-                modifier = Modifier.fillParentMaxWidth(0.9f)
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // 上限仍是一屏一张卡（父宽 90%），下限是短跨度卡片的收窄宽度：
+        // 跨度短时卡片变窄、一屏能看到更多规格；跨度长时保持原来的满宽卡片。
+        val maxCardWidth = maxWidth * 0.9f
+        val minCardWidth = minOf(PRICE_CARD_MIN_WIDTH, maxCardWidth)
+        LazyRow(
+            state = listState,
+            flingBehavior = flingBehavior,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(specs, key = { it.displayName }) { spec ->
+                val axis = remember(spec) { spec.axis() }
+                val desired = PRICE_MONTH_SLOT * axis.spanMonths.coerceAtLeast(1) + PRICE_CARD_CHROME
+                PriceSpecCard(
+                    spec = spec,
+                    axis = axis,
+                    color = palette[(spec.displayName.hashCode() and Int.MAX_VALUE) % palette.size],
+                    modifier = Modifier.width(desired.coerceIn(minCardWidth, maxCardWidth))
+                )
+            }
         }
     }
 }
@@ -455,6 +476,7 @@ private fun PriceCarousel(specs: List<SpecPrice>, palette: List<Color>) {
 @Composable
 private fun PriceSpecCard(
     spec: SpecPrice,
+    axis: PriceAxis,
     color: Color,
     modifier: Modifier = Modifier
 ) {
@@ -491,15 +513,15 @@ private fun PriceSpecCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (spec.points.isNotEmpty()) {
+            if (axis.labels.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 MultiLineChart(
-                    labels = spec.points.map { it.monthLabel },
+                    labels = axis.labels,
                     series = listOf(
                         ChartSeries(
                             name = "元/kg",
                             color = color,
-                            values = spec.points.map { it.centsPerKg.toDouble() }
+                            values = axis.values.map { it?.toDouble() }
                         )
                     ),
                     axisText = ::moneyAxis,
@@ -514,9 +536,10 @@ private fun PriceSpecCard(
 private fun PriceChangeLabel(changePercent: Int, hasChange: Boolean) {
     if (!hasChange) {
         Text(
-            text = "首次采购",
+            text = "首次",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
         return
     }
@@ -541,7 +564,8 @@ private fun PriceChangeLabel(changePercent: Int, hasChange: Boolean) {
             text = if (changePercent == 0) "持平" else "${abs(changePercent)}%",
             style = MaterialTheme.typography.labelSmall,
             color = color,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }
