@@ -104,6 +104,22 @@ data class UsageRank(
     val sharePercent: Int
 )
 
+/**
+ * 一个颜色的当前库存。
+ *
+ * 丝绸料一卷可以有 1–3 个颜色，颜色之间没有主次，无法折算成「某色占这一卷的几成」，
+ * 因此**多色卷按所含每个颜色各计一次**（整卷剩余克数与卷数都计入该颜色）。
+ * 结果是各颜色卷数 / 克数之和可能大于实际库存总量，所以界面不展示跨颜色合计。
+ */
+data class ColorStock(
+    val name: String,
+    val hex: String,
+    val rolls: Int,
+    val remainingGrams: Long,
+    /** 该颜色在当前颜色库存总量中的占比（最大余数法取整，合计恒为 100） */
+    val sharePercent: Int
+)
+
 data class ReplenishSuggestion(
     val name: String,
     val remainingGrams: Long,
@@ -158,6 +174,10 @@ data class DataStats(
     val discardFromPurchasePercent: Int = 0,
     val rollsByStatus: Map<MaterialStatus, Int> = emptyMap(),
     val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
+    /** 每个颜色的当前库存，按剩余克数降序；多色卷在每个所含颜色里各计一次。 */
+    val colorStocks: List<ColorStock> = emptyList(),
+    /** 参与颜色库存统计的多色卷数量，用于界面提示「各计一次」。 */
+    val multiColorRolls: Int = 0,
     val priceSpecs: List<SpecPrice> = emptyList(),
     /** 每种规格的全部采购历史，按日期正序；供价格卡片与测试使用。 */
     val priceHistory: Map<SpecKey, List<PurchaseEntry>> = emptyMap(),
@@ -341,6 +361,8 @@ object StatsEngine {
         val stockItems = scoped.filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
         val currentStockGrams = stockItems.sumOf { it.remainingGrams.toLong() }
         val currentStockValue = estimateValueCents(stockItems)
+        // 颜色库存只看「还有余量」的卷：已用尽（0 g）与已废弃都不构成可用库存
+        val (colorStocks, multiColorRolls) = buildColorStocks(stockItems.filter { it.remainingGrams > 0 })
 
         val recentUsage = usageInWindow(
             items = scoped,
@@ -473,6 +495,8 @@ object StatsEngine {
             },
             rollsByStatus = rollsByStatus,
             gramsByStatus = gramsByStatus,
+            colorStocks = colorStocks,
+            multiColorRolls = multiColorRolls,
             priceSpecs = specPrices,
             priceHistory = purchaseHistory,
             inventoryTrend = inventoryTrend,
@@ -989,6 +1013,52 @@ object StatsEngine {
                 sharePercent = percents[index]
             )
         }
+    }
+
+    /**
+     * 按颜色聚合当前库存。
+     *
+     * 颜色名来自 `colorName`（多色用 `/` 分隔），统一走 [ColorSpec] 还原，
+     * 历史单色数据（只有 `colorHex`）也能正确落到颜色上。
+     * 返回「颜色库存列表（剩余克数降序）」与「多色卷数量」。
+     */
+    private fun buildColorStocks(items: List<InventoryItemEntity>): Pair<List<ColorStock>, Int> {
+        if (items.isEmpty()) return emptyList<ColorStock>() to 0
+        val rolls = HashMap<String, Int>()
+        val grams = HashMap<String, Long>()
+        val hexes = HashMap<String, String>()
+        var multiColorRolls = 0
+        items.forEach { item ->
+            val spec = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
+            if (spec.isEmpty()) return@forEach
+            if (spec.size > 1) multiColorRolls += 1
+            // 同一卷里重复出现的同名颜色只计一次，避免脏数据把卷数算多
+            val seen = HashSet<String>()
+            spec.names.forEachIndexed { index, rawName ->
+                val name = rawName.trim()
+                if (name.isEmpty() || !seen.add(name)) return@forEachIndexed
+                rolls[name] = (rolls[name] ?: 0) + 1
+                grams[name] = (grams[name] ?: 0L) + item.remainingGrams
+                val hex = spec.hexes.getOrElse(index) { item.colorHex }
+                if (hex.isNotBlank() && hexes[name].isNullOrBlank()) hexes[name] = hex
+            }
+        }
+        val ordered = grams.entries.sortedWith(
+            compareByDescending<Map.Entry<String, Long>> { it.value }
+                .thenByDescending { rolls[it.key] ?: 0 }
+                .thenBy { it.key }
+        )
+        val percents = allocatePercents(ordered.map { it.value })
+        val stocks = ordered.mapIndexed { index, entry ->
+            ColorStock(
+                name = entry.key,
+                hex = hexes[entry.key].orEmpty(),
+                rolls = rolls[entry.key] ?: 0,
+                remainingGrams = entry.value,
+                sharePercent = percents[index]
+            )
+        }
+        return stocks to multiColorRolls
     }
 
     private fun estimateValueCents(items: List<InventoryItemEntity>): Long {

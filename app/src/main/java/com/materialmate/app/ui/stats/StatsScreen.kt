@@ -1,6 +1,7 @@
 package com.materialmate.app.ui.stats
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,10 +51,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.domain.ColorStock
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.ui.components.ChartSeries
+import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.MultiLineChart
 import com.materialmate.app.ui.components.StackedBarChart
 import com.materialmate.app.ui.components.chartPalette
@@ -93,6 +98,12 @@ fun StatsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { TodayCard(state.todayGrams, state.todayCostCents) }
+            item {
+                ColorStockCard(
+                    stocks = trend.colorStocks,
+                    multiColorRolls = trend.multiColorRolls
+                )
+            }
             item {
                 ConsumptionTrendCard(
                     range = state.trendRange,
@@ -155,6 +166,102 @@ private fun TodayCard(grams: Long, costCents: Long) {
 }
 
 /* ────────────────────────── 消耗趋势 ────────────────────────── */
+
+/* ────────────────────────── 颜色库存 ────────────────────────── */
+
+/**
+ * 颜色库存看板：每个颜色一行，显示卷数与剩余克数，并用横条表示相对数量。
+ *
+ * 多色卷（丝绸料）按所含每个颜色各计一次，因此不在标题上展示跨颜色合计，
+ * 只在底部用小字说明，避免用户误以为各颜色之和等于总库存。
+ */
+@Composable
+private fun ColorStockCard(stocks: List<ColorStock>, multiColorRolls: Int) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "颜色库存",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (stocks.isEmpty()) "暂无库存" else "${stocks.size} 种颜色",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (stocks.isEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "还没有带余量的耗材，入库后这里会按颜色显示库存。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                return@Column
+            }
+            val maxGrams = stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L)
+            stocks.forEach { stock ->
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ColorSwatch(hex = stock.hex, size = 14.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stock.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${stock.rolls} 卷",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = Formatters.gramsToKgWithUnit(stock.remainingGrams),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(
+                                fraction = (stock.remainingGrams.toFloat() / maxGrams)
+                                    .coerceIn(0.04f, 1f)
+                            )
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+            if (multiColorRolls > 0) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "多色卷按所含颜色各计一次（共 $multiColorRolls 卷）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
