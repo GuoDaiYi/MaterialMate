@@ -1,6 +1,12 @@
 package com.materialmate.app.ui.settings
 
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,11 +19,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
@@ -36,13 +49,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.materialmate.app.R
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
@@ -84,6 +104,16 @@ fun SettingsScreen(
     var showSpoolTypeEditor by remember { mutableStateOf(false) }
     var editingSpoolType by remember { mutableStateOf<SpoolTypeEntity?>(null) }
     var deletingSpoolType by remember { mutableStateOf<SpoolTypeEntity?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
+
+    var brandsExpanded by rememberSaveable { mutableStateOf(false) }
+    var typesExpanded by rememberSaveable { mutableStateOf(false) }
+    var subtypesExpanded by rememberSaveable { mutableStateOf(false) }
+    var colorsExpanded by rememberSaveable { mutableStateOf(false) }
+    var spoolTypesExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val versionName = remember { appVersionName(context) }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -99,14 +129,20 @@ fun SettingsScreen(
     ) {
         item {
             Text(
-                text = "在这里管理入库时可选的耗材字典和料盘种类。修改名称会同步更新库存显示。",
+                text = "在这里管理入库时可选的耗材字典和料盘种类，点击分组可展开或收起。修改名称会同步更新库存显示。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         item {
-            DictionarySection(title = "耗材品牌", onAdd = { addingBrand = true }) {
+            DictionarySection(
+                title = "耗材品牌",
+                count = state.brands.size,
+                expanded = brandsExpanded,
+                onToggle = { brandsExpanded = !brandsExpanded },
+                onAdd = { addingBrand = true }
+            ) {
                 state.brands.forEachIndexed { index, brand ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -122,7 +158,13 @@ fun SettingsScreen(
         }
 
         item {
-            DictionarySection(title = "耗材种类", onAdd = { addingType = true }) {
+            DictionarySection(
+                title = "耗材种类",
+                count = state.types.size,
+                expanded = typesExpanded,
+                onToggle = { typesExpanded = !typesExpanded },
+                onAdd = { addingType = true }
+            ) {
                 state.types.forEachIndexed { index, type ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -137,7 +179,13 @@ fun SettingsScreen(
         }
 
         item {
-            DictionarySection(title = "耗材子项", onAdd = { addingSubtype = true }) {
+            DictionarySection(
+                title = "耗材子项",
+                count = state.subtypes.size,
+                expanded = subtypesExpanded,
+                onToggle = { subtypesExpanded = !subtypesExpanded },
+                onAdd = { addingSubtype = true }
+            ) {
                 state.subtypes.forEachIndexed { index, subtype ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -152,7 +200,13 @@ fun SettingsScreen(
         }
 
         item {
-            DictionarySection(title = "耗材颜色", onAdd = { addingColor = true }) {
+            DictionarySection(
+                title = "耗材颜色",
+                count = state.colors.size,
+                expanded = colorsExpanded,
+                onToggle = { colorsExpanded = !colorsExpanded },
+                onAdd = { addingColor = true }
+            ) {
                 state.colors.forEachIndexed { index, color ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -168,10 +222,16 @@ fun SettingsScreen(
             }
         }
         item {
-            DictionarySection(title = "料盘种类", onAdd = {
-                editingSpoolType = null
-                showSpoolTypeEditor = true
-            }) {
+            DictionarySection(
+                title = "料盘种类",
+                count = state.spoolTypes.size,
+                expanded = spoolTypesExpanded,
+                onToggle = { spoolTypesExpanded = !spoolTypesExpanded },
+                onAdd = {
+                    editingSpoolType = null
+                    showSpoolTypeEditor = true
+                }
+            ) {
                 state.spoolTypes.forEachIndexed { index, type ->
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DictionaryRow(
@@ -186,6 +246,54 @@ fun SettingsScreen(
                 }
             }
         }
+
+        item {
+            Surface(
+                onClick = { showAbout = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "关于",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "材小管 · 版本 $versionName",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAbout) {
+        AboutDialog(
+            versionName = versionName,
+            onDismiss = { showAbout = false }
+        )
     }
 
     if (showSpoolTypeEditor) {
@@ -386,6 +494,9 @@ fun SettingsScreen(
 @Composable
 private fun DictionarySection(
     title: String,
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     onAdd: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -393,19 +504,39 @@ private fun DictionarySection(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onToggle)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${count} 项",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expanded) "收起$title" else "展开$title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 AssistChip(
                     onClick = onAdd,
                     label = { Text("新增") },
@@ -418,11 +549,113 @@ private fun DictionarySection(
                     }
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            content()
+            if (expanded) {
+                Spacer(Modifier.height(4.dp))
+                content()
+            }
         }
     }
 }
+
+@Composable
+private fun AboutDialog(
+    versionName: String,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("关于材小管") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(colorResource(id = R.color.ic_launcher_background)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        contentDescription = "材小管应用图标",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "材小管",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "MaterialMate",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "版本 $versionName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                AboutInfoBlock(
+                    title = "应用介绍",
+                    body = "面向学校兴趣社团 3D 打印室的耗材库存管理工具，支持登记入库、消耗登记、库存管理与数据统计。"
+                )
+                AboutInfoBlock(
+                    title = "数据与隐私",
+                    body = "无需登录、无需联网，所有数据仅保存在本机，不会上传或与第三方共享。"
+                )
+                AboutInfoBlock(
+                    title = "开源许可",
+                    body = "基于 MIT License 开源，使用 Kotlin、Jetpack Compose、Material 3、Room 与 DataStore 构建。"
+                )
+                Text(
+                    text = "© 2026 GuoDaiYi",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
+}
+
+@Composable
+private fun AboutInfoBlock(
+    title: String,
+    body: String
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun appVersionName(context: Context): String = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+}.getOrNull().orEmpty().ifBlank { "未知" }
 
 @Composable
 private fun DictionaryRow(

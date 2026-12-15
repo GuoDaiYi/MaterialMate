@@ -46,19 +46,22 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
-import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.ui.components.ColorDots
@@ -67,6 +70,8 @@ import com.materialmate.app.ui.components.SortMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
+
+private val CONSUME_PRESETS = listOf(50, 100, 200)
 
 @Composable
 fun ConsumeScreen(
@@ -77,6 +82,9 @@ fun ConsumeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    var queryField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length)))
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -98,8 +106,12 @@ fun ConsumeScreen(
         ) {
             item {
                 OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::onQueryChange,
+                    value = queryField,
+                    onValueChange = { raw ->
+                        val limited = limitSearchField(raw)
+                        queryField = limited
+                        viewModel.onQueryChange(limited.text)
+                    },
                     label = { Text("搜索") },
                     placeholder = {
                         Text(
@@ -114,8 +126,11 @@ fun ConsumeScreen(
                         Icon(Icons.Outlined.Search, contentDescription = null)
                     },
                     trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                        if (queryField.text.isNotEmpty()) {
+                            IconButton(onClick = {
+                                queryField = TextFieldValue("")
+                                viewModel.onQueryChange("")
+                            }) {
                                 Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
                             }
                         }
@@ -248,9 +263,7 @@ private fun ConsumableRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val colorSpec = remember(roll.item.id, roll.item.colorName, roll.item.colorHexes, roll.item.colorHex) {
-        ColorSpec.fromItem(roll.item.colorName, roll.item.colorHexes, roll.item.colorHex)
-    }
+    val colorSpec = roll.colorSpec
     val percent = Formatters.remainingPercent(roll.remainingGrams, roll.item.unitWeightGrams)
     val shape = RoundedCornerShape(16.dp)
     Surface(
@@ -327,12 +340,12 @@ private fun ConsumeSheet(
     onConfirm: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val colorSpec = remember(selected.item.id, selected.item.colorName, selected.item.colorHexes, selected.item.colorHex) {
-        ColorSpec.fromItem(selected.item.colorName, selected.item.colorHexes, selected.item.colorHex)
-    }
+    val colorSpec = selected.colorSpec
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
-    val presets = listOf(50, 100, 200)
     val after = state.remainingAfter ?: selected.remainingGrams
+    var amountField by rememberSaveable(selected.item.id, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(state.consumeInput, TextRange(state.consumeInput.length)))
+    }
 
     ModalBottomSheet(
         onDismissRequest = onClear,
@@ -407,26 +420,38 @@ private fun ConsumeSheet(
 
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                presets.forEach { amount ->
+                CONSUME_PRESETS.forEach { amount ->
                     AmountChip(
                         label = "$amount g",
                         selected = state.consumeGrams == amount,
                         enabled = amount < selected.remainingGrams,
-                        onClick = { onQuickAmount(amount) }
+                        onClick = {
+                            val text = amount.toString()
+                            amountField = TextFieldValue(text, TextRange(text.length))
+                            onQuickAmount(amount)
+                        }
                     )
                 }
                 AmountChip(
                     label = "用尽",
                     selected = state.consumeGrams == selected.remainingGrams,
                     enabled = true,
-                    onClick = { onQuickAmount(selected.remainingGrams) }
+                    onClick = {
+                        val text = selected.remainingGrams.toString()
+                        amountField = TextFieldValue(text, TextRange(text.length))
+                        onQuickAmount(selected.remainingGrams)
+                    }
                 )
             }
 
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                value = state.consumeInput,
-                onValueChange = onInputChange,
+                value = amountField,
+                onValueChange = { raw ->
+                    val sanitized = sanitizeConsumeField(raw)
+                    amountField = sanitized
+                    onInputChange(sanitized.text)
+                },
                 label = { Text("本次消耗") },
                 suffix = { Text("g") },
                 singleLine = true,

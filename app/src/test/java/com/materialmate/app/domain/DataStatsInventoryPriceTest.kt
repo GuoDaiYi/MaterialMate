@@ -56,8 +56,13 @@ class DataStatsInventoryPriceTest {
         assertTrue(stats.priceHistory.isNotEmpty())
         val history = stats.priceHistory.values.single()
         assertEquals(2, history.size)
-        assertEquals(7300L, stats.priceSpecs.single().latestCentsPerKg)
-        assertEquals(6400L, stats.priceSpecs.single().firstCentsPerKg)
+        val spec = stats.priceSpecs.single()
+        assertEquals(7300L, spec.latestCentsPerKg)
+        assertEquals(6400L, spec.firstCentsPerKg)
+        // 价格卡片内的采购记录按时间从新到旧排列，包含每笔采购的日期与元/kg 价格
+        assertEquals(listOf("2026-12-10", "2026-01-10"), spec.purchases.map { it.date.toString() })
+        assertEquals(listOf(7300L, 6400L), spec.purchases.map { it.centsPerKg })
+        assertEquals(listOf(1, 1), spec.purchases.map { it.rolls })
         // 7 天窗口只把 12-10 的采购计入本期支出
         assertEquals(7300L, stats.totalPurchaseAmountCents)
     }

@@ -1,5 +1,14 @@
 package com.materialmate.app.ui.stats
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +41,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -55,8 +65,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorStock
+import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.PriceAxis
+import com.materialmate.app.domain.PricePurchase
 import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.ui.components.ChartSeries
@@ -103,10 +115,7 @@ fun StatsScreen(
         ) {
             item { TodayCard(state.todayGrams, state.todayCostCents) }
             item {
-                ColorStockCard(
-                    stocks = trend.colorStocks,
-                    multiColorRolls = trend.multiColorRolls
-                )
+                ColorStockCard(stocks = trend.colorStocks)
             }
             item {
                 ConsumptionTrendCard(
@@ -183,11 +192,10 @@ private val COLOR_STOCK_BAR_WIDTH = 8.dp
  *
  * 竖条高度以**库存最多的颜色为 100%**（其余颜色按剩余克数与它相除），
  * 竖条用该颜色自己的 HEX 填充，浅色（白）与深色（黑）在轨道描边下都能看清。
- * 多色卷（丝绸料）按所含每个颜色各计一次，因此不在标题上展示跨颜色合计，
- * 只在底部用小字说明，避免用户误以为各颜色之和等于总库存。
+ * 只统计单色卷，包含 2 种及以上颜色的多色卷不计入颜色库存。
  */
 @Composable
-private fun ColorStockCard(stocks: List<ColorStock>, multiColorRolls: Int) {
+private fun ColorStockCard(stocks: List<ColorStock>) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -246,13 +254,11 @@ private fun ColorStockCard(stocks: List<ColorStock>, multiColorRolls: Int) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (multiColorRolls > 0) {
-                Text(
-                    text = "多色卷按所含颜色各计一次（共 $multiColorRolls 卷）",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "多色卷不计入颜色库存",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -328,7 +334,7 @@ private fun ColorStockColumn(
 @Composable
 private fun ConsumptionTrendCard(
     range: StatsRange,
-    trend: com.materialmate.app.domain.DataStats,
+    trend: DataStats,
     palette: List<Color>,
     onRangeChange: (StatsRange) -> Unit
 ) {
@@ -346,12 +352,18 @@ private fun ConsumptionTrendCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = Formatters.gramsToKgWithUnit(trend.totalUsageGrams),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
+                AnimatedContent(
+                    targetState = trend,
+                    transitionSpec = { trendTransition() },
+                    label = "trendTotal"
+                ) { animatedTrend ->
+                    Text(
+                        text = Formatters.gramsToKgWithUnit(animatedTrend.totalUsageGrams),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             FlowRow(
@@ -368,29 +380,47 @@ private fun ConsumptionTrendCard(
             }
             Spacer(Modifier.height(6.dp))
 
-            val useKg = trend.totalUsageGrams >= 1000
-            val values = trend.buckets.map {
-                if (useKg) it.usageGrams / 1000.0 else it.usageGrams.toDouble()
+            AnimatedContent(
+                targetState = trend,
+                transitionSpec = { trendTransition() },
+                label = "trendChart"
+            ) { animatedTrend ->
+                val useKg = animatedTrend.totalUsageGrams >= 1000
+                val values = animatedTrend.buckets.map {
+                    if (useKg) it.usageGrams / 1000.0 else it.usageGrams.toDouble()
+                }
+                val average = values.average()
+                StackedBarChart(
+                    labels = animatedTrend.buckets.map { it.label },
+                    series = listOf(
+                        ChartSeries(
+                            name = "消耗",
+                            color = palette.first(),
+                            values = values
+                        )
+                    ),
+                    axisText = { value -> if (useKg) kgAxis(value) else "${value.roundToInt()} g" },
+                    totalText = { value -> if (useKg) barKgText(value) else "${value.roundToInt()} g" },
+                    height = 164.dp,
+                    emptyText = "暂无消耗",
+                    average = average.takeIf { it > 0 && values.size >= 2 },
+                    averageLabel = "平均"
+                )
             }
-            val average = values.average()
-            StackedBarChart(
-                labels = trend.buckets.map { it.label },
-                series = listOf(
-                    ChartSeries(
-                        name = "消耗",
-                        color = palette.first(),
-                        values = values
-                    )
-                ),
-                axisText = { value -> if (useKg) kgAxis(value) else "${value.roundToInt()} g" },
-                totalText = { value -> if (useKg) barKgText(value) else "${value.roundToInt()} g" },
-                height = 164.dp,
-                emptyText = "暂无消耗",
-                average = average.takeIf { it > 0 && values.size >= 2 },
-                averageLabel = "平均"
-            )
         }
     }
+}
+
+/** 时间范围切换动画：范围变大向右滑入，变小时向左滑入，同时淡入淡出。 */
+private fun AnimatedContentTransitionScope<DataStats>.trendTransition(): ContentTransform {
+    val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
+    return (
+        fadeIn(animationSpec = tween(220)) +
+            slideInHorizontally(animationSpec = tween(260)) { width -> direction * width / 6 }
+        ) togetherWith (
+        fadeOut(animationSpec = tween(160)) +
+            slideOutHorizontally(animationSpec = tween(200)) { width -> -direction * width / 6 }
+        )
 }
 
 /* ────────────────────────── 价格走势 ────────────────────────── */
@@ -511,8 +541,63 @@ private fun PriceSpecCard(
                     height = 132.dp
                 )
             }
+
+            if (spec.purchases.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "采购记录",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${spec.purchases.size} 笔",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                spec.purchases.forEach { purchase ->
+                    PricePurchaseRow(purchase)
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun PricePurchaseRow(purchase: PricePurchase) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = purchaseDateLabel(purchase),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "${money(purchase.centsPerKg)}/kg",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+private fun purchaseDateLabel(purchase: PricePurchase): String {
+    val date = purchase.date
+    val month = date.monthValue.toString().padStart(2, '0')
+    val day = date.dayOfMonth.toString().padStart(2, '0')
+    val dateText = "${date.year}-$month-$day"
+    return if (purchase.rolls > 1) "$dateText · ${purchase.rolls} 卷" else dateText
 }
 
 @Composable

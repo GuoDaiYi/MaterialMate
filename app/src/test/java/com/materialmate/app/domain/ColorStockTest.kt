@@ -58,11 +58,10 @@ class ColorStockTest {
         assertEquals(listOf(65, 26, 9), stocks.map { it.sharePercent })
         assertEquals(100, stocks.sumOf { it.sharePercent })
         assertEquals("#000000", stocks.first().hex)
-        assertEquals(0, stats.multiColorRolls)
     }
 
     @Test
-    fun multiColorRollCountsForEveryColorItContains() {
+    fun multiColorRollsAreExcludedFromColorStock() {
         val stats = StatsEngine.analyze(
             items = listOf(
                 item("silk", "红/金", "#FF0000|#FFD700", 800),
@@ -74,13 +73,24 @@ class ColorStockTest {
             category = null
         )
         val stocks = stats.colorStocks.associateBy { it.name }
-        assertEquals(setOf("红", "金"), stocks.keys)
-        assertEquals(2, stocks.getValue("红").rolls)
-        assertEquals(1800L, stocks.getValue("红").remainingGrams)
-        assertEquals(1, stocks.getValue("金").rolls)
-        assertEquals(800L, stocks.getValue("金").remainingGrams)
-        assertEquals("#FFD700", stocks.getValue("金").hex)
-        assertEquals(1, stats.multiColorRolls)
+        assertEquals(setOf("红"), stocks.keys)
+        assertEquals(1, stocks.getValue("红").rolls)
+        assertEquals(1000L, stocks.getValue("红").remainingGrams)
+        assertEquals(100, stocks.getValue("红").sharePercent)
+    }
+
+    @Test
+    fun inventoryWithOnlyMultiColorRollsHasEmptyColorStock() {
+        val stats = StatsEngine.analyze(
+            items = listOf(
+                item("silk", "蓝/紫/青", "#0000FF|#800080|#00FFFF", 1200)
+            ),
+            logs = emptyList(),
+            today = today,
+            range = StatsRange.AUTO,
+            category = null
+        )
+        assertTrue(stats.colorStocks.isEmpty())
     }
 
     @Test
@@ -111,6 +121,5 @@ class ColorStockTest {
             category = null
         )
         assertTrue(stats.colorStocks.isEmpty())
-        assertEquals(0, stats.multiColorRolls)
     }
 }

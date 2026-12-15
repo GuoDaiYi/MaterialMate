@@ -104,6 +104,13 @@ data class PriceAxis(
 /** 价格轴按天统计的最长跨度，与自动时间范围的 45 天口径保持一致。 */
 private const val PRICE_DAILY_MAX_DAYS = 45L
 
+/** 一笔实际采购的日期与元/kg 价格，供价格卡片内的采购记录列表使用。 */
+data class PricePurchase(
+    val date: LocalDate,
+    val centsPerKg: Long,
+    val rolls: Int
+)
+
 /** 同一规格的购入价格汇总；[points] 只包含实际采购桶，逐桶横轴见 [SpecPrice.axis]。 */
 data class SpecPrice(
     val key: SpecKey,
@@ -118,7 +125,9 @@ data class SpecPrice(
     /** 横轴单位：采购跨度 ≤ 45 天按天，更长按月 */
     val unit: PriceAxisUnit,
     val points: List<PricePoint>,
-    val latestDate: LocalDate? = null
+    val latestDate: LocalDate? = null,
+    /** 该规格的全部采购记录，按时间从新到旧排列，供卡片内列表展示 */
+    val purchases: List<PricePurchase> = emptyList()
 ) {
     val hasChange: Boolean get() = points.size >= 2
 
@@ -180,9 +189,8 @@ data class UsageRank(
 /**
  * 一个颜色的当前库存。
  *
- * 丝绸料一卷可以有 1–3 个颜色，颜色之间没有主次，无法折算成「某色占这一卷的几成」，
- * 因此**多色卷按所含每个颜色各计一次**（整卷剩余克数与卷数都计入该颜色）。
- * 结果是各颜色卷数 / 克数之和可能大于实际库存总量，所以界面不展示跨颜色合计。
+ * 只统计单色卷：包含 2 种及以上颜色的多色卷（丝绸料）无法按颜色归属，
+ * **直接不计入颜色库存**，因此各颜色卷数 / 克数之和不会超过实际库存总量。
  */
 data class ColorStock(
     val name: String,
@@ -247,10 +255,8 @@ data class DataStats(
     val discardFromPurchasePercent: Int = 0,
     val rollsByStatus: Map<MaterialStatus, Int> = emptyMap(),
     val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
-    /** 每个颜色的当前库存，按剩余克数降序；多色卷在每个所含颜色里各计一次。 */
+    /** 每个颜色的当前库存，按剩余克数降序；只统计单色卷，多色卷不计入。 */
     val colorStocks: List<ColorStock> = emptyList(),
-    /** 参与颜色库存统计的多色卷数量，用于界面提示「各计一次」。 */
-    val multiColorRolls: Int = 0,
     val priceSpecs: List<SpecPrice> = emptyList(),
     /** 每种规格的全部采购历史，按日期正序；供价格卡片与测试使用。 */
     val priceHistory: Map<SpecKey, List<PurchaseEntry>> = emptyMap(),
@@ -434,8 +440,8 @@ object StatsEngine {
         val stockItems = scoped.filter { MaterialStatus.fromStorage(it.status) != MaterialStatus.DISCARDED }
         val currentStockGrams = stockItems.sumOf { it.remainingGrams.toLong() }
         val currentStockValue = estimateValueCents(stockItems)
-        // 颜色库存只看「还有余量」的卷：已用尽（0 g）与已废弃都不构成可用库存
-        val (colorStocks, multiColorRolls) = buildColorStocks(stockItems.filter { it.remainingGrams > 0 })
+        // 颜色库存只看「还有余量」的单色卷：已用尽（0 g）、已废弃与多色卷都不计入
+        val colorStocks = buildColorStocks(stockItems.filter { it.remainingGrams > 0 })
 
         val recentUsage = usageInWindow(
             items = scoped,
@@ -569,7 +575,6 @@ object StatsEngine {
             rollsByStatus = rollsByStatus,
             gramsByStatus = gramsByStatus,
             colorStocks = colorStocks,
-            multiColorRolls = multiColorRolls,
             priceSpecs = specPrices,
             priceHistory = purchaseHistory,
             inventoryTrend = inventoryTrend,
@@ -1074,7 +1079,14 @@ object StatsEngine {
             },
             unit = unit,
             points = points,
-            latestDate = latest.date
+            latestDate = latest.date,
+            purchases = sorted.asReversed().map { entry ->
+                PricePurchase(
+                    date = entry.date,
+                    centsPerKg = entry.centsPerKg ?: 0L,
+                    rolls = entry.record.rolls
+                )
+            }
         )
     }
 
@@ -1109,30 +1121,24 @@ object StatsEngine {
     /**
      * 按颜色聚合当前库存。
      *
-     * 颜色名来自 `colorName`（多色用 `/` 分隔），统一走 [ColorSpec] 还原，
-     * 历史单色数据（只有 `colorHex`）也能正确落到颜色上。
-     * 返回「颜色库存列表（剩余克数降序）」与「多色卷数量」。
+     * 颜色名来自 `colorName`，统一走 [ColorSpec] 还原，历史单色数据（只有 `colorHex`）
+     * 也能正确落到颜色上。多色卷不归属到任何单个颜色，直接跳过。
      */
-    private fun buildColorStocks(items: List<InventoryItemEntity>): Pair<List<ColorStock>, Int> {
-        if (items.isEmpty()) return emptyList<ColorStock>() to 0
+    private fun buildColorStocks(items: List<InventoryItemEntity>): List<ColorStock> {
+        if (items.isEmpty()) return emptyList()
         val rolls = HashMap<String, Int>()
         val grams = HashMap<String, Long>()
         val hexes = HashMap<String, String>()
-        var multiColorRolls = 0
         items.forEach { item ->
             val spec = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
-            if (spec.isEmpty()) return@forEach
-            if (spec.size > 1) multiColorRolls += 1
-            // 同一卷里重复出现的同名颜色只计一次，避免脏数据把卷数算多
-            val seen = HashSet<String>()
-            spec.names.forEachIndexed { index, rawName ->
-                val name = rawName.trim()
-                if (name.isEmpty() || !seen.add(name)) return@forEachIndexed
-                rolls[name] = (rolls[name] ?: 0) + 1
-                grams[name] = (grams[name] ?: 0L) + item.remainingGrams
-                val hex = spec.hexes.getOrElse(index) { item.colorHex }
-                if (hex.isNotBlank() && hexes[name].isNullOrBlank()) hexes[name] = hex
-            }
+            // 多色卷（2 种及以上颜色）不再拆到各颜色或按比例折算，整体不计入颜色库存
+            if (spec.size != 1) return@forEach
+            val name = spec.names.single().trim()
+            if (name.isEmpty()) return@forEach
+            rolls[name] = (rolls[name] ?: 0) + 1
+            grams[name] = (grams[name] ?: 0L) + item.remainingGrams
+            val hex = spec.hexes.firstOrNull() ?: item.colorHex
+            if (hex.isNotBlank() && hexes[name].isNullOrBlank()) hexes[name] = hex
         }
         val ordered = grams.entries.sortedWith(
             compareByDescending<Map.Entry<String, Long>> { it.value }
@@ -1140,7 +1146,7 @@ object StatsEngine {
                 .thenBy { it.key }
         )
         val percents = allocatePercents(ordered.map { it.value })
-        val stocks = ordered.mapIndexed { index, entry ->
+        return ordered.mapIndexed { index, entry ->
             ColorStock(
                 name = entry.key,
                 hex = hexes[entry.key].orEmpty(),
@@ -1149,7 +1155,6 @@ object StatsEngine {
                 sharePercent = percents[index]
             )
         }
-        return stocks to multiColorRolls
     }
 
     private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
