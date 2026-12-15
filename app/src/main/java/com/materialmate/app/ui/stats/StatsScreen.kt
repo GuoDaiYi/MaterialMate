@@ -3,11 +3,12 @@ package com.materialmate.app.ui.stats
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -54,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
@@ -354,7 +356,10 @@ private fun ConsumptionTrendCard(
                 )
                 AnimatedContent(
                     targetState = trend,
-                    transitionSpec = { trendTransition() },
+                    transitionSpec = { trendTotalTransition() },
+                    contentKey = { it.range },
+                    modifier = Modifier.clipToBounds(),
+                    contentAlignment = Alignment.CenterEnd,
                     label = "trendTotal"
                 ) { animatedTrend ->
                     Text(
@@ -382,7 +387,9 @@ private fun ConsumptionTrendCard(
 
             AnimatedContent(
                 targetState = trend,
-                transitionSpec = { trendTransition() },
+                transitionSpec = { trendChartTransition() },
+                contentKey = { it.range },
+                modifier = Modifier.fillMaxWidth().clipToBounds(),
                 label = "trendChart"
             ) { animatedTrend ->
                 val useKg = animatedTrend.totalUsageGrams >= 1000
@@ -411,16 +418,27 @@ private fun ConsumptionTrendCard(
     }
 }
 
-/** 时间范围切换动画：范围变大向右滑入，变小时向左滑入，同时淡入淡出。 */
-private fun AnimatedContentTransitionScope<DataStats>.trendTransition(): ContentTransform {
+/**
+ * 总消耗数字的无缝衔接动画：等行高纵向滚轮，新旧数字上下首尾相接。
+ * 范围变大时新数字自下而上滚入、旧数字向上滚出；变小时方向相反。
+ */
+private fun AnimatedContentTransitionScope<DataStats>.trendTotalTransition(): ContentTransform {
     val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
-    return (
-        fadeIn(animationSpec = tween(220)) +
-            slideInHorizontally(animationSpec = tween(260)) { width -> direction * width / 6 }
-        ) togetherWith (
-        fadeOut(animationSpec = tween(160)) +
-            slideOutHorizontally(animationSpec = tween(200)) { width -> -direction * width / 6 }
-        )
+    val roll = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
+    return slideInVertically(animationSpec = roll) { height -> direction * height } togetherWith
+        slideOutVertically(animationSpec = roll) { height -> -direction * height }
+}
+
+/**
+ * 柱状图的无缝衔接动画：新旧图表等宽，首尾相接整幅等速横移，不做淡入淡出。
+ * 范围变大时新图表从右侧滑入、旧图表向左滑出；变小时方向相反。
+ * 两个内容使用相同 300ms + FastOutSlowInEasing 同步位移，中间不出现空白或重影。
+ */
+private fun AnimatedContentTransitionScope<DataStats>.trendChartTransition(): ContentTransform {
+    val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
+    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
+    return slideInHorizontally(animationSpec = slide) { width -> direction * width } togetherWith
+        slideOutHorizontally(animationSpec = slide) { width -> -direction * width }
 }
 
 /* ────────────────────────── 价格走势 ────────────────────────── */
