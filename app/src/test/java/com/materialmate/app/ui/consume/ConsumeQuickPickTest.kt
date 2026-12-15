@@ -4,6 +4,7 @@ import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.domain.MaterialStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -119,5 +120,14 @@ class ConsumeQuickPickTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun singleMatchOnlyWhenAConditionIsActiveAndExactlyOneRollMatches() {
+        assertNull(QuickPick().singleMatch(rolls))
+        assertEquals("b", QuickPick(color = "白").singleMatch(rolls)?.item?.id)
+        assertEquals("c", QuickPick(brand = "三绿").singleMatch(rolls)?.item?.id)
+        assertNull(QuickPick(color = "红").singleMatch(rolls))
+        assertNull(QuickPick(color = "金").singleMatch(rolls))
     }
 }

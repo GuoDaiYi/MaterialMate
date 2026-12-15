@@ -64,6 +64,42 @@ data class DataBucket(
     val estimated: Boolean = false
 )
 
+/**
+ * 消耗趋势某个桶里的一条明细。
+ *
+ * - 真实流水：[occurredAt] 为事件时间，[kind] 为 CONSUME（消耗登记）或 ADJUST（调低余量）；
+ * - 线性估算：[estimated] 为 true、[occurredAt] 与 [kind] 为 null，
+ *   数值与桶里的估算口径完全一致（每卷每桶一行）。
+ */
+data class UsageDetail(
+    val key: String,
+    val occurredAt: Long?,
+    val kind: ConsumptionKind?,
+    val material: String,
+    val colorName: String,
+    val detail: String,
+    val grams: Long,
+    val costCents: Long,
+    val estimated: Boolean,
+    val hexes: List<String> = emptyList()
+)
+
+/**
+ * 消耗趋势中一个柱条（某天或某月）的完整明细，与 [DataStats.buckets] 一一对应。
+ * [rows] 先列真实流水（时间从新到旧），再列估算行；[usageGrams] / [usageCostCents]
+ * 与该桶汇总值相等，[estimatedGrams] 是其中来自估算的克数。
+ */
+data class BucketUsageDetail(
+    val label: String,
+    val fullLabel: String,
+    val start: LocalDate,
+    val end: LocalDate,
+    val usageGrams: Long,
+    val usageCostCents: Long,
+    val estimatedGrams: Long,
+    val rows: List<UsageDetail>
+)
+
 /** 同规格耗材：颜色不参与，只有品牌 + 种类 + 子项 + 单卷重量。 */
 data class SpecKey(
     val brandName: String,
@@ -108,7 +144,13 @@ private const val PRICE_DAILY_MAX_DAYS = 45L
 data class PricePurchase(
     val date: LocalDate,
     val centsPerKg: Long,
-    val rolls: Int
+    val rolls: Int,
+    /** 该笔采购的克数快照（单卷重量 × 卷数） */
+    val grams: Long = 0L,
+    /** 该笔采购的支出快照（分） */
+    val amountCents: Long = 0L,
+    /** 该笔采购登记时选择的颜色（同一规格可包含多种颜色） */
+    val colorName: String = ""
 )
 
 /** 同一规格的购入价格汇总；[points] 只包含实际采购桶，逐桶横轴见 [SpecPrice.axis]。 */
@@ -201,6 +243,43 @@ data class ColorStock(
     val sharePercent: Int
 )
 
+/** 颜色详情里按「品牌 + 种类 + 子项 + 单卷重量」聚合的一行。 */
+data class ColorStockSpec(
+    val displayName: String,
+    val rolls: Int,
+    val remainingGrams: Long
+)
+
+/** 颜色详情里的一卷库存（只包含计入颜色库存的单色卷）。 */
+data class ColorStockRoll(
+    val itemId: String,
+    val ticketNo: String,
+    val brandName: String,
+    val typeName: String,
+    val subtypeName: String,
+    val unitWeightGrams: Int,
+    val remainingGrams: Int,
+    val unitPriceCents: Int,
+    val inboundDate: String,
+    val status: MaterialStatus,
+    val valueCents: Long
+)
+
+/**
+ * 某个颜色的库存详情，与 [DataStats.colorStocks] 的条目一一对应、同序。
+ * 口径与颜色库存看板一致：剩余量 > 0、非已废弃的单色卷；多色卷不计入。
+ */
+data class ColorStockDetail(
+    val name: String,
+    val hex: String,
+    val rolls: Int,
+    val remainingGrams: Long,
+    val sharePercent: Int,
+    val valueCents: Long,
+    val specs: List<ColorStockSpec>,
+    val items: List<ColorStockRoll>
+)
+
 data class ReplenishSuggestion(
     val name: String,
     val remainingGrams: Long,
@@ -257,6 +336,10 @@ data class DataStats(
     val gramsByStatus: Map<MaterialStatus, Long> = emptyMap(),
     /** 每个颜色的当前库存，按剩余克数降序；只统计单色卷，多色卷不计入。 */
     val colorStocks: List<ColorStock> = emptyList(),
+    /** 每个颜色库存的逐卷明细，与 [colorStocks] 同序、同口径。 */
+    val colorDetails: List<ColorStockDetail> = emptyList(),
+    /** 消耗趋势每个桶的明细，与 [buckets] 一一对应。 */
+    val usageDetails: List<BucketUsageDetail> = emptyList(),
     val priceSpecs: List<SpecPrice> = emptyList(),
     /** 每种规格的全部采购历史，按日期正序；供价格卡片与测试使用。 */
     val priceHistory: Map<SpecKey, List<PurchaseEntry>> = emptyMap(),
@@ -346,6 +429,11 @@ object StatsEngine {
                 bucketIndexByMonth[YearMonth.from(bucket.start)] = index
             }
         }
+        // 每个桶的逐笔明细；与上面的汇总循环共用同一批 index，保证数字完全一致。
+        val detailRows: List<MutableList<UsageDetail>> = window.indices.map { mutableListOf() }
+        val hexesByItem: Map<String, List<String>> = scoped.associate { item ->
+            item.id to ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex).hexes
+        }
 
         // ── 采购：完全按入库记录归桶，不做估算 ─────────────────────────
         var totalPurchaseGrams = 0L
@@ -381,6 +469,7 @@ object StatsEngine {
             if (date < window.first().start || date > today) return@forEach
             val grams = usageGrams(log) ?: return@forEach
             val cost = grams.toDouble() * log.unitPriceCents / log.unitWeightGrams.coerceAtLeast(1)
+            val costCents = cost.roundToLong()
             val index = if (statsWindow.daily) {
                 bucketIndexByDate[date]
             } else {
@@ -389,11 +478,24 @@ object StatsEngine {
             val bucket = window[index]
             window[index] = bucket.copy(
                 usageGrams = bucket.usageGrams + grams,
-                usageCostCents = bucket.usageCostCents + cost.roundToLong()
+                usageCostCents = bucket.usageCostCents + costCents
             )
             val key = materialLabel(log.brandName, log.typeName, log.subtypeName, log.colorName, log.unitWeightGrams)
             rankGrams[key] = (rankGrams[key] ?: 0L) + grams
-            rankCost[key] = (rankCost[key] ?: 0L) + cost.roundToLong()
+            rankCost[key] = (rankCost[key] ?: 0L) + costCents
+            val kind = ConsumptionKind.fromStorage(log.kind)
+            detailRows[index] += UsageDetail(
+                key = "log-${log.id}",
+                occurredAt = log.occurredAt,
+                kind = kind,
+                material = key,
+                colorName = log.colorName,
+                detail = log.detail,
+                grams = grams,
+                costCents = costCents,
+                estimated = false,
+                hexes = hexesByItem[log.itemId].orEmpty()
+            )
             totalUsageGrams += grams
             totalUsageCost += cost
         }
@@ -415,10 +517,12 @@ object StatsEngine {
                 val grams = usedAtStart * overlap / totalEstimateDays
                 if (grams <= 0.0) return@forEachIndexed
                 val cost = grams * item.unitPriceCents / item.unitWeightGrams.coerceAtLeast(1)
+                val gramsRounded = grams.roundToLong()
+                val costCents = cost.roundToLong()
                 val current = window[index]
                 window[index] = current.copy(
-                    usageGrams = current.usageGrams + grams.roundToLong(),
-                    usageCostCents = current.usageCostCents + cost.roundToLong(),
+                    usageGrams = current.usageGrams + gramsRounded,
+                    usageCostCents = current.usageCostCents + costCents,
                     estimated = true
                 )
                 val key = materialLabel(
@@ -428,8 +532,20 @@ object StatsEngine {
                     item.colorName,
                     item.unitWeightGrams
                 )
-                rankGrams[key] = (rankGrams[key] ?: 0L) + grams.roundToLong()
-                rankCost[key] = (rankCost[key] ?: 0L) + cost.roundToLong()
+                rankGrams[key] = (rankGrams[key] ?: 0L) + gramsRounded
+                rankCost[key] = (rankCost[key] ?: 0L) + costCents
+                detailRows[index] += UsageDetail(
+                    key = "estimate-${item.id}-$index",
+                    occurredAt = null,
+                    kind = null,
+                    material = key,
+                    colorName = item.colorName,
+                    detail = "",
+                    grams = gramsRounded,
+                    costCents = costCents,
+                    estimated = true,
+                    hexes = hexesByItem[item.id].orEmpty()
+                )
                 totalUsageGrams += grams
                 totalUsageCost += cost
                 estimatedUsageGrams += grams
@@ -441,7 +557,32 @@ object StatsEngine {
         val currentStockGrams = stockItems.sumOf { it.remainingGrams.toLong() }
         val currentStockValue = estimateValueCents(stockItems)
         // 颜色库存只看「还有余量」的单色卷：已用尽（0 g）、已废弃与多色卷都不计入
-        val colorStocks = buildColorStocks(stockItems.filter { it.remainingGrams > 0 })
+        val colorDetails = buildColorStockDetails(stockItems.filter { it.remainingGrams > 0 })
+        val colorStocks = colorDetails.map { detail ->
+            ColorStock(
+                name = detail.name,
+                hex = detail.hex,
+                rolls = detail.rolls,
+                remainingGrams = detail.remainingGrams,
+                sharePercent = detail.sharePercent
+            )
+        }
+        val usageDetails = window.mapIndexed { index, bucket ->
+            val rows = detailRows[index].sortedWith(
+                compareBy<UsageDetail> { it.estimated }
+                    .thenByDescending { it.occurredAt ?: Long.MIN_VALUE }
+            )
+            BucketUsageDetail(
+                label = bucket.label,
+                fullLabel = bucket.fullLabel,
+                start = bucket.start,
+                end = bucket.end,
+                usageGrams = bucket.usageGrams,
+                usageCostCents = bucket.usageCostCents,
+                estimatedGrams = rows.filter { it.estimated }.sumOf { it.grams },
+                rows = rows
+            )
+        }
 
         val recentUsage = usageInWindow(
             items = scoped,
@@ -575,6 +716,8 @@ object StatsEngine {
             rollsByStatus = rollsByStatus,
             gramsByStatus = gramsByStatus,
             colorStocks = colorStocks,
+            colorDetails = colorDetails,
+            usageDetails = usageDetails,
             priceSpecs = specPrices,
             priceHistory = purchaseHistory,
             inventoryTrend = inventoryTrend,
@@ -1084,7 +1227,10 @@ object StatsEngine {
                 PricePurchase(
                     date = entry.date,
                     centsPerKg = entry.centsPerKg ?: 0L,
-                    rolls = entry.record.rolls
+                    rolls = entry.record.rolls,
+                    grams = entry.grams,
+                    amountCents = entry.record.amountCents,
+                    colorName = entry.record.colorName
                 )
             }
         )
@@ -1124,10 +1270,9 @@ object StatsEngine {
      * 颜色名来自 `colorName`，统一走 [ColorSpec] 还原，历史单色数据（只有 `colorHex`）
      * 也能正确落到颜色上。多色卷不归属到任何单个颜色，直接跳过。
      */
-    private fun buildColorStocks(items: List<InventoryItemEntity>): List<ColorStock> {
+    private fun buildColorStockDetails(items: List<InventoryItemEntity>): List<ColorStockDetail> {
         if (items.isEmpty()) return emptyList()
-        val rolls = HashMap<String, Int>()
-        val grams = HashMap<String, Long>()
+        val grouped = LinkedHashMap<String, MutableList<InventoryItemEntity>>()
         val hexes = HashMap<String, String>()
         items.forEach { item ->
             val spec = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
@@ -1135,24 +1280,57 @@ object StatsEngine {
             if (spec.size != 1) return@forEach
             val name = spec.names.single().trim()
             if (name.isEmpty()) return@forEach
-            rolls[name] = (rolls[name] ?: 0) + 1
-            grams[name] = (grams[name] ?: 0L) + item.remainingGrams
+            grouped.getOrPut(name) { mutableListOf() } += item
             val hex = spec.hexes.firstOrNull() ?: item.colorHex
             if (hex.isNotBlank() && hexes[name].isNullOrBlank()) hexes[name] = hex
         }
-        val ordered = grams.entries.sortedWith(
-            compareByDescending<Map.Entry<String, Long>> { it.value }
-                .thenByDescending { rolls[it.key] ?: 0 }
+        val ordered = grouped.entries.sortedWith(
+            compareByDescending<Map.Entry<String, MutableList<InventoryItemEntity>>> { entry ->
+                entry.value.sumOf { it.remainingGrams.toLong() }
+            }
+                .thenByDescending { it.value.size }
                 .thenBy { it.key }
         )
-        val percents = allocatePercents(ordered.map { it.value })
-        return ordered.mapIndexed { index, entry ->
-            ColorStock(
-                name = entry.key,
-                hex = hexes[entry.key].orEmpty(),
-                rolls = rolls[entry.key] ?: 0,
-                remainingGrams = entry.value,
-                sharePercent = percents[index]
+        val gramsList = ordered.map { entry -> entry.value.sumOf { it.remainingGrams.toLong() } }
+        val percents = allocatePercents(gramsList)
+        return ordered.mapIndexed { index, (name, group) ->
+            val sortedRolls = group.sortedWith(
+                compareByDescending<InventoryItemEntity> { it.remainingGrams }
+                    .thenBy { it.inboundDate }
+                    .thenBy { it.ticketNo }
+            )
+            val specs = group.groupBy { SpecKey(it.brandName, it.typeName, it.subtypeName, it.unitWeightGrams) }
+                .map { (key, list) ->
+                    ColorStockSpec(
+                        displayName = key.displayName,
+                        rolls = list.size,
+                        remainingGrams = list.sumOf { it.remainingGrams.toLong() }
+                    )
+                }
+                .sortedWith(compareByDescending<ColorStockSpec> { it.remainingGrams }.thenBy { it.displayName })
+            ColorStockDetail(
+                name = name,
+                hex = hexes[name].orEmpty(),
+                rolls = group.size,
+                remainingGrams = gramsList[index],
+                sharePercent = percents[index],
+                valueCents = estimateValueCents(group),
+                specs = specs,
+                items = sortedRolls.map { item ->
+                    ColorStockRoll(
+                        itemId = item.id,
+                        ticketNo = item.ticketNo,
+                        brandName = item.brandName,
+                        typeName = item.typeName,
+                        subtypeName = item.subtypeName,
+                        unitWeightGrams = item.unitWeightGrams,
+                        remainingGrams = item.remainingGrams,
+                        unitPriceCents = item.unitPriceCents,
+                        inboundDate = item.inboundDate,
+                        status = MaterialStatus.fromStorage(item.status),
+                        valueCents = estimateValueCents(listOf(item))
+                    )
+                }
             )
         }
     }

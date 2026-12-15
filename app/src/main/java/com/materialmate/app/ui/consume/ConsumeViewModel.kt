@@ -137,6 +137,8 @@ data class ConsumeUiState(
     val typeOptions: List<QuickOption> = emptyList(),
     val candidates: List<ConsumableRoll> = emptyList(),
     val addSelected: ConsumableRoll? = null,
+    /** 快速选择恰好命中 1 卷、等待短暂停留后自动进入数量步骤的候选（v4.4）。 */
+    val autoMatched: ConsumableRoll? = null,
     val addInput: String = "",
     val addSaving: Boolean = false,
     val adjust: AdjustConsumeUiState? = null,
@@ -202,6 +204,8 @@ private data class ConsumeDraft(
     val pick: QuickPick = QuickPick(),
     val addRollId: String? = null,
     val addInput: String = "",
+    /** 唯一命中后先在候选区停留一拍（动画），再由 [acceptAutoMatch] 进入数量步骤。 */
+    val autoAdvance: Boolean = false,
     val adjustLogId: Long? = null,
     val adjustInput: String = ""
 )
@@ -280,14 +284,23 @@ class ConsumeViewModel(
                 addSheetOpen = true,
                 pick = QuickPick(),
                 addRollId = null,
-                addInput = ""
+                addInput = "",
+                autoAdvance = false
             )
         }
     }
 
     fun closeAdd() {
         if (runtime.value.addSaving) return
-        draft.update { it.copy(addSheetOpen = false, pick = QuickPick(), addRollId = null, addInput = "") }
+        draft.update {
+            it.copy(
+                addSheetOpen = false,
+                pick = QuickPick(),
+                addRollId = null,
+                addInput = "",
+                autoAdvance = false
+            )
+        }
     }
 
     fun toggleColor(value: String) = applyPick { pick ->
@@ -303,18 +316,36 @@ class ConsumeViewModel(
     }
 
     fun clearPick() {
-        draft.update { it.copy(pick = QuickPick(), addRollId = null, addInput = "") }
+        draft.update {
+            it.copy(pick = QuickPick(), addRollId = null, addInput = "", autoAdvance = false)
+        }
     }
 
     private fun applyPick(transform: (QuickPick) -> QuickPick) {
         val newPick = transform(draft.value.pick)
-        val matched = if (newPick.isActive) base.value.rolls.filter(newPick::matches) else emptyList()
-        val auto = matched.singleOrNull()
+        val auto = newPick.singleMatch(base.value.rolls)
         draft.update {
             it.copy(
                 pick = newPick,
-                addRollId = auto?.item?.id,
-                addInput = auto?.let { roll -> minOf(50, roll.remainingGrams).toString() } ?: ""
+                // 唯一命中不再瞬间切页：先清空已选卷，由 autoAdvance 触发候选区停留与入场动画
+                addRollId = null,
+                addInput = "",
+                autoAdvance = auto != null
+            )
+        }
+    }
+
+    /** 唯一命中后在候选区停留结束，正式进入数量步骤（默认 min(50, 剩余)）。 */
+    fun acceptAutoMatch() {
+        val current = draft.value
+        if (!current.autoAdvance) return
+        val auto = current.pick.singleMatch(base.value.rolls) ?: return
+        draft.update {
+            if (!it.autoAdvance || it.pick != current.pick) return@update it
+            it.copy(
+                addRollId = auto.item.id,
+                addInput = minOf(50, auto.remainingGrams).toString(),
+                autoAdvance = false
             )
         }
     }
@@ -325,14 +356,15 @@ class ConsumeViewModel(
         draft.update {
             it.copy(
                 addRollId = current.item.id,
-                addInput = minOf(50, current.remainingGrams).toString()
+                addInput = minOf(50, current.remainingGrams).toString(),
+                autoAdvance = false
             )
         }
     }
 
     /** 从数量步骤回到快速选择（保留已选条件与匹配结果）。 */
     fun clearPickedRoll() {
-        draft.update { it.copy(addRollId = null, addInput = "") }
+        draft.update { it.copy(addRollId = null, addInput = "", autoAdvance = false) }
     }
 
     fun onAddInputChange(value: String) {
@@ -528,7 +560,13 @@ class ConsumeViewModel(
         // 成功提示由页面底部 Snackbar 承担；关闭登记抽屉并清空本次草稿
         runtime.update { it.copy(result = result) }
         draft.update {
-            it.copy(addSheetOpen = false, pick = QuickPick(), addRollId = null, addInput = "")
+            it.copy(
+                addSheetOpen = false,
+                pick = QuickPick(),
+                addRollId = null,
+                addInput = "",
+                autoAdvance = false
+            )
         }
     }
 
@@ -568,17 +606,20 @@ class ConsumeViewModel(
                 null
             }
         }
+        // 快速选项与候选只在「快速选择」步骤展示：数量步骤里键入克数、关闭抽屉后都不再重复分组排序。
+        val onPickStep = draft.addSheetOpen && draft.addRollId == null
         return ConsumeUiState(
             recent = base.consumptions.take(RECENT_CONSUME_LIMIT),
             allConsumptions = base.consumptions,
             addSheetOpen = draft.addSheetOpen,
             allSheetOpen = draft.allSheetOpen,
             pick = pick,
-            colorOptions = quickOptions(base.rolls, QuickDimension.COLOR, pick),
-            brandOptions = quickOptions(base.rolls, QuickDimension.BRAND, pick),
-            typeOptions = quickOptions(base.rolls, QuickDimension.TYPE, pick),
-            candidates = if (pick.isActive) base.rolls.filter(pick::matches) else emptyList(),
+            colorOptions = if (onPickStep) quickOptions(base.rolls, QuickDimension.COLOR, pick) else emptyList(),
+            brandOptions = if (onPickStep) quickOptions(base.rolls, QuickDimension.BRAND, pick) else emptyList(),
+            typeOptions = if (onPickStep) quickOptions(base.rolls, QuickDimension.TYPE, pick) else emptyList(),
+            candidates = if (onPickStep && pick.isActive) base.rolls.filter(pick::matches) else emptyList(),
             addSelected = draft.addRollId?.let(base.rollsById::get),
+            autoMatched = if (onPickStep && draft.autoAdvance) pick.singleMatch(base.rolls) else null,
             addInput = draft.addInput,
             addSaving = runtime.addSaving,
             adjust = adjust,

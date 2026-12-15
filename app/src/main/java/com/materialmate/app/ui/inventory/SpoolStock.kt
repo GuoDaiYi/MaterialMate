@@ -1,5 +1,11 @@
 package com.materialmate.app.ui.inventory
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -314,29 +321,67 @@ fun RequiredSpoolDialog(
                     FilterChip(
                         selected = !createNew,
                         onClick = { createNew = false },
+                        enabled = !prompt.saving,
                         label = { Text("已有空盘") }
                     )
                     FilterChip(
                         selected = createNew,
                         onClick = { createNew = true },
+                        enabled = !prompt.saving,
                         label = { Text("登记新盘") }
                     )
                 }
-                if (createNew) {
-                    SpoolTypeFields(types, newSpool?.typeId, newSpool?.detachable) { id, detachable ->
-                        newSpool = SpoolAssignment.New(id, detachable)
+                // 已有空盘 / 登记新盘之间用淡入淡出切换，避免内容突然跳动。
+                AnimatedContent(
+                    targetState = createNew,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "spoolSourceChoice"
+                ) { usingNew ->
+                    if (usingNew) {
+                        SpoolTypeFields(types, newSpool?.typeId, newSpool?.detachable) { id, detachable ->
+                            newSpool = SpoolAssignment.New(id, detachable)
+                        }
+                    } else {
+                        // AvailableSpoolPicker 直接发射「搜索框 + 列表」多个同级节点，
+                        // AnimatedContent 的内容容器是 Box，必须用 Column 包起来，否则搜索框会压在列表上。
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AvailableSpoolPicker(available, existingId) { existingId = it }
+                        }
                     }
-                } else {
-                    AvailableSpoolPicker(available, existingId) { existingId = it }
                 }
-                prompt.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                AnimatedVisibility(
+                    visible = prompt.error != null,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(100))
+                ) {
+                    Text(
+                        text = prompt.error.orEmpty(),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = { assignment?.let(onConfirm) },
                 enabled = assignment != null && !prompt.saving
-            ) { Text("绑定并保存") }
+            ) {
+                if (prompt.saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (prompt.saving) "绑定中…" else "绑定并保存")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !prompt.saving) { Text("取消") } }
     )

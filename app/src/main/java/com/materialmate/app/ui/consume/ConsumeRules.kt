@@ -28,6 +28,10 @@ data class QuickPick(
             (brand == null || item.brandName == brand) &&
             (typeName == null || item.typeName == typeName)
     }
+
+    /** 条件命中且恰好只有一卷时返回它（添加消耗会自动进入数量步骤）；否则返回 null。 */
+    fun singleMatch(rolls: List<ConsumableRoll>): ConsumableRoll? =
+        if (isActive) rolls.filter(::matches).singleOrNull() else null
 }
 
 /** 快速选择面板里的一个可选项；颜色项带色值圆点，count 为当前可消耗卷数。 */

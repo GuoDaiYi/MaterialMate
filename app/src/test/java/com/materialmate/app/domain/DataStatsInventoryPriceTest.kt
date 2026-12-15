@@ -63,6 +63,10 @@ class DataStatsInventoryPriceTest {
         assertEquals(listOf("2026-12-10", "2026-01-10"), spec.purchases.map { it.date.toString() })
         assertEquals(listOf(7300L, 6400L), spec.purchases.map { it.centsPerKg })
         assertEquals(listOf(1, 1), spec.purchases.map { it.rolls })
+        // 二级采购记录页需要的逐笔快照字段：重量、金额与颜色
+        assertEquals(listOf(1000L, 1000L), spec.purchases.map { it.grams })
+        assertEquals(listOf(7300L, 6400L), spec.purchases.map { it.amountCents })
+        assertEquals(listOf("White", "White"), spec.purchases.map { it.colorName })
         // 7 天窗口只把 12-10 的采购计入本期支出
         assertEquals(7300L, stats.totalPurchaseAmountCents)
     }
