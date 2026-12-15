@@ -12,6 +12,7 @@ import com.materialmate.app.domain.ColorCodes
 import com.materialmate.app.domain.ConsumptionKind
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.TicketNumbers
+import com.materialmate.app.domain.consumeAdjustmentBounds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
@@ -31,6 +32,18 @@ data class MaterialInfo(
     val unitPriceCents: Int,
     val inboundDate: String,
     val note: String
+)
+
+/** 一次消耗数量调整的结果，供界面提示「由旧值改为新值 · 当前剩余」。 */
+data class ConsumeAdjustment(
+    val logId: Long,
+    val itemId: String,
+    val previousGrams: Int,
+    val newGrams: Int,
+    val currentRemainingBefore: Int,
+    val currentRemainingAfter: Int,
+    val previousStatus: MaterialStatus,
+    val newStatus: MaterialStatus
 )
 
 class InventoryRepository(
@@ -169,6 +182,70 @@ class InventoryRepository(
             else -> MaterialStatus.IN_USE
         }
         inventoryDao.restoreRoll(itemId, remaining, status.storageValue)
+    }
+
+    /**
+     * 调整一条已登记的 CONSUME 流水数量：流水克数、同卷后续余量快照、
+     * 库存剩余克数与状态在同一个事务里一起更新。
+     *
+     * - 只能改 CONSUME 且克数为负的流水；已删除 / 已废弃 / 散盘的耗材不允许调整。
+     * - 新数量必须落在 [consumeAdjustmentBounds] 内（1 g 起，调大不能超过现有剩余，调小不能超过整卷重量）。
+     * - 状态按调整后的余量重算；调至用尽时同步不可拆料盘为已用尽，调回有余量时不强行启用已用尽料盘（与撤回口径一致）。
+     * - 较早流水的消耗量变化后，同卷之后流水的 remainingAfter 快照同步平移，保持数据页回溯口径不变。
+     */
+    suspend fun adjustConsume(logId: Long, newGrams: Int): ConsumeAdjustment = database.withTransaction {
+        require(newGrams > 0) { "消耗量需大于 0" }
+        val log = requireNotNull(consumptionLogDao.findById(logId)) { "这条消耗记录已不存在" }
+        val kind = ConsumptionKind.fromStorage(log.kind)
+        require(kind == ConsumptionKind.CONSUME && log.gramsDelta < 0) { "只能调整消耗记录" }
+        val oldGrams = -log.gramsDelta
+        val item = requireNotNull(inventoryDao.find(log.itemId)) { "该耗材已删除，无法调整消耗" }
+        val previousStatus = MaterialStatus.fromStorage(item.status)
+        require(previousStatus != MaterialStatus.DISCARDED) { "已废弃的耗材无法调整消耗" }
+        require(previousStatus != MaterialStatus.LOOSE) { "散盘耗材无法调整消耗" }
+        val bounds = consumeAdjustmentBounds(oldGrams, item.remainingGrams, item.unitWeightGrams)
+        require(newGrams in bounds.minGrams..bounds.maxGrams) {
+            if (newGrams > bounds.maxGrams) "最多可调整为 ${bounds.maxGrams} g"
+            else "最少可调整为 ${bounds.minGrams} g"
+        }
+        if (newGrams == oldGrams) {
+            return@withTransaction ConsumeAdjustment(
+                logId = log.id,
+                itemId = item.id,
+                previousGrams = oldGrams,
+                newGrams = newGrams,
+                currentRemainingBefore = item.remainingGrams,
+                currentRemainingAfter = item.remainingGrams,
+                previousStatus = previousStatus,
+                newStatus = previousStatus
+            )
+        }
+        val delta = oldGrams - newGrams
+        val newRemaining = item.remainingGrams + delta
+        val newStatus = when {
+            newRemaining <= 0 -> MaterialStatus.USED_UP
+            newRemaining >= item.unitWeightGrams -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
+        }
+        if (newStatus == MaterialStatus.USED_UP) {
+            spoolRepository.syncMaterialStatus(item, newStatus)
+        }
+        inventoryDao.updateRoll(item.id, newRemaining, item.note, newStatus.storageValue)
+        val newRemainingAfter = (log.remainingAfter + delta)
+            .coerceIn(0, log.unitWeightGrams.coerceAtLeast(1))
+        val updated = consumptionLogDao.updateConsume(log.id, item.id, -newGrams, newRemainingAfter)
+        require(updated == 1) { "这条消耗记录已变化，请重试" }
+        consumptionLogDao.shiftRemainingAfter(item.id, log.occurredAt, log.id, delta)
+        ConsumeAdjustment(
+            logId = log.id,
+            itemId = item.id,
+            previousGrams = oldGrams,
+            newGrams = newGrams,
+            currentRemainingBefore = item.remainingGrams,
+            currentRemainingAfter = newRemaining,
+            previousStatus = previousStatus,
+            newStatus = newStatus
+        )
     }
 
     suspend fun updateStatus(

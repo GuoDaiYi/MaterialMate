@@ -1,0 +1,83 @@
+package com.materialmate.app.ui.consume
+
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** 快速选择耗材的三个维度：颜色 / 品牌 / 种类。 */
+enum class QuickDimension(val label: String) {
+    COLOR("颜色"),
+    BRAND("品牌"),
+    TYPE("种类")
+}
+
+/**
+ * 添加消耗时的快速选择条件，三个维度同时生效（AND）。
+ * null 表示该维度不限制；全部为 null 时不展示任何候选卷。
+ */
+data class QuickPick(
+    val color: String? = null,
+    val brand: String? = null,
+    val typeName: String? = null
+) {
+    val isActive: Boolean get() = color != null || brand != null || typeName != null
+
+    fun matches(roll: ConsumableRoll): Boolean {
+        val item = roll.item
+        return (color == null || item.colorName == color) &&
+            (brand == null || item.brandName == brand) &&
+            (typeName == null || item.typeName == typeName)
+    }
+}
+
+/** 快速选择面板里的一个可选项；颜色项带色值圆点，count 为当前可消耗卷数。 */
+data class QuickOption(
+    val label: String,
+    val count: Int,
+    val hexes: List<String> = emptyList()
+)
+
+/**
+ * 某个维度的可选项只统计满足「其它两个维度已选条件」的卷，
+ * 这样面板上列出的每个选项点下去都至少还能找到一卷耗材，不会出现空结果死路。
+ */
+fun quickOptions(
+    rolls: List<ConsumableRoll>,
+    dimension: QuickDimension,
+    pick: QuickPick
+): List<QuickOption> {
+    val eligible = rolls.filter { roll ->
+        val item = roll.item
+        when (dimension) {
+            QuickDimension.COLOR ->
+                (pick.brand == null || item.brandName == pick.brand) &&
+                    (pick.typeName == null || item.typeName == pick.typeName)
+            QuickDimension.BRAND ->
+                (pick.color == null || item.colorName == pick.color) &&
+                    (pick.typeName == null || item.typeName == pick.typeName)
+            QuickDimension.TYPE ->
+                (pick.color == null || item.colorName == pick.color) &&
+                    (pick.brand == null || item.brandName == pick.brand)
+        }
+    }
+    val options = when (dimension) {
+        QuickDimension.COLOR -> eligible.groupBy { it.item.colorName }.map { (name, group) ->
+            QuickOption(label = name, count = group.size, hexes = group.first().colorSpec.hexes)
+        }
+        QuickDimension.BRAND -> eligible.groupBy { it.item.brandName }.map { (name, group) ->
+            QuickOption(label = name, count = group.size)
+        }
+        QuickDimension.TYPE -> eligible.groupBy { it.item.typeName }.map { (name, group) ->
+            QuickOption(label = name, count = group.size)
+        }
+    }
+    return options.sortedWith(compareByDescending<QuickOption> { it.count }.thenBy { it.label })
+}
+
+/** 浏览历史消耗时统一使用完整到分钟的本地时间，保证跨年也能读清。 */
+private val CONSUME_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+fun formatConsumeTime(
+    occurredAt: Long,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String = Instant.ofEpochMilli(occurredAt).atZone(zoneId).format(CONSUME_TIME_FORMATTER)

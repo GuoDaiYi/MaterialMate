@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.materialmate.app.data.local.entity.ConsumptionLogEntity
 import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
+import com.materialmate.app.data.repository.ConsumptionRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.data.repository.SpoolRepository
@@ -16,25 +18,27 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.ConsumptionKind
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.consumeAdjustmentBounds
 import com.materialmate.app.ui.inventory.SpoolBindingPrompt
 import com.materialmate.app.ui.inventory.shortRollNumber
 import com.materialmate.app.ui.inventory.typeLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 消耗页主页固定展示最近 N 条消耗，「更多」查看全部。 */
+const val RECENT_CONSUME_LIMIT = 3
+
+/** 可登记消耗的一卷耗材（只取仍有剩余且未拆封 / 已使用的单卷）。 */
 data class ConsumableRoll(
     val item: InventoryItemEntity,
     val spool: SpoolRecord?,
@@ -45,24 +49,27 @@ data class ConsumableRoll(
     val colorSpec: ColorSpec = ColorSpec.fromItem(item.colorName, item.colorHexes, item.colorHex)
 }
 
-/** 消耗页排序：默认把「已使用」的卷排在前面，其余按所选标签排序。 */
-enum class ConsumeSort(val label: String) {
-    STATUS_FIRST("状态优先"),
-    BRAND("品牌"),
-    TYPE("种类"),
-    SUBTYPE("子项"),
-    COLOR("颜色"),
-    REMAINING("剩余量"),
-    INBOUND("入库时间")
-}
-
-/** 消耗页筛选：品牌 / 种类 / 状态，null 表示全部。 */
-data class ConsumeFilters(
-    val brand: String? = null,
-    val type: String? = null,
-    val status: MaterialStatus? = null
+/**
+ * 消耗历史里的一条 CONSUME 流水及其当前可调整性。
+ * 文案字段取流水快照（字典改名 / 耗材删除后历史仍可读），色点与短卷号取当前库存（存在时）。
+ */
+data class ConsumptionRecord(
+    val log: ConsumptionLogEntity,
+    val item: InventoryItemEntity?,
+    val spoolNumber: String?,
+    val shortNumber: String?,
+    val hexes: List<String>,
+    val grams: Int,
+    val editable: Boolean,
+    val uneditableReason: String?
 ) {
-    val isActive: Boolean get() = brand != null || type != null || status != null
+    val id: Long get() = log.id
+    val occurredAt: Long get() = log.occurredAt
+    val brandName: String get() = log.brandName
+    val typeName: String get() = log.typeName
+    val subtypeName: String get() = log.subtypeName
+    val colorName: String get() = log.colorName
+    val remainingAfter: Int get() = log.remainingAfter
 }
 
 /** 一次消耗成功后的回执，用于展示明确提示并提供撤回。 */
@@ -78,49 +85,96 @@ data class ConsumeResult(
     val logId: Long?
 )
 
+/** 调整一条已登记消耗数量的编辑状态（带上下界与实时校验）。 */
+data class AdjustConsumeUiState(
+    val logId: Long,
+    val itemId: String,
+    val brandName: String,
+    val typeName: String,
+    val colorName: String,
+    val hexes: List<String>,
+    val shortNumber: String?,
+    val spoolNumber: String?,
+    val oldGrams: Int,
+    val currentRemaining: Int,
+    val unitWeightGrams: Int,
+    val minGrams: Int,
+    val maxGrams: Int,
+    val input: String,
+    val saving: Boolean = false
+) {
+    val requestedGrams: Int? get() = input.toIntOrNull()
+
+    val newGrams: Int? get() = requestedGrams?.takeIf { it in minGrams..maxGrams }
+
+    val inputError: String?
+        get() {
+            if (input.isBlank()) return null
+            val requested = requestedGrams ?: return "请输入整数克数"
+            if (requested <= 0) return "消耗量需大于 0"
+            if (requested < minGrams) return "最少可调整为 $minGrams g"
+            if (requested > maxGrams) return "最多可调整为 $maxGrams g"
+            return null
+        }
+
+    /** 调整后该卷的剩余克数（不是流水当时的剩余）。 */
+    val remainingAfter: Int?
+        get() = newGrams?.let { (currentRemaining + oldGrams - it).coerceAtLeast(0) }
+
+    val unchanged: Boolean get() = newGrams == oldGrams
+
+    val canConfirm: Boolean get() = newGrams != null && !unchanged && !saving
+}
+
 data class ConsumeUiState(
-    val rolls: List<ConsumableRoll> = emptyList(),
-    val allCount: Int = 0,
-    val query: String = "",
-    val filters: ConsumeFilters = ConsumeFilters(),
-    val brandOptions: List<String> = emptyList(),
-    val typeOptions: List<String> = emptyList(),
-    val selected: ConsumableRoll? = null,
-    val consumeInput: String = "",
-    val saving: Boolean = false,
-    val sort: ConsumeSort = ConsumeSort.STATUS_FIRST,
+    val recent: List<ConsumptionRecord> = emptyList(),
+    val allConsumptions: List<ConsumptionRecord> = emptyList(),
+    val addSheetOpen: Boolean = false,
+    val allSheetOpen: Boolean = false,
+    val pick: QuickPick = QuickPick(),
+    val colorOptions: List<QuickOption> = emptyList(),
+    val brandOptions: List<QuickOption> = emptyList(),
+    val typeOptions: List<QuickOption> = emptyList(),
+    val candidates: List<ConsumableRoll> = emptyList(),
+    val addSelected: ConsumableRoll? = null,
+    val addInput: String = "",
+    val addSaving: Boolean = false,
+    val adjust: AdjustConsumeUiState? = null,
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val availableSpools: List<SpoolRecord> = emptyList(),
+    val availableRollCount: Int = 0,
     val result: ConsumeResult? = null,
     val message: String? = null
 ) {
-    val requestedGrams: Int? get() = consumeInput.toIntOrNull()
+    val consumeTotal: Int get() = allConsumptions.size
+
+    val requestedGrams: Int? get() = addInput.toIntOrNull()
 
     val consumeGrams: Int?
         get() {
-            val remaining = selected?.remainingGrams ?: return null
+            val remaining = addSelected?.remainingGrams ?: return null
             return requestedGrams?.takeIf { it in 1..remaining }
         }
 
     val inputError: String?
         get() {
-            if (consumeInput.isBlank()) return null
+            if (addInput.isBlank()) return null
             val requested = requestedGrams ?: return "请输入整数克数"
             if (requested <= 0) return "消耗量需大于 0"
-            val remaining = selected?.remainingGrams ?: return null
-            return if (requested > remaining) "最多 ${remaining} g" else null
+            val remaining = addSelected?.remainingGrams ?: return null
+            return if (requested > remaining) "最多 $remaining g" else null
         }
 
     val remainingAfter: Int?
         get() {
-            val selected = selected ?: return null
+            val selected = addSelected ?: return null
             val used = consumeGrams ?: return selected.remainingGrams
             return (selected.remainingGrams - used).coerceAtLeast(0)
         }
 
     val statusAfter: MaterialStatus?
         get() {
-            val selected = selected ?: return null
+            val selected = addSelected ?: return null
             val after = remainingAfter ?: return selected.status
             return when {
                 after <= 0 -> MaterialStatus.USED_UP
@@ -131,28 +185,30 @@ data class ConsumeUiState(
         }
 
     val canConfirm: Boolean
-        get() = selected != null && consumeGrams != null && !saving
+        get() = addSelected != null && consumeGrams != null && !addSaving
 }
 
 private data class ConsumeBase(
     val rolls: List<ConsumableRoll> = emptyList(),
     val rollsById: Map<String, ConsumableRoll> = emptyMap(),
-    val brandOptions: List<String> = emptyList(),
-    val typeOptions: List<String> = emptyList(),
+    val consumptions: List<ConsumptionRecord> = emptyList(),
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val availableSpools: List<SpoolRecord> = emptyList()
 )
 
 private data class ConsumeDraft(
-    val query: String = "",
-    val selectedId: String? = null,
-    val consumeInput: String = "",
-    val filters: ConsumeFilters = ConsumeFilters()
+    val addSheetOpen: Boolean = false,
+    val allSheetOpen: Boolean = false,
+    val pick: QuickPick = QuickPick(),
+    val addRollId: String? = null,
+    val addInput: String = "",
+    val adjustLogId: Long? = null,
+    val adjustInput: String = ""
 )
 
 private data class ConsumeRuntime(
-    val sort: ConsumeSort = ConsumeSort.STATUS_FIRST,
-    val saving: Boolean = false,
+    val addSaving: Boolean = false,
+    val adjustSaving: Boolean = false,
     val result: ConsumeResult? = null,
     val resultSaving: Boolean = false,
     val message: String? = null
@@ -165,7 +221,8 @@ private data class ConsumeAttempt(
 
 class ConsumeViewModel(
     private val inventoryRepository: InventoryRepository,
-    spoolRepository: SpoolRepository
+    private val consumptionRepository: ConsumptionRepository,
+    private val spoolRepository: SpoolRepository
 ) : ViewModel() {
 
     private val draft = MutableStateFlow(ConsumeDraft())
@@ -186,10 +243,19 @@ class ConsumeViewModel(
         postMessage("读取料盘种类失败：${error.message ?: "数据库异常"}")
         emit(emptyList())
     }
+    private val logs = consumptionRepository.logs.catch { error ->
+        postMessage("读取消耗记录失败：${error.message ?: "数据库异常"}")
+        emit(emptyList())
+    }
 
-    // 重量级聚合只在库存 / 料盘数据变化时计算一次，输入与筛选变化不再重复构建和排序。
-    private val base: StateFlow<ConsumeBase> = combine(inventory, spools, spoolTypes) { items, records, types ->
-        buildBase(items, records, types)
+    // 聚合只在库存 / 料盘 / 流水变化时重算；输入、选择条件与弹窗开关走轻量状态。
+    private val base: StateFlow<ConsumeBase> = combine(
+        inventory,
+        spools,
+        logs,
+        spoolTypes
+    ) { items, records, logRows, types ->
+        buildBase(items, records, logRows, types)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
@@ -198,86 +264,99 @@ class ConsumeViewModel(
             initialValue = ConsumeBase()
         )
 
-    private val sortedRolls: Flow<List<ConsumableRoll>> = combine(
-        base,
-        runtime.map { it.sort }.distinctUntilChanged()
-    ) { currentBase, currentSort ->
-        sortRolls(currentBase.rolls, currentSort)
-    }.flowOn(Dispatchers.Default)
-
-    val state: StateFlow<ConsumeUiState> = combine(
-        base,
-        sortedRolls,
-        draft,
-        runtime
-    ) { currentBase, rolls, currentDraft, currentRuntime ->
-        buildState(currentBase, rolls, currentDraft, currentRuntime)
+    val state: StateFlow<ConsumeUiState> = combine(base, draft, runtime) { currentBase, currentDraft, currentRuntime ->
+        buildState(currentBase, currentDraft, currentRuntime)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Lazily,
         initialValue = ConsumeUiState()
     )
 
-    fun onQueryChange(value: String) {
-        val text = value.take(MAX_SEARCH_LENGTH)
-        draft.update { if (it.query == text) it else it.copy(query = text) }
-    }
+    // ---------- 添加消耗：颜色 / 品牌 / 种类快速选择 ----------
 
-    fun onSortChange(value: ConsumeSort) {
-        runtime.update { if (it.sort == value) it else it.copy(sort = value) }
-    }
-
-    fun onBrandFilterChange(value: String?) {
-        draft.update { if (it.filters.brand == value) it else it.copy(filters = it.filters.copy(brand = value)) }
-    }
-
-    fun onTypeFilterChange(value: String?) {
-        draft.update { if (it.filters.type == value) it else it.copy(filters = it.filters.copy(type = value)) }
-    }
-
-    fun onStatusFilterChange(value: MaterialStatus?) {
-        draft.update { if (it.filters.status == value) it else it.copy(filters = it.filters.copy(status = value)) }
-    }
-
-    fun clearFilters() {
-        draft.update { if (!it.filters.isActive) it else it.copy(filters = ConsumeFilters()) }
-    }
-
-    fun select(roll: ConsumableRoll) {
+    fun openAdd() {
         draft.update {
             it.copy(
-                selectedId = roll.item.id,
-                consumeInput = minOf(50, roll.remainingGrams).toString()
+                addSheetOpen = true,
+                pick = QuickPick(),
+                addRollId = null,
+                addInput = ""
             )
         }
     }
 
-    fun clearSelection() {
-        draft.update { it.copy(selectedId = null, consumeInput = "") }
+    fun closeAdd() {
+        if (runtime.value.addSaving) return
+        draft.update { it.copy(addSheetOpen = false, pick = QuickPick(), addRollId = null, addInput = "") }
     }
 
-    fun onConsumeInputChange(value: String) {
+    fun toggleColor(value: String) = applyPick { pick ->
+        pick.copy(color = if (pick.color == value) null else value)
+    }
+
+    fun toggleBrand(value: String) = applyPick { pick ->
+        pick.copy(brand = if (pick.brand == value) null else value)
+    }
+
+    fun toggleType(value: String) = applyPick { pick ->
+        pick.copy(typeName = if (pick.typeName == value) null else value)
+    }
+
+    fun clearPick() {
+        draft.update { it.copy(pick = QuickPick(), addRollId = null, addInput = "") }
+    }
+
+    private fun applyPick(transform: (QuickPick) -> QuickPick) {
+        val newPick = transform(draft.value.pick)
+        val matched = if (newPick.isActive) base.value.rolls.filter(newPick::matches) else emptyList()
+        val auto = matched.singleOrNull()
+        draft.update {
+            it.copy(
+                pick = newPick,
+                addRollId = auto?.item?.id,
+                addInput = auto?.let { roll -> minOf(50, roll.remainingGrams).toString() } ?: ""
+            )
+        }
+    }
+
+    /** 条件命中多卷时，用户从匹配候选里点选具体一卷。 */
+    fun selectCandidate(roll: ConsumableRoll) {
+        val current = base.value.rollsById[roll.item.id] ?: return
+        draft.update {
+            it.copy(
+                addRollId = current.item.id,
+                addInput = minOf(50, current.remainingGrams).toString()
+            )
+        }
+    }
+
+    /** 从数量步骤回到快速选择（保留已选条件与匹配结果）。 */
+    fun clearPickedRoll() {
+        draft.update { it.copy(addRollId = null, addInput = "") }
+    }
+
+    fun onAddInputChange(value: String) {
         val digits = sanitizeConsumeInput(value)
-        draft.update { if (it.consumeInput == digits) it else it.copy(consumeInput = digits) }
+        draft.update { if (it.addInput == digits) it else it.copy(addInput = digits) }
     }
 
-    fun setQuickAmount(grams: Int) {
+    fun setAddQuickAmount(grams: Int) {
         val text = grams.coerceAtLeast(0).toString()
-        draft.update { if (it.consumeInput == text) it else it.copy(consumeInput = text) }
+        draft.update { if (it.addInput == text) it else it.copy(addInput = text) }
     }
 
     fun confirm() {
         val currentDraft = draft.value
-        val current = currentDraft.selectedId?.let(base.value.rollsById::get) ?: return
-        val amount = currentDraft.consumeInput.toIntOrNull()
+        val current = currentDraft.addRollId?.let(base.value.rollsById::get) ?: return
+        val amount = currentDraft.addInput.toIntOrNull()
             ?.takeIf { it in 1..current.remainingGrams }
             ?: return
-        if (runtime.value.saving) return
+        if (runtime.value.addSaving) return
         val attempt = ConsumeAttempt(current, amount)
         val remainingAfter = current.remainingGrams - amount
         // 消耗不改写单卷备注；库存页的编辑信息仍然负责备注维护
         val currentNote = current.item.note
-        runtime.update { it.copy(saving = true) }
+        runtime.update { it.copy(addSaving = true) }
         viewModelScope.launch {
             try {
                 try {
@@ -297,7 +376,7 @@ class ConsumeViewModel(
             } catch (error: Exception) {
                 postMessage("消耗失败：${error.message ?: "请重试"}")
             } finally {
-                runtime.update { it.copy(saving = false) }
+                runtime.update { it.copy(addSaving = false) }
             }
         }
     }
@@ -333,6 +412,72 @@ class ConsumeViewModel(
         }
     }
 
+    // ---------- 最近消耗与全部消耗 ----------
+
+    fun openAll() {
+        draft.update { it.copy(allSheetOpen = true) }
+    }
+
+    fun closeAll() {
+        draft.update { it.copy(allSheetOpen = false) }
+    }
+
+    // ---------- 调整最近消耗的数量 ----------
+
+    fun openAdjust(logId: Long) {
+        val record = base.value.consumptions.firstOrNull { it.log.id == logId } ?: return
+        if (!record.editable) {
+            postMessage("该消耗记录不可调整：${record.uneditableReason ?: "耗材不可用"}")
+            return
+        }
+        draft.update { it.copy(adjustLogId = logId, adjustInput = record.grams.toString()) }
+    }
+
+    fun closeAdjust() {
+        if (runtime.value.adjustSaving) return
+        draft.update { it.copy(adjustLogId = null, adjustInput = "") }
+    }
+
+    fun onAdjustInputChange(value: String) {
+        val digits = sanitizeConsumeInput(value)
+        draft.update { if (it.adjustInput == digits) it else it.copy(adjustInput = digits) }
+    }
+
+    fun setAdjustQuickAmount(grams: Int) {
+        val text = grams.coerceAtLeast(0).toString()
+        draft.update { if (it.adjustInput == text) it else it.copy(adjustInput = text) }
+    }
+
+    fun confirmAdjust() {
+        val currentDraft = draft.value
+        val logId = currentDraft.adjustLogId ?: return
+        val record = base.value.consumptions.firstOrNull { it.log.id == logId } ?: return
+        val item = record.item ?: return
+        if (!record.editable || runtime.value.adjustSaving) return
+        val bounds = consumeAdjustmentBounds(record.grams, item.remainingGrams, item.unitWeightGrams)
+        val newGrams = currentDraft.adjustInput.toIntOrNull()?.takeIf { it in bounds.minGrams..bounds.maxGrams } ?: return
+        if (newGrams == record.grams) return
+        runtime.update { it.copy(adjustSaving = true) }
+        viewModelScope.launch {
+            try {
+                val result = inventoryRepository.adjustConsume(logId = logId, newGrams = newGrams)
+                draft.update { it.copy(adjustLogId = null, adjustInput = "") }
+                postMessage(
+                    "已将消耗量由 ${result.previousGrams} g 调整为 ${result.newGrams} g" +
+                        " · 剩余 ${result.currentRemainingAfter} g"
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                postMessage("调整失败：${error.message ?: "请重试"}")
+            } finally {
+                runtime.update { it.copy(adjustSaving = false) }
+            }
+        }
+    }
+
+    // ---------- 撤回与提示 ----------
+
     /** 撤回刚刚的消耗：删除对应流水、恢复克数和状态。 */
     fun undoLastConsume() {
         val current = runtime.value.result ?: return
@@ -348,7 +493,6 @@ class ConsumeViewModel(
                     previousStatus = current.previousStatus
                 )
                 runtime.update { it.copy(result = null) }
-                draft.update { it.copy(selectedId = null, consumeInput = "") }
                 postMessage("已撤回本次消耗")
             } catch (error: CancellationException) {
                 throw error
@@ -362,7 +506,6 @@ class ConsumeViewModel(
 
     fun dismissResult() {
         runtime.update { it.copy(result = null) }
-        draft.update { it.copy(selectedId = null, consumeInput = "") }
     }
 
     fun consumeMessage() {
@@ -382,9 +525,11 @@ class ConsumeViewModel(
             previousStatus = attempt.roll.status,
             logId = logId
         )
-        // 成功提示由页面底部 Snackbar 承担，关闭登记抽屉并清空本次输入
+        // 成功提示由页面底部 Snackbar 承担；关闭登记抽屉并清空本次草稿
         runtime.update { it.copy(result = result) }
-        draft.update { it.copy(selectedId = null, consumeInput = "") }
+        draft.update {
+            it.copy(addSheetOpen = false, pick = QuickPick(), addRollId = null, addInput = "")
+        }
     }
 
     private fun postMessage(text: String) {
@@ -393,31 +538,64 @@ class ConsumeViewModel(
 
     private fun buildState(
         base: ConsumeBase,
-        sortedRolls: List<ConsumableRoll>,
         draft: ConsumeDraft,
         runtime: ConsumeRuntime
-    ): ConsumeUiState = ConsumeUiState(
-        rolls = filterRolls(sortedRolls, draft.query, draft.filters),
-        allCount = base.rolls.size,
-        query = draft.query,
-        filters = draft.filters,
-        brandOptions = base.brandOptions,
-        typeOptions = base.typeOptions,
-        selected = draft.selectedId?.let(base.rollsById::get),
-        consumeInput = draft.consumeInput,
-        saving = runtime.saving,
-        sort = runtime.sort,
-        spoolTypes = base.spoolTypes,
-        availableSpools = base.availableSpools,
-        result = runtime.result,
-        message = runtime.message
-    )
+    ): ConsumeUiState {
+        val pick = draft.pick
+        val adjustRecord = draft.adjustLogId?.let { id -> base.consumptions.firstOrNull { it.log.id == id } }
+        val adjust = adjustRecord?.let { record ->
+            val item = record.item
+            if (item != null && record.editable) {
+                val bounds = consumeAdjustmentBounds(record.grams, item.remainingGrams, item.unitWeightGrams)
+                AdjustConsumeUiState(
+                    logId = record.id,
+                    itemId = item.id,
+                    brandName = record.brandName,
+                    typeName = record.typeName,
+                    colorName = record.colorName,
+                    hexes = record.hexes,
+                    shortNumber = record.shortNumber,
+                    spoolNumber = record.spoolNumber,
+                    oldGrams = record.grams,
+                    currentRemaining = item.remainingGrams,
+                    unitWeightGrams = item.unitWeightGrams,
+                    minGrams = bounds.minGrams,
+                    maxGrams = bounds.maxGrams,
+                    input = draft.adjustInput,
+                    saving = runtime.adjustSaving
+                )
+            } else {
+                null
+            }
+        }
+        return ConsumeUiState(
+            recent = base.consumptions.take(RECENT_CONSUME_LIMIT),
+            allConsumptions = base.consumptions,
+            addSheetOpen = draft.addSheetOpen,
+            allSheetOpen = draft.allSheetOpen,
+            pick = pick,
+            colorOptions = quickOptions(base.rolls, QuickDimension.COLOR, pick),
+            brandOptions = quickOptions(base.rolls, QuickDimension.BRAND, pick),
+            typeOptions = quickOptions(base.rolls, QuickDimension.TYPE, pick),
+            candidates = if (pick.isActive) base.rolls.filter(pick::matches) else emptyList(),
+            addSelected = draft.addRollId?.let(base.rollsById::get),
+            addInput = draft.addInput,
+            addSaving = runtime.addSaving,
+            adjust = adjust,
+            spoolTypes = base.spoolTypes,
+            availableSpools = base.availableSpools,
+            availableRollCount = base.rolls.size,
+            result = runtime.result,
+            message = runtime.message
+        )
+    }
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ConsumeViewModel(
                     inventoryRepository = container.inventoryRepository,
+                    consumptionRepository = container.consumptionRepository,
                     spoolRepository = container.spoolRepository
                 )
             }
@@ -428,12 +606,14 @@ class ConsumeViewModel(
 private fun buildBase(
     items: List<InventoryItemEntity>,
     records: List<SpoolRecord>,
+    logs: List<ConsumptionLogEntity>,
     types: List<SpoolTypeEntity>
 ): ConsumeBase {
     val spoolByItem = HashMap<String, SpoolRecord>(records.size)
     records.forEach { record ->
         record.spool.itemId?.let { spoolByItem[it] = record }
     }
+    val itemById = items.associateBy { it.id }
     val rolls = ArrayList<ConsumableRoll>()
     items.forEach { item ->
         val status = MaterialStatus.fromStorage(item.status)
@@ -449,11 +629,34 @@ private fun buildBase(
             )
         }
     }
+    val consumptions = logs.asSequence()
+        .filter { ConsumptionKind.fromStorage(it.kind) == ConsumptionKind.CONSUME && it.gramsDelta < 0 }
+        .sortedWith(compareByDescending<ConsumptionLogEntity> { it.occurredAt }.thenByDescending { it.id })
+        .map { log ->
+            val item = itemById[log.itemId]
+            val status = item?.let { MaterialStatus.fromStorage(it.status) }
+            val hexes = item?.let { ColorSpec.fromItem(it.colorName, it.colorHexes, it.colorHex).hexes }.orEmpty()
+            ConsumptionRecord(
+                log = log,
+                item = item,
+                spoolNumber = item?.let { spoolByItem[it.id]?.number },
+                shortNumber = item?.let { shortRollNumber(it.ticketNo) },
+                hexes = hexes,
+                grams = -log.gramsDelta,
+                editable = item != null && status != MaterialStatus.DISCARDED && status != MaterialStatus.LOOSE,
+                uneditableReason = when {
+                    item == null -> "耗材已删除"
+                    status == MaterialStatus.DISCARDED -> "耗材已废弃"
+                    status == MaterialStatus.LOOSE -> "耗材已散盘"
+                    else -> null
+                }
+            )
+        }
+        .toList()
     return ConsumeBase(
-        rolls = rolls,
+        rolls = rolls.sortedWith(rollOrder),
         rollsById = rolls.associateBy { it.item.id },
-        brandOptions = rolls.map { it.item.brandName }.distinct().sorted(),
-        typeOptions = rolls.map { it.item.typeName }.distinct().sorted(),
+        consumptions = consumptions,
         spoolTypes = types,
         availableSpools = records.filter { it.isAvailable }
     )
@@ -465,69 +668,11 @@ private fun statusTier(status: MaterialStatus): Int = when (status) {
     MaterialStatus.USED_UP, MaterialStatus.DISCARDED, MaterialStatus.LOOSE -> 2
 }
 
-private fun sortRolls(rolls: List<ConsumableRoll>, sort: ConsumeSort): List<ConsumableRoll> {
-    val comparator = when (sort) {
-        ConsumeSort.STATUS_FIRST -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenByDescending { it.item.remainingGrams }
-            .thenByDescending { it.item.createdAt }
-        ConsumeSort.BRAND -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenBy { it.item.brandName }
-            .thenBy { it.item.typeName }
-            .thenBy { it.item.subtypeName }
-            .thenBy { it.item.colorName }
-        ConsumeSort.TYPE -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenBy { it.item.typeName }
-            .thenBy { it.item.subtypeName }
-            .thenBy { it.item.brandName }
-            .thenBy { it.item.colorName }
-        ConsumeSort.SUBTYPE -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenBy { it.item.subtypeName }
-            .thenBy { it.item.typeName }
-            .thenBy { it.item.brandName }
-            .thenBy { it.item.colorName }
-        ConsumeSort.COLOR -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenBy { it.item.colorName }
-            .thenBy { it.item.brandName }
-            .thenBy { it.item.typeName }
-        ConsumeSort.REMAINING -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenByDescending { it.item.remainingGrams }
-        ConsumeSort.INBOUND -> compareBy<ConsumableRoll> { statusTier(it.status) }
-            .thenByDescending { it.item.inboundDate }
-            .thenByDescending { it.item.createdAt }
-    }
-    return rolls.sortedWith(comparator)
-}
-
-private fun filterRolls(
-    rolls: List<ConsumableRoll>,
-    rawQuery: String,
-    filters: ConsumeFilters
-): List<ConsumableRoll> {
-    val term = rawQuery.trim().removePrefix("#")
-    val brand = filters.brand
-    val type = filters.type
-    val status = filters.status
-    if (brand == null && type == null && status == null && term.isEmpty()) return rolls
-    return rolls.filter { roll ->
-        val item = roll.item
-        (brand == null || item.brandName == brand) &&
-            (type == null || item.typeName == type) &&
-            (status == null || roll.status == status) &&
-            (term.isEmpty() || matchesQuery(roll, term))
-    }
-}
-
-private fun matchesQuery(roll: ConsumableRoll, term: String): Boolean {
-    val item = roll.item
-    if (
-        item.brandName.contains(term, ignoreCase = true) ||
-        item.typeName.contains(term, ignoreCase = true) ||
-        item.subtypeName.contains(term, ignoreCase = true) ||
-        item.colorName.contains(term, ignoreCase = true) ||
-        item.ticketNo.contains(term, ignoreCase = true) ||
-        roll.shortNumber.contains(term, ignoreCase = true)
-    ) return true
-    val spool = roll.spool ?: return false
-    return spool.displayName.contains(term, ignoreCase = true) ||
-        spool.typeCode.contains(term, ignoreCase = true)
-}
+private val rollOrder: Comparator<ConsumableRoll> =
+    compareBy<ConsumableRoll> { statusTier(it.status) }
+        .thenBy { it.item.brandName }
+        .thenBy { it.item.typeName }
+        .thenBy { it.item.subtypeName }
+        .thenBy { it.item.colorName }
+        .thenBy { it.item.remainingGrams }
+        .thenBy { it.item.ticketNo }

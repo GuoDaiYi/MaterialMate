@@ -1,9 +1,11 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
 package com.materialmate.app.ui.consume
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,25 +14,31 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.WaterDrop
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,21 +65,20 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
-import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.ui.components.ColorDots
-import com.materialmate.app.ui.components.FilterMenuChip
-import com.materialmate.app.ui.components.SortMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
 
 private val CONSUME_PRESETS = listOf(50, 100, 200)
+private val FALLBACK_DOT = listOf("#8B93A3")
 
 @Composable
 fun ConsumeScreen(
@@ -81,10 +88,6 @@ fun ConsumeScreen(
     val viewModel: ConsumeViewModel = viewModel(factory = ConsumeViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
-    var queryField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length)))
-    }
 
     LaunchedEffect(state.message) {
         state.message?.let { message ->
@@ -99,134 +102,113 @@ fun ConsumeScreen(
             .imePadding()
     ) {
         LazyColumn(
-            state = listState,
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                OutlinedTextField(
-                    value = queryField,
-                    onValueChange = { raw ->
-                        val limited = limitSearchField(raw)
-                        queryField = limited
-                        viewModel.onQueryChange(limited.text)
-                    },
-                    label = { Text("搜索") },
-                    placeholder = {
-                        Text(
-                            text = "品牌 / 颜色 / 单号 / 料盘",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
-                    leadingIcon = {
-                        Icon(Icons.Outlined.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (queryField.text.isNotEmpty()) {
-                            IconButton(onClick = {
-                                queryField = TextFieldValue("")
-                                viewModel.onQueryChange("")
-                            }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            item {
-                Row(
+            item(key = "add-action") {
+                Button(
+                    onClick = viewModel::openAdd,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "添加消耗",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            item(key = "recent-header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterMenuChip(
-                        title = "品牌",
-                        selected = state.filters.brand,
-                        options = state.brandOptions,
-                        optionLabel = { it },
-                        onSelect = viewModel::onBrandFilterChange
+                    Text(
+                        text = "最近消耗",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
-                    FilterMenuChip(
-                        title = "种类",
-                        selected = state.filters.type,
-                        options = state.typeOptions,
-                        optionLabel = { it },
-                        onSelect = viewModel::onTypeFilterChange
-                    )
-                    FilterMenuChip(
-                        title = "状态",
-                        selected = state.filters.status,
-                        options = listOf(MaterialStatus.IN_USE, MaterialStatus.UNOPENED),
-                        optionLabel = { it.label },
-                        onSelect = viewModel::onStatusFilterChange
-                    )
-                    if (state.filters.isActive) {
-                        TextButton(onClick = viewModel::clearFilters) { Text("清除") }
+                    if (state.consumeTotal > 0) {
+                        TextButton(
+                            onClick = viewModel::openAll,
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("更多", fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            item {
-                Row(
-                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "可消耗耗材",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${state.rolls.size} 卷",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    SortMenuChip(
-                        options = ConsumeSort.entries,
-                        selected = state.sort,
-                        label = { it.label },
-                        onSelect = viewModel::onSortChange
-                    )
-                }
-            }
-
-            if (state.rolls.isEmpty()) {
-                item {
+            if (state.recent.isEmpty()) {
+                item(key = "empty-recent") {
                     EmptyConsumeState(
-                        hasAny = state.allCount > 0,
-                        hasQuery = state.query.isNotBlank() || state.filters.isActive
+                        title = "暂无消耗记录",
+                        description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
                     )
                 }
-            }
-
-            items(state.rolls, key = { it.item.id }) { roll ->
-                ConsumableRow(
-                    roll = roll,
-                    selected = state.selected?.item?.id == roll.item.id,
-                    onClick = { viewModel.select(roll) }
-                )
+            } else {
+                items(state.recent, key = { it.id }) { record ->
+                    RecentConsumptionRow(record = record, onAdjust = { viewModel.openAdjust(record.id) })
+                }
+                if (state.consumeTotal > RECENT_CONSUME_LIMIT) {
+                    item(key = "recent-footer") {
+                        Text(
+                            text = "仅显示最近 $RECENT_CONSUME_LIMIT 条 · 共 ${state.consumeTotal} 条消耗记录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                        )
+                    }
+                }
             }
         }
     }
 
-    state.selected?.let { selected ->
-        ConsumeSheet(
+    if (state.addSheetOpen) {
+        AddConsumeSheet(
             state = state,
-            selected = selected,
-            onInputChange = viewModel::onConsumeInputChange,
-            onQuickAmount = viewModel::setQuickAmount,
-            onClear = viewModel::clearSelection,
-            onConfirm = viewModel::confirm
+            onDismiss = viewModel::closeAdd,
+            onToggleColor = viewModel::toggleColor,
+            onToggleBrand = viewModel::toggleBrand,
+            onToggleType = viewModel::toggleType,
+            onClearPick = viewModel::clearPick,
+            onSelectCandidate = viewModel::selectCandidate,
+            onClearPickedRoll = viewModel::clearPickedRoll,
+            onAddInputChange = viewModel::onAddInputChange,
+            onAddQuickAmount = viewModel::setAddQuickAmount,
+            onConfirmAdd = viewModel::confirm
+        )
+    }
+
+    if (state.allSheetOpen) {
+        AllConsumptionsSheet(
+            state = state,
+            onDismiss = viewModel::closeAll
+        )
+    }
+
+    state.adjust?.let { adjust ->
+        AdjustConsumeSheet(
+            adjust = adjust,
+            onDismiss = viewModel::closeAdjust,
+            onInputChange = viewModel::onAdjustInputChange,
+            onQuickAmount = viewModel::setAdjustQuickAmount,
+            onConfirm = viewModel::confirmAdjust
         )
     }
 
@@ -258,51 +240,422 @@ fun ConsumeScreen(
 }
 
 @Composable
-private fun ConsumableRow(
+private fun RecentConsumptionRow(
+    record: ConsumptionRecord,
+    onAdjust: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(if (record.editable) Modifier.clickable(onClick = onAdjust) else Modifier),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${record.brandName} · ${record.typeName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = record.materialLine(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatConsumeTime(record.occurredAt),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "${record.grams} g",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                if (record.editable) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "调整",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Text(
+                        text = record.uneditableReason ?: "不可调整",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun ConsumptionRecord.materialLine(): String = listOfNotNull(
+    shortNumber ?: "已删除",
+    colorName.takeIf { it.isNotBlank() },
+    spoolNumber
+).joinToString(" · ")
+
+@Composable
+private fun AllConsumptionsSheet(
+    state: ConsumeUiState,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = Color.Black.copy(alpha = 0.32f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.84f)
+                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "全部消耗",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "共 ${state.consumeTotal} 条消耗记录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "关闭全部消耗")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (state.allConsumptions.isEmpty()) {
+                EmptyConsumeState(title = "暂无消耗记录", description = "登记过的消耗会按时间从新到旧显示在这里")
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(state.allConsumptions, key = { it.id }) { record ->
+                        AllConsumptionRow(record)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllConsumptionRow(record: ConsumptionRecord) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${record.brandName} · ${record.typeName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = record.materialLine(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${formatConsumeTime(record.occurredAt)} · 余 ${record.remainingAfter} g",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "${record.grams} g",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddConsumeSheet(
+    state: ConsumeUiState,
+    onDismiss: () -> Unit,
+    onToggleColor: (String) -> Unit,
+    onToggleBrand: (String) -> Unit,
+    onToggleType: (String) -> Unit,
+    onClearPick: () -> Unit,
+    onSelectCandidate: (ConsumableRoll) -> Unit,
+    onClearPickedRoll: () -> Unit,
+    onAddInputChange: (String) -> Unit,
+    onAddQuickAmount: (Int) -> Unit,
+    onConfirmAdd: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val selected = state.addSelected
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = Color.Black.copy(alpha = 0.32f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+        ) {
+            if (selected == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "添加消耗",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "选择颜色、品牌或种类，快速定位耗材",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭添加消耗")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (state.availableRollCount == 0) {
+                        EmptyConsumeState(
+                            title = "暂无可消耗耗材",
+                            description = "请先在入库页登记耗材，或确认耗材仍有剩余"
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "快速选择",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (state.pick.isActive) {
+                                TextButton(onClick = onClearPick) { Text("清除条件") }
+                            }
+                        }
+                        QuickOptionGroup(
+                            title = QuickDimension.COLOR.label,
+                            options = state.colorOptions,
+                            selected = state.pick.color,
+                            showDots = true,
+                            onToggle = onToggleColor
+                        )
+                        QuickOptionGroup(
+                            title = QuickDimension.BRAND.label,
+                            options = state.brandOptions,
+                            selected = state.pick.brand,
+                            showDots = false,
+                            onToggle = onToggleBrand
+                        )
+                        QuickOptionGroup(
+                            title = QuickDimension.TYPE.label,
+                            options = state.typeOptions,
+                            selected = state.pick.typeName,
+                            showDots = false,
+                            onToggle = onToggleType
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (!state.pick.isActive) {
+                            Text(
+                                text = "选择任意颜色、品牌或种类，即可筛选出可消耗的耗材",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = when {
+                                    state.candidates.isEmpty() -> "没有符合条件的耗材"
+                                    state.candidates.size == 1 -> "已匹配 1 卷耗材"
+                                    else -> "匹配 ${state.candidates.size} 卷，点选一卷"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            if (state.candidates.isEmpty()) {
+                                Text(
+                                    text = "请调整或清除筛选条件后重试",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    state.candidates.forEach { roll ->
+                                        CandidateRollRow(roll = roll, onClick = { onSelectCandidate(roll) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 大字体 / 小屏 + 键盘弹出时数量步骤可能超过可用高度，改为可滚动容器
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    AddAmountContent(
+                        state = state,
+                        selected = selected,
+                        onDismiss = onDismiss,
+                        onChangeMaterial = onClearPickedRoll,
+                        onInputChange = onAddInputChange,
+                        onQuickAmount = onAddQuickAmount,
+                        onConfirmAdd = onConfirmAdd
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickOptionGroup(
+    title: String,
+    options: List<QuickOption>,
+    selected: String?,
+    showDots: Boolean,
+    onToggle: (String) -> Unit
+) {
+    if (options.isEmpty()) return
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        options.forEach { option ->
+            FilterChip(
+                selected = selected == option.label,
+                onClick = { onToggle(option.label) },
+                label = { Text("${option.label} ${option.count}") },
+                leadingIcon = if (showDots) {
+                    { ColorDots(hexes = option.hexes, size = 14.dp) }
+                } else {
+                    null
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CandidateRollRow(
     roll: ConsumableRoll,
-    selected: Boolean,
     onClick: () -> Unit
 ) {
-    val colorSpec = roll.colorSpec
+    val shape = RoundedCornerShape(14.dp)
     val percent = Formatters.remainingPercent(roll.remainingGrams, roll.item.unitWeightGrams)
-    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .clickable(onClick = onClick),
         shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        )
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpoolGauge(
-                hexes = colorSpec.hexes,
+                hexes = roll.colorSpec.hexes,
                 percent = percent,
-                size = 42.dp,
+                size = 40.dp,
                 paintSeed = roll.item.id.hashCode()
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorDots(hexes = colorSpec.hexes, size = 10.dp)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "${roll.item.brandName} · ${roll.item.typeLabel}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 Text(
-                    text = "${roll.shortNumber} · ${roll.item.colorName} · " +
+                    text = "${roll.shortNumber} · ${roll.item.colorName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${roll.item.brandName} · ${roll.item.typeLabel} · " +
                         (roll.spool?.number ?: "无料盘"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -320,7 +673,7 @@ private fun ConsumableRow(
                 )
                 Text(
                     text = "$percent%",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
@@ -329,26 +682,163 @@ private fun ConsumableRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ConsumeSheet(
+private fun AddAmountContent(
     state: ConsumeUiState,
     selected: ConsumableRoll,
+    onDismiss: () -> Unit,
+    onChangeMaterial: () -> Unit,
     onInputChange: (String) -> Unit,
     onQuickAmount: (Int) -> Unit,
-    onClear: () -> Unit,
-    onConfirm: () -> Unit
+    onConfirmAdd: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorSpec = selected.colorSpec
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
     val after = state.remainingAfter ?: selected.remainingGrams
     var amountField by rememberSaveable(selected.item.id, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(state.consumeInput, TextRange(state.consumeInput.length)))
+        mutableStateOf(TextFieldValue(state.addInput, TextRange(state.addInput.length)))
     }
 
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "添加消耗",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "${selected.shortNumber} · ${selected.item.brandName} · " +
+                    selected.item.typeLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TextButton(onClick = onChangeMaterial, enabled = !state.addSaving) {
+            Text("更换耗材")
+        }
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Outlined.Close, contentDescription = "关闭添加消耗")
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SpoolGauge(
+            hexes = colorSpec.hexes,
+            percent = percent,
+            size = 58.dp,
+            paintSeed = selected.item.id.hashCode()
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "剩余 ${selected.remainingGrams} g",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${selected.item.colorName} · $percent%",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "消耗后",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "$after g",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        CONSUME_PRESETS.forEach { amount ->
+            AmountChip(
+                label = "$amount g",
+                selected = state.consumeGrams == amount,
+                enabled = amount < selected.remainingGrams,
+                onClick = {
+                    val text = amount.toString()
+                    amountField = TextFieldValue(text, TextRange(text.length))
+                    onQuickAmount(amount)
+                }
+            )
+        }
+        AmountChip(
+            label = "用尽",
+            selected = state.consumeGrams == selected.remainingGrams,
+            enabled = true,
+            onClick = {
+                val text = selected.remainingGrams.toString()
+                amountField = TextFieldValue(text, TextRange(text.length))
+                onQuickAmount(selected.remainingGrams)
+            }
+        )
+    }
+
+    Spacer(Modifier.height(4.dp))
+    OutlinedTextField(
+        value = amountField,
+        onValueChange = { raw ->
+            val sanitized = sanitizeConsumeField(raw)
+            amountField = sanitized
+            onInputChange(sanitized.text)
+        },
+        label = { Text("本次消耗") },
+        suffix = { Text("g") },
+        singleLine = true,
+        isError = state.inputError != null,
+        supportingText = state.inputError?.let { error -> { Text(error) } },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onConfirmAdd,
+        enabled = state.canConfirm,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+    ) {
+        Text(
+            when {
+                state.addSaving -> "登记中…"
+                state.consumeGrams != null -> "确认消耗 ${state.consumeGrams} g"
+                else -> "确认消耗"
+            },
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun AdjustConsumeSheet(
+    adjust: AdjustConsumeUiState,
+    onDismiss: () -> Unit,
+    onInputChange: (String) -> Unit,
+    onQuickAmount: (Int) -> Unit,
+    onConfirm: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var amountField by rememberSaveable(adjust.logId, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(adjust.input, TextRange(adjust.input.length)))
+    }
+    val helperText: String? = adjust.inputError
+        ?: if (adjust.unchanged && adjust.newGrams != null) "数量未变化" else null
+
     ModalBottomSheet(
-        onDismissRequest = onClear,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.32f)
@@ -357,60 +847,58 @@ private fun ConsumeSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "登记消耗",
+                        text = "调整消耗数量",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "${selected.shortNumber} · ${selected.item.brandName} · " +
-                            selected.item.typeLabel,
+                        text = "${adjust.shortNumber ?: "耗材"} · ${adjust.brandName} · ${adjust.typeName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Outlined.Close, contentDescription = "取消选择")
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "关闭调整消耗数量")
                 }
             }
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SpoolGauge(
-                    hexes = colorSpec.hexes,
-                    percent = percent,
-                    size = 58.dp,
-                    paintSeed = selected.item.id.hashCode()
-                )
-                Spacer(Modifier.width(12.dp))
+                ColorDots(hexes = adjust.hexes.ifEmpty { FALLBACK_DOT }, size = 22.dp)
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "剩余 ${selected.remainingGrams} g",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        text = adjust.colorName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${selected.item.colorName} · $percent%",
+                        text = "已登记 ${adjust.oldGrams} g · 当前剩余 ${adjust.currentRemaining} g",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "消耗后",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "调整后剩余",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "$after g",
+                        text = adjust.remainingAfter?.let { "$it g" } ?: "—",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
@@ -418,13 +906,19 @@ private fun ConsumeSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "可调整范围 ${adjust.minGrams}–${adjust.maxGrams} g",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CONSUME_PRESETS.forEach { amount ->
                     AmountChip(
                         label = "$amount g",
-                        selected = state.consumeGrams == amount,
-                        enabled = amount < selected.remainingGrams,
+                        selected = adjust.newGrams == amount,
+                        enabled = amount in adjust.minGrams..adjust.maxGrams,
                         onClick = {
                             val text = amount.toString()
                             amountField = TextFieldValue(text, TextRange(text.length))
@@ -432,19 +926,9 @@ private fun ConsumeSheet(
                         }
                     )
                 }
-                AmountChip(
-                    label = "用尽",
-                    selected = state.consumeGrams == selected.remainingGrams,
-                    enabled = true,
-                    onClick = {
-                        val text = selected.remainingGrams.toString()
-                        amountField = TextFieldValue(text, TextRange(text.length))
-                        onQuickAmount(selected.remainingGrams)
-                    }
-                )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             OutlinedTextField(
                 value = amountField,
                 onValueChange = { raw ->
@@ -452,31 +936,39 @@ private fun ConsumeSheet(
                     amountField = sanitized
                     onInputChange(sanitized.text)
                 },
-                label = { Text("本次消耗") },
+                label = { Text("调整后本次消耗") },
                 suffix = { Text("g") },
                 singleLine = true,
-                isError = state.inputError != null,
-                supportingText = state.inputError?.let { error -> { Text(error) } },
+                isError = adjust.inputError != null,
+                supportingText = helperText?.let { text -> { Text(text) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Button(
                 onClick = onConfirm,
-                enabled = state.canConfirm,
+                enabled = adjust.canConfirm,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
                 Text(
                     when {
-                        state.saving -> "登记中…"
-                        state.consumeGrams != null -> "确认消耗 ${state.consumeGrams} g"
-                        else -> "确认消耗"
+                        adjust.saving -> "保存中…"
+                        adjust.newGrams != null -> "确认调整为 ${adjust.newGrams} g"
+                        else -> "确认调整"
                     },
                     fontWeight = FontWeight.SemiBold
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "调整会同步更新该卷剩余量与数据统计",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -489,37 +981,48 @@ private fun AmountChip(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(999.dp)
-    Surface(
+    val background = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val content = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = when {
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    Box(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(shape)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = shape,
-        color = when {
-            selected -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.surface
-        },
-        contentColor = when {
-            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            selected -> MaterialTheme.colorScheme.onPrimaryContainer
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            .background(background)
+            .border(1.dp, borderColor, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = content,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun EmptyConsumeState(hasAny: Boolean, hasQuery: Boolean) {
+private fun EmptyConsumeState(
+    title: String,
+    description: String
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 36.dp, bottom = 20.dp),
+            .padding(top = 32.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -531,19 +1034,22 @@ private fun EmptyConsumeState(hasAny: Boolean, hasQuery: Boolean) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.WaterDrop,
+                imageVector = Icons.Outlined.History,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(28.dp)
             )
         }
         Text(
-            text = when {
-                hasQuery -> "没有匹配的耗材"
-                hasAny -> "当前没有可消耗的耗材"
-                else -> "暂无可消耗耗材"
-            },
+            text = title,
             style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
         )
     }
 }
