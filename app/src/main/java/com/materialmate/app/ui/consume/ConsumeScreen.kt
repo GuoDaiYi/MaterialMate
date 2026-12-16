@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -99,16 +100,69 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val CONSUME_PRESETS = listOf(50, 100, 200)
 private val FALLBACK_DOT = listOf("#8B93A3")
 
-/** 添加消耗抽屉的两步内容；AnimatedContent 的目标态携带当前耗材，退场动画期间也能稳定渲染。 */
+/**
+ * 快速选择步骤的展示快照。
+ *
+ * 转场退场期间旧页面必须仍用旧快照渲染：若直接读最新 state，唯一命中后选项 / 候选被清空，
+ * 退场页面会瞬间变矮（抽屉先塌再弹回），并闪出「没有符合条件的耗材」。
+ */
+private data class PickStepView(
+    val pick: QuickPick,
+    val colorOptions: List<QuickOption>,
+    val brandOptions: List<QuickOption>,
+    val typeOptions: List<QuickOption>,
+    val candidates: List<ConsumableRoll>,
+    val availableRollCount: Int
+)
+
+/** 数量步骤的展示快照；保证「更换耗材」退场期间预览数字与按钮状态不闪动。 */
+private data class AmountStepView(
+    val addInput: String,
+    val addSaving: Boolean,
+    val inputError: String?,
+    val consumeGrams: Int?,
+    val remainingAfter: Int?,
+    val canConfirm: Boolean
+)
+
+/** 添加消耗抽屉的两步内容；AnimatedContent 的目标态携带耗材与展示快照，退场内容稳定不闪回。 */
 private sealed interface AddStep {
-    data object Pick : AddStep
-    data class Amount(val roll: ConsumableRoll) : AddStep
+    val key: String
+    data class Pick(val view: PickStepView) : AddStep {
+        override val key: String get() = "pick"
+    }
+    data class Amount(val roll: ConsumableRoll, val view: AmountStepView) : AddStep {
+        override val key: String get() = "amount"
+    }
+}
+
+private fun ConsumeUiState.toAddStep(): AddStep {
+    val roll = addSelected ?: return AddStep.Pick(
+        PickStepView(
+            pick = pick,
+            colorOptions = colorOptions,
+            brandOptions = brandOptions,
+            typeOptions = typeOptions,
+            candidates = candidates,
+            availableRollCount = availableRollCount
+        )
+    )
+    return AddStep.Amount(
+        roll = roll,
+        view = AmountStepView(
+            addInput = addInput,
+            addSaving = addSaving,
+            inputError = inputError,
+            consumeGrams = consumeGrams,
+            remainingAfter = remainingAfter,
+            canConfirm = canConfirm
+        )
+    )
 }
 
 @Composable
@@ -232,7 +286,6 @@ fun ConsumeScreen(
             onToggleType = viewModel::toggleType,
             onClearPick = viewModel::clearPick,
             onSelectCandidate = viewModel::selectCandidate,
-            onAcceptAutoMatch = viewModel::acceptAutoMatch,
             onClearPickedRoll = viewModel::clearPickedRoll,
             onAddInputChange = viewModel::onAddInputChange,
             onAddQuickAmount = viewModel::setAddQuickAmount,
@@ -497,7 +550,6 @@ private fun AddConsumeSheet(
     onToggleType: (String) -> Unit,
     onClearPick: () -> Unit,
     onSelectCandidate: (ConsumableRoll) -> Unit,
-    onAcceptAutoMatch: () -> Unit,
     onClearPickedRoll: () -> Unit,
     onAddInputChange: (String) -> Unit,
     onAddQuickAmount: (Int) -> Unit,
@@ -518,22 +570,13 @@ private fun AddConsumeSheet(
         }
     }
 
-    // 唯一命中：在候选区停留一拍（约 280ms）让用户看到命中结果，再进入数量步骤。
-    val autoMatched = state.autoMatched
-    LaunchedEffect(autoMatched?.item?.id, open) {
-        if (open && autoMatched != null) {
-            delay(280)
-            onAcceptAutoMatch()
-        }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.32f)
     ) {
-        val step: AddStep = state.addSelected?.let(AddStep::Amount) ?: AddStep.Pick
+        val step: AddStep = state.toAddStep()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -544,15 +587,15 @@ private fun AddConsumeSheet(
                 targetState = step,
                 transitionSpec = { addStepTransition() },
                 // 同一步骤内数据刷新（剩余克数、输入等）只更新内容，不重播步骤切换动画
-                contentKey = { if (it is AddStep.Amount) "amount" else "pick" },
+                contentKey = { it.key },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),
                 label = "addStep"
             ) { target ->
                 when (target) {
-                    AddStep.Pick -> PickStepContent(
-                        state = state,
+                    is AddStep.Pick -> PickStepContent(
+                        view = target.view,
                         onDismiss = onDismiss,
                         onToggleColor = onToggleColor,
                         onToggleBrand = onToggleBrand,
@@ -564,7 +607,7 @@ private fun AddConsumeSheet(
                             .verticalScroll(rememberScrollState())
                     )
                     is AddStep.Amount -> AddAmountContent(
-                        state = state,
+                        view = target.view,
                         selected = target.roll,
                         onDismiss = onDismiss,
                         onChangeMaterial = onClearPickedRoll,
@@ -581,13 +624,16 @@ private fun AddConsumeSheet(
     }
 }
 
-/** 步骤切换：进入数量步骤从右侧推入，返回快速选择从左侧推回；退场内容只轻微位移并淡出。 */
+/**
+ * 步骤切换：进入数量步骤从右侧推入，返回快速选择从左侧推回；退场内容只轻微位移并淡出。
+ * 抽屉高度变化与横向位移共用 280ms + FastOutSlowInEasing，避免"先变高再跳页"的割裂感。
+ */
 private fun AnimatedContentTransitionScope<AddStep>.addStepTransition(): ContentTransform {
     val toAmount = targetState is AddStep.Amount && initialState is AddStep.Pick
     val toPick = targetState is AddStep.Pick && initialState is AddStep.Amount
     val slide = tween<IntOffset>(durationMillis = 280, easing = FastOutSlowInEasing)
     val fade = tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
-    return when {
+    val transition = when {
         toAmount ->
             (slideInHorizontally(animationSpec = slide) { width -> width } + fadeIn(animationSpec = fade)) togetherWith
                 (slideOutHorizontally(animationSpec = slide) { width -> -width / 4 } + fadeOut(animationSpec = fade))
@@ -596,13 +642,18 @@ private fun AnimatedContentTransitionScope<AddStep>.addStepTransition(): Content
                 (slideOutHorizontally(animationSpec = slide) { width -> width } + fadeOut(animationSpec = fade))
         else -> fadeIn(animationSpec = fade) togetherWith fadeOut(animationSpec = fade)
     }
+    return transition.using(
+        SizeTransform(clip = true) { _, _ ->
+            tween(durationMillis = 280, easing = FastOutSlowInEasing)
+        }
+    )
 }
 
 /* ────────────────────────── 添加消耗 · 第一步：快速选择 ────────────────────────── */
 
 @Composable
 private fun PickStepContent(
-    state: ConsumeUiState,
+    view: PickStepView,
     onDismiss: () -> Unit,
     onToggleColor: (String) -> Unit,
     onToggleBrand: (String) -> Unit,
@@ -630,7 +681,7 @@ private fun PickStepContent(
             }
         }
         Spacer(Modifier.height(6.dp))
-        if (state.availableRollCount == 0) {
+        if (view.availableRollCount == 0) {
             EmptyConsumeState(
                 title = "暂无可消耗耗材",
                 description = "请先在入库页登记耗材，或确认耗材仍有剩余"
@@ -649,7 +700,7 @@ private fun PickStepContent(
             )
             // 条件已选时「清除条件」淡入；取消后淡出，不突然顶动标题。
             AnimatedVisibility(
-                visible = state.pick.isActive,
+                visible = view.pick.isActive,
                 enter = fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 3 },
                 exit = fadeOut(tween(120))
             ) {
@@ -658,29 +709,29 @@ private fun PickStepContent(
         }
         QuickOptionGroup(
             title = QuickDimension.COLOR.label,
-            options = state.colorOptions,
-            selected = state.pick.color,
+            options = view.colorOptions,
+            selected = view.pick.color,
             showDots = true,
             onToggle = onToggleColor
         )
         QuickOptionGroup(
             title = QuickDimension.BRAND.label,
-            options = state.brandOptions,
-            selected = state.pick.brand,
+            options = view.brandOptions,
+            selected = view.pick.brand,
             showDots = false,
             onToggle = onToggleBrand
         )
         QuickOptionGroup(
             title = QuickDimension.TYPE.label,
-            options = state.typeOptions,
-            selected = state.pick.typeName,
+            options = view.typeOptions,
+            selected = view.pick.typeName,
             showDots = false,
             onToggle = onToggleType
         )
         Spacer(Modifier.height(8.dp))
         // 未选择条件：引导文案；选中条件：匹配结果淡入并随数量变化平滑伸缩。
         AnimatedContent(
-            targetState = state.pick.isActive,
+            targetState = view.pick.isActive,
             transitionSpec = {
                 fadeIn(tween(200)) togetherWith fadeOut(tween(120))
             },
@@ -700,15 +751,15 @@ private fun PickStepContent(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = when {
-                            state.candidates.isEmpty() -> "没有符合条件的耗材"
-                            state.candidates.size == 1 -> "已匹配 1 卷耗材"
-                            else -> "匹配 ${state.candidates.size} 卷，点选一卷"
+                            view.candidates.isEmpty() -> "没有符合条件的耗材"
+                            view.candidates.size == 1 -> "已匹配 1 卷耗材"
+                            else -> "匹配 ${view.candidates.size} 卷，点选一卷"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(6.dp))
-                    if (state.candidates.isEmpty()) {
+                    if (view.candidates.isEmpty()) {
                         Text(
                             text = "请调整或清除筛选条件后重试",
                             style = MaterialTheme.typography.bodySmall,
@@ -716,7 +767,7 @@ private fun PickStepContent(
                         )
                     } else {
                         AnimatedContent(
-                            targetState = state.candidates,
+                            targetState = view.candidates,
                             contentKey = { rolls -> rolls.joinToString("|") { it.item.id } },
                             transitionSpec = {
                                 fadeIn(tween(180)) togetherWith fadeOut(tween(120))
@@ -732,14 +783,6 @@ private fun PickStepContent(
                     }
                 }
             }
-        }
-        if (state.autoMatched != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "即将进入数量步骤…",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
         }
     }
 }
@@ -847,7 +890,7 @@ private fun CandidateRollRow(
 
 @Composable
 private fun AddAmountContent(
-    state: ConsumeUiState,
+    view: AmountStepView,
     selected: ConsumableRoll,
     onDismiss: () -> Unit,
     onChangeMaterial: () -> Unit,
@@ -858,7 +901,7 @@ private fun AddAmountContent(
 ) {
     val colorSpec = selected.colorSpec
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
-    val after = state.remainingAfter ?: selected.remainingGrams
+    val after = view.remainingAfter ?: selected.remainingGrams
     val afterPercent = Formatters.remainingPercent(after, selected.item.unitWeightGrams)
     // 料盘圆盘从当前余量平滑过渡到「消耗后」预览
     val animatedPercent by animateIntAsState(
@@ -867,7 +910,7 @@ private fun AddAmountContent(
         label = "consumeAfterPercent"
     )
     var amountField by rememberSaveable(selected.item.id, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(state.addInput, TextRange(state.addInput.length)))
+        mutableStateOf(TextFieldValue(view.addInput, TextRange(view.addInput.length)))
     }
 
     Column(modifier = modifier) {
@@ -887,10 +930,10 @@ private fun AddAmountContent(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(onClick = onChangeMaterial, enabled = !state.addSaving) {
+            TextButton(onClick = onChangeMaterial, enabled = !view.addSaving) {
                 Text("更换耗材")
             }
-            IconButton(onClick = onDismiss, enabled = !state.addSaving) {
+            IconButton(onClick = onDismiss, enabled = !view.addSaving) {
                 Icon(Icons.Outlined.Close, contentDescription = "关闭添加消耗")
             }
         }
@@ -952,8 +995,8 @@ private fun AddAmountContent(
             CONSUME_PRESETS.forEach { amount ->
                 AmountChip(
                     label = "$amount g",
-                    selected = state.consumeGrams == amount,
-                    enabled = !state.addSaving && amount < selected.remainingGrams,
+                    selected = view.consumeGrams == amount,
+                    enabled = !view.addSaving && amount < selected.remainingGrams,
                     onClick = {
                         val text = amount.toString()
                         amountField = TextFieldValue(text, TextRange(text.length))
@@ -963,8 +1006,8 @@ private fun AddAmountContent(
             }
             AmountChip(
                 label = "用尽",
-                selected = state.consumeGrams == selected.remainingGrams,
-                enabled = !state.addSaving,
+                selected = view.consumeGrams == selected.remainingGrams,
+                enabled = !view.addSaving,
                 onClick = {
                     val text = selected.remainingGrams.toString()
                     amountField = TextFieldValue(text, TextRange(text.length))
@@ -984,21 +1027,21 @@ private fun AddAmountContent(
             label = { Text("本次消耗") },
             suffix = { Text("g") },
             singleLine = true,
-            enabled = !state.addSaving,
-            isError = state.inputError != null,
-            supportingText = state.inputError?.let { error -> { Text(error) } },
+            enabled = !view.addSaving,
+            isError = view.inputError != null,
+            supportingText = view.inputError?.let { error -> { Text(error) } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = onConfirmAdd,
-            enabled = state.canConfirm,
+            enabled = view.canConfirm,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
         ) {
-            if (state.addSaving) {
+            if (view.addSaving) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
@@ -1008,8 +1051,8 @@ private fun AddAmountContent(
             }
             Text(
                 when {
-                    state.addSaving -> "登记中…"
-                    state.consumeGrams != null -> "确认消耗 ${state.consumeGrams} g"
+                    view.addSaving -> "登记中…"
+                    view.consumeGrams != null -> "确认消耗 ${view.consumeGrams} g"
                     else -> "确认消耗"
                 },
                 fontWeight = FontWeight.SemiBold
