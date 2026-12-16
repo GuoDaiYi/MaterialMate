@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -51,7 +52,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -87,6 +87,7 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
 /** 编辑窗口里「当前重量不在单卷重量字典中」时使用的占位 id（真实字典 id 均为正数）。 */
@@ -103,11 +104,13 @@ fun InventoryScreen(
     var showSpools by rememberSaveable { mutableStateOf(false) }
     val tabs = rememberSaveableStateHolder()
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbarHostState.showSnackbar(message)
-            viewModel.consumeMessage()
-        }
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.state.map { it.message }
+            .collect { message ->
+                val text = message ?: return@collect
+                viewModel.consumeMessage()
+                snackbarHostState.showSnackbar(text)
+            }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -129,20 +132,22 @@ fun InventoryScreen(
 @Composable
 private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
+    val groupDeletion by viewModel.groupDeletion.collectAsStateWithLifecycle()
     var detailsItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var editingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var deletingGroup by remember { mutableStateOf<InventoryGroup?>(null) }
     var statusItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var bindingItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var restoringItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var openSpoolId by remember { mutableStateOf<Long?>(null) }
     var searchInput by rememberSaveable { mutableStateOf("") }
-    var expandedGroups by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
-    ) { mutableStateOf(emptySet()) }
 
     LaunchedEffect(Unit) { viewModel.onQueryChange(searchInput) }
+    // Expansion state lives in the ViewModel so a revision refresh can drop
+    // groups that no longer exist in the loaded page (and collapse them).
+    // Binding dialogs need the bounded idle-spool list, loaded only while open.
+    LaunchedEffect(bindingPrompt != null) {
+        if (bindingPrompt != null) viewModel.openSpoolPicker() else viewModel.closeSpoolPicker()
+    }
     if (state.isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -208,8 +213,8 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${state.groups.size} 组 · " +
-                            "${state.groups.sumOf { group -> group.items.size }} 卷",
+                        text = "${state.totalGroups} 组 · ${state.totalRolls} 卷" +
+                            if (state.groups.size < state.totalGroups) " · 已显示 ${state.groups.size} 组" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -240,16 +245,14 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
 
         state.groups.forEach { group ->
             val groupKey = group.storageKey
-            val expanded = searching || groupKey in expandedGroups
+            val expanded = searching || groupKey in state.expandedGroupKeys
             // 分组标题吸顶：展开后滚动长列表时标题始终留在顶部，点「收起」只收起当前这一种耗材
             stickyHeader(key = "group:$groupKey") {
                 InventoryGroupHeader(
                     group = group,
                     expanded = expanded,
-                    onToggle = {
-                        expandedGroups = if (expanded) expandedGroups - groupKey else expandedGroups + groupKey
-                    }.takeUnless { searching },
-                    onDeleteGroup = { deletingGroup = it }
+                    onToggle = if (searching) null else ({ viewModel.toggleGroup(groupKey) }),
+                    onDeleteGroup = { viewModel.requestDeleteGroup(it) }
                 )
             }
             if (expanded) {
@@ -265,10 +268,68 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                             onOpenDetails = { detailsItem = it },
                             onChangeStatus = { statusItem = it },
                             onSpool = when {
-                                spool != null -> { { openSpoolId = spool.spool.id } }
-                                canBindSpool(item) -> { { bindingItem = item } }
+                                spool != null -> { { viewModel.openSpool(spool.spool.id) } }
+                                canBindSpool(item) -> { {
+                                    bindingItem = item
+                                    viewModel.openSpoolPicker()
+                                } }
                                 else -> null
                             }
+                        )
+                    }
+                }
+                if (group.hasMoreItems) {
+                    item(key = "more-items:$groupKey") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val loadingItems = groupKey in state.loadingItemKeys
+                            OutlinedButton(
+                                onClick = { viewModel.loadMoreGroupItems(groupKey) },
+                                enabled = !loadingItems
+                            ) {
+                                if (loadingItems) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    if (loadingItems) "正在加载单卷…"
+                                    else "加载更多单卷（已显示 ${group.items.size} / ${group.rollCount} 卷）"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (state.hasMoreGroups) {
+            item(key = "load-more-groups") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::loadMoreGroups,
+                        enabled = !state.loadingMoreGroups
+                    ) {
+                        if (state.loadingMoreGroups) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            if (state.loadingMoreGroups) "正在加载分组…"
+                            else "加载更多分组（已显示 ${state.groups.size} / ${state.totalGroups} 组）"
                         )
                     }
                 }
@@ -280,26 +341,45 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
         RequiredSpoolDialog(
             prompt = prompt,
             types = state.spoolTypes,
-            available = state.spools.filter { it.isAvailable },
+            available = state.spoolPicker.spools,
             onDismiss = viewModel::dismissBindingPrompt,
-            onConfirm = viewModel::confirmBindingPrompt
+            onConfirm = viewModel::confirmBindingPrompt,
+            availableLoaded = state.spoolPicker.loaded && state.spoolPicker.query.isBlank(),
+            noAvailableSpools = state.spoolPicker.loaded &&
+                state.spoolPicker.query.isBlank() && state.spoolPicker.totalCount == 0,
+            picker = { selectedId, onSelect ->
+                BoundedAvailableSpoolPicker(
+                    picker = state.spoolPicker,
+                    selectedId = selectedId,
+                    onSelect = onSelect,
+                    onQueryChange = viewModel::onSpoolPickerQueryChange,
+                    onLoadMore = viewModel::loadMoreSpoolPicker
+                )
+            }
         )
     }
     bindingItem?.let { item ->
         val brand = state.dictionaries.brands.firstOrNull { it.name == item.brandName }
-        BindSpoolSheet(
+        BoundedBindSpoolSheet(
             item = item,
             types = state.spoolTypes,
-            available = state.spools.filter { it.isAvailable },
+            picker = state.spoolPicker,
             defaultNewType = brand?.let { OriginalSpoolType.find(it, state.spoolTypes) },
-            onDismiss = { bindingItem = null },
+            onDismiss = {
+                bindingItem = null
+                viewModel.closeSpoolPicker()
+            },
+            onQueryChange = viewModel::onSpoolPickerQueryChange,
+            onLoadMore = viewModel::loadMoreSpoolPicker,
             onBindExisting = {
                 viewModel.bindSpool(item, it)
                 bindingItem = null
+                viewModel.closeSpoolPicker()
             },
             onBindNew = { typeId, detachable ->
                 viewModel.bindNewSpool(item, typeId, detachable)
                 bindingItem = null
+                viewModel.closeSpoolPicker()
             }
         )
     }
@@ -326,14 +406,17 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                 deletingItem = it
             },
             onSpool = when {
-                spool != null -> { { openSpoolId = spool.spool.id } }
-                canBindSpool(item) -> { { bindingItem = item } }
+                spool != null -> { { viewModel.openSpool(spool.spool.id) } }
+                canBindSpool(item) -> { {
+                    bindingItem = item
+                    viewModel.openSpoolPicker()
+                } }
                 else -> null
             }
         )
     }
-    state.spools.firstOrNull { it.spool.id == openSpoolId }?.let {
-        SpoolDetails(it, viewModel) { openSpoolId = null }
+    state.spoolDetail?.let {
+        SpoolDetails(it, viewModel) { viewModel.closeSpool() }
     }
     restoringItem?.let { item ->
         AlertDialog(
@@ -382,19 +465,23 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
         )
     }
 
-    deletingGroup?.let { group ->
+    groupDeletion?.let { plan ->
+        val message = buildString {
+            append("确定删除 ${plan.brandName} · ${plan.typeLabel} · ${plan.colorName} · ")
+            append("单卷 ${Formatters.gramsToKg(plan.unitWeightGrams)} kg 的全部 ${plan.totalRollCount} 卷吗？")
+            if (plan.hiddenRollCount > 0) {
+                append("\n\n注意：将删除该规格的全部 ${plan.totalRollCount} 卷，其中 ${plan.hiddenRollCount} 卷")
+                append("因当前搜索或状态筛选未显示。")
+            }
+        }
         LinkedDeletionDialog(
             title = "删除整组耗材",
-            message = "确定删除 ${group.brandName} · ${group.typeLabel} · ${group.colorName} · " +
-                "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg 的全部 ${group.totalRollCount} 卷吗？",
-            keepLabel = if (group.boundSpools.isNotEmpty()) "仅删除耗材，保留 ${group.boundSpools.size} 个料盘" else null,
-            deleteBothLabel = "同时删除 ${group.boundSpools.size} 个关联料盘",
+            message = message,
+            keepLabel = if (plan.boundSpoolCount > 0) "仅删除耗材，保留 ${plan.boundSpoolCount} 个料盘" else null,
+            deleteBothLabel = "同时删除 ${plan.boundSpoolCount} 个关联料盘",
             keepExplanation = "可拆盘回到空闲，不可拆盘变为已用尽。",
-            onDismissRequest = { deletingGroup = null },
-            onConfirm = { deleteSpools ->
-                viewModel.deleteGroup(group, deleteSpools)
-                deletingGroup = null
-            }
+            onDismissRequest = viewModel::dismissGroupDeletion,
+            onConfirm = { deleteSpools -> viewModel.confirmGroupDeletion(deleteSpools) }
         )
     }
 

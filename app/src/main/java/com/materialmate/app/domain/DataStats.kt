@@ -1168,7 +1168,7 @@ object StatsEngine {
     }
 
     /** 由采购记录构造同规格价格走势；颜色不参与，金额按实际采购克数加权。 */
-    private fun buildSpecPrice(key: SpecKey, entries: List<PurchaseEntry>): SpecPrice {
+    internal fun buildSpecPrice(key: SpecKey, entries: List<PurchaseEntry>): SpecPrice {
         val totalGrams = entries.sumOf { it.grams }
         val totalAmount = entries.sumOf { it.record.amountCents }
         val sorted = entries.sortedWith(

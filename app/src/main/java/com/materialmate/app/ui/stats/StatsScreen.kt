@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -104,6 +105,8 @@ import com.materialmate.app.ui.components.chartPalette
 import com.materialmate.app.ui.components.filamentDisplayColor
 import com.materialmate.app.ui.consume.formatConsumeTime
 import com.materialmate.app.ui.inventory.shortRollNumber
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -137,11 +140,13 @@ fun StatsScreen(
 
     LaunchedEffect(Unit) { viewModel.refreshDate() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshDate() }
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbarHostState.showSnackbar(message)
-            viewModel.consumeMessage()
-        }
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.state.map { it.message }
+            .filterNotNull()
+            .collect { message ->
+                viewModel.consumeMessage()
+                snackbarHostState.showSnackbar(message)
+            }
     }
 
     // 二级详情打开时，系统返回键先回到数据页主列表；主列表时交回全局返回约定。
@@ -151,7 +156,20 @@ fun StatsScreen(
         val trend = state.trend
         if (trend == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                val error = state.error
+                if (error == null) {
+                    CircularProgressIndicator()
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = viewModel::retry) { Text("重试") }
+                    }
+                }
             }
             return@Box
         }
@@ -1493,7 +1511,7 @@ private fun BucketUsageSheet(
                 }
             }
             Text(
-                text = "真实流水按登记时间显示；「线性估算」为流水起点之前按天数摊分的历史消耗。",
+                text = "仅展示有真实记录的消耗流水，按登记时间从新到旧排列；不再对缺失的历史做线性估算。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

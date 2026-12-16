@@ -9,10 +9,12 @@ import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
-import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.local.entity.WeightPresetEntity
+import com.materialmate.app.data.repository.AvailableSpool
 import com.materialmate.app.data.repository.DictionaryRepository
+import com.materialmate.app.data.repository.InboundQueryRepository
+import com.materialmate.app.data.repository.InboundSpoolRules
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.data.repository.SpoolRepository
@@ -23,16 +25,28 @@ import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.PriceMath
 import com.materialmate.app.domain.WeightInput
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicLong
 
 data class Dictionaries(
     val brands: List<BrandEntity> = emptyList(),
@@ -80,8 +94,13 @@ data class InboundUiState(
     val confirmPayload: ConfirmPayload? = null,
     val isSaving: Boolean = false,
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
-    val spools: List<SpoolRecord> = emptyList(),
-    val spoolAssignments: List<SpoolAssignment> = listOf(SpoolAssignment.None)
+    val spoolAssignments: List<SpoolAssignment> = listOf(SpoolAssignment.None),
+    /** Only the loaded keyset pages of idle, non-exhausted spools for the picker. */
+    val available: InboundAvailableSpools = InboundAvailableSpools(),
+    /** Fresh lightweight rows of the existing spools already assigned to this draft. */
+    val assignedSpools: Map<Long, AvailableSpool> = emptyMap(),
+    /** Existing spool highlighted in the currently open assignment dialog. */
+    val pickerSelectedSpool: AvailableSpool? = null
 ) {
     val selectedBrand: BrandEntity?
         get() = dictionaries.brands.firstOrNull { it.id == selectedBrandId }
@@ -161,38 +180,74 @@ data class InboundUiState(
 class InboundViewModel(
     private val inventoryRepository: InventoryRepository,
     private val dictionaryRepository: DictionaryRepository,
-    spoolRepository: SpoolRepository
+    private val spoolRepository: SpoolRepository,
+    private val queries: InboundQueryRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(InboundUiState())
     val state: StateFlow<InboundUiState> = _state.asStateFlow()
+    // Inbound is kept alive by the Activity; only observe dictionaries and
+    // spools while the inbound screen actually has a subscriber.
+    private val active = _state.subscriptionCount.map { it > 0 }.distinctUntilChanged()
+    // Serialises every available-spool query/refresh so a slow page can never
+    // overwrite a newer search or an older refresh can revive a bound spool.
+    private val readMutex = Mutex()
+    // Incremented whenever the picker query is reset or edited; stale loads drop.
+    private val spoolEpoch = AtomicLong(0)
+    // Local kick after writes, as a prompt supplement to the SQLite triggers.
+    private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     init {
+        // Available spools: data_revision-driven keyset pages only. The whole
+        // spool table is never observed or filtered in memory.
         viewModelScope.launch {
-            combine(spoolRepository.types, spoolRepository.spools) { types, spools -> types to spools }
-                .catch {
-                    postMessage("读取料盘失败：${it.message ?: "数据库异常"}")
-                    emit(emptyList<SpoolTypeEntity>() to emptyList<SpoolRecord>())
+            active.flatMapLatest { activeNow ->
+                if (!activeNow) {
+                    emptyFlow()
+                } else {
+                    merge(queries.observeChanges(), localRefresh).onStart { emit(Unit) }
                 }
-                .collect { (types, spools) ->
-                    _state.update { it.copy(spoolTypes = types, spools = spools.filter { spool -> spool.isAvailable }) }
+            }
+                .conflate()
+                .collect { refreshAvailableSpools() }
+        }
+        // The spool-type dictionary is small and stays observed as before.
+        viewModelScope.launch {
+            active.flatMapLatest { activeNow ->
+                if (!activeNow) {
+                    emptyFlow()
+                } else {
+                    spoolRepository.types.catch {
+                        postMessage("读取料盘种类失败：${it.message ?: "数据库异常"}")
+                        emit(emptyList())
+                    }
+                }
+            }
+                .collect { types ->
+                    _state.update { it.copy(spoolTypes = types) }
                 }
         }
         viewModelScope.launch {
-            combine(
-                dictionaryRepository.brands,
-                dictionaryRepository.types,
-                dictionaryRepository.subtypes,
-                dictionaryRepository.colors,
-                dictionaryRepository.weights
-            ) { brands, types, subtypes, colors, weights ->
-                Dictionaries(brands, types, subtypes, colors, weights)
-            }
-                // 字典观察流异常不能杀掉整个进程，降级为空字典并提示用户
-                .catch { error ->
-                    postMessage("读取字典失败：${error.message ?: "数据库异常"}")
-                    emit(Dictionaries())
+            active.flatMapLatest { activeNow ->
+                if (!activeNow) {
+                    emptyFlow()
+                } else {
+                    combine(
+                        dictionaryRepository.brands,
+                        dictionaryRepository.types,
+                        dictionaryRepository.subtypes,
+                        dictionaryRepository.colors,
+                        dictionaryRepository.weights
+                    ) { brands, types, subtypes, colors, weights ->
+                        Dictionaries(brands, types, subtypes, colors, weights)
+                    }
+                        // 字典观察流异常不能杀掉整个进程，降级为空字典并提示用户
+                        .catch { error ->
+                            postMessage("读取字典失败：${error.message ?: "数据库异常"}")
+                            emit(Dictionaries())
+                        }
                 }
+            }
                 .collect { dictionaries ->
                 _state.update { current ->
                     // 自定义重量生效时不要再回落到字典默认值，否则切换标签 / 字典刷新会丢掉草稿
@@ -225,15 +280,22 @@ class InboundViewModel(
         if (next.allowsMultipleColors) next else next.copy(selectedColors = next.selectedColors.take(1))
     }
 
-    fun onColorsChanged(picks: List<ColorPick>) = _state.update { state ->
+    fun onColorsChanged(picks: List<ColorPick>) {
+        val distinct = picks.distinctBy { it.name }
+        val limit = _state.value.maxColors
+        if (distinct.size > limit) {
+            postMessage("当前耗材最多选择 $limit 个颜色，已保留前 $limit 个")
+        }
+        _state.update { state ->
         // 颜色之间没有顺序含义，统一按字典顺序落库：同一组颜色的名称、单号代号、分组才会稳定
         val dictionaryOrder = state.dictionaries.colors
             .mapIndexed { index, color -> color.name to index }
             .toMap()
-        val sorted = picks.distinctBy { it.name }
+        val sorted = distinct
             .sortedBy { dictionaryOrder[it.name] ?: Int.MAX_VALUE }
             .take(state.maxColors)
         state.copy(selectedColors = sorted)
+        }
     }
 
     fun onWeightSelected(id: Long) =
@@ -295,7 +357,199 @@ class InboundViewModel(
     fun onNoteChange(value: String) = _state.update { it.copy(note = value.take(100)) }
 
     fun onSpoolAssignmentsChange(assignments: List<SpoolAssignment>) = _state.update { current ->
-        if (assignments.size == current.effectiveRolls) current.copy(spoolAssignments = assignments) else current
+        if (assignments.size != current.effectiveRolls) {
+            current
+        } else {
+            val needed = assignments.filterIsInstance<SpoolAssignment.Existing>().mapTo(HashSet()) { it.spoolId }
+            val known = buildMap {
+                current.assignedSpools.forEach { (id, spool) -> if (id in needed) put(id, spool) }
+                current.available.spools.forEach { if (it.id in needed) put(it.id, it) }
+                current.pickerSelectedSpool?.takeIf { it.id in needed }?.let { put(it.id, it) }
+            }
+            current.copy(
+                spoolAssignments = assignments,
+                assignedSpools = known,
+                pickerSelectedSpool = null
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Available-spool picker: bounded SQL pages, literal search, load more
+    // ------------------------------------------------------------------
+
+    /** The "配置料盘" dialog opened: start from an unfiltered first page. */
+    fun onSpoolPickerOpened() {
+        val current = _state.value.available
+        if (current.loaded && current.query.isEmpty()) {
+            // Reuse the already loaded rows and refresh them quietly in the background.
+            launchSpoolRefresh()
+            return
+        }
+        spoolEpoch.incrementAndGet()
+        _state.update { it.copy(available = it.available.startQuery("")) }
+        launchSpoolQuery("", spoolEpoch.get())
+    }
+
+    /** The "配置料盘" dialog closed: the transient picker highlight is no longer needed. */
+    fun onSpoolPickerDismissed() = _state.update { it.copy(pickerSelectedSpool = null) }
+
+    /** Search text in the picker changed: restart the SQL query from page one. */
+    fun onAvailableSpoolQueryChange(value: String) {
+        val query = value.take(InboundSpoolRules.QUERY_MAX_LENGTH)
+        if (query == _state.value.available.query) return
+        spoolEpoch.incrementAndGet()
+        _state.update { it.copy(available = it.available.startQuery(query)) }
+        launchSpoolQuery(query, spoolEpoch.get())
+    }
+
+    /** "加载更多可用料盘": fetch the next keyset page strictly after the last loaded id. */
+    fun loadMoreAvailableSpools() {
+        viewModelScope.launch {
+            try {
+                readMutex.withLock {
+                    val current = _state.value.available
+                    if (!InboundSpoolRules.canLoadMore(
+                            loaded = current.loaded,
+                            loading = current.loading,
+                            loadingMore = current.loadingMore,
+                            loadedCount = current.spools.size,
+                            total = current.total
+                        )
+                    ) return@withLock
+                    val lastId = current.spools.lastOrNull()?.id ?: return@withLock
+                    val query = current.query
+                    val epoch = spoolEpoch.get()
+                    _state.update { it.copy(available = it.available.copy(loadingMore = true)) }
+                    try {
+                        val page = queries.availableSpoolPage(
+                            query = query,
+                            afterId = lastId,
+                            limit = InboundSpoolRules.PAGE_SIZE
+                        )
+                        _state.update { state ->
+                            val latest = state.available
+                            if (spoolEpoch.get() != epoch || latest.query != query) state
+                            else state.copy(available = latest.moreLoaded(page))
+                        }
+                    } finally {
+                        _state.update { state ->
+                            if (state.available.loadingMore) {
+                                state.copy(available = state.available.copy(loadingMore = false))
+                            } else state
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                postMessage("读取料盘失败：${error.message ?: "数据库异常"}")
+            }
+        }
+    }
+
+    /** Retry the first page after an initial picker load failed. */
+    fun retryAvailableSpools() {
+        _state.update { it.copy(available = it.available.copy(failed = false, loading = true)) }
+        launchSpoolRefresh()
+    }
+
+    /** The assignment dialog highlighted or cleared one existing spool. */
+    fun onPickerSpoolSelected(spool: AvailableSpool?) {
+        _state.update { it.copy(pickerSelectedSpool = spool) }
+    }
+
+    private fun launchSpoolQuery(query: String, epoch: Long) {
+        viewModelScope.launch {
+            try {
+                readMutex.withLock {
+                    if (spoolEpoch.get() != epoch) return@withLock
+                    val page = queries.availableSpoolPage(
+                        query = query,
+                        afterId = null,
+                        limit = InboundSpoolRules.PAGE_SIZE
+                    )
+                    if (spoolEpoch.get() != epoch) return@withLock
+                    _state.update { state ->
+                        if (state.available.query != query) state
+                        else state.copy(available = state.available.firstPageLoaded(page, query))
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (spoolEpoch.get() == epoch) {
+                    _state.update { it.copy(available = it.available.failed()) }
+                    postMessage("读取料盘失败：${error.message ?: "数据库异常"}")
+                }
+            }
+        }
+    }
+
+    private fun launchSpoolRefresh() {
+        viewModelScope.launch { refreshAvailableSpools() }
+    }
+
+    /**
+     * Reloads the already-loaded prefix for the active query (at least one
+     * page) and re-validates every existing spool referenced by the draft.
+     * Rows that are bound, exhausted or deleted are dropped from both maps so
+     * the form can reject them with "部分料盘已不可用，请重新配置".
+     */
+    private suspend fun refreshAvailableSpools() {
+        readMutex.withLock {
+            val current = _state.value.available
+            val query = current.query
+            val limit = InboundSpoolRules.refreshLimit(if (current.loaded) current.spools.size else 0)
+            if (!current.loaded) {
+                _state.update { it.copy(available = it.available.copy(loading = true, failed = false)) }
+            }
+            try {
+                val page = queries.availableSpoolPage(query = query, afterId = null, limit = limit)
+                val snapshot = _state.value
+                val referenced = buildSet {
+                    snapshot.spoolAssignments.forEach { assignment ->
+                        if (assignment is SpoolAssignment.Existing) add(assignment.spoolId)
+                    }
+                    snapshot.pickerSelectedSpool?.let { add(it.id) }
+                }
+                val fresh = if (referenced.isEmpty()) emptyMap()
+                else queries.availableSpoolsByIds(referenced).associateBy { it.id }
+                _state.update { state ->
+                    val assigned = buildMap {
+                        state.spoolAssignments.forEach { assignment ->
+                            if (assignment is SpoolAssignment.Existing) {
+                                val id = assignment.spoolId
+                                // Selections added while this refresh was in flight were not
+                                // part of `referenced`; keep their already validated row.
+                                val record = if (id in referenced) fresh[id] else state.assignedSpools[id]
+                                if (record != null) put(id, record)
+                            }
+                        }
+                    }
+                    val pick = state.pickerSelectedSpool?.let { selected ->
+                        if (selected.id in referenced) fresh[selected.id] else selected
+                    }
+                    if (state.available.query != query) {
+                        // A newer search reset the list while this refresh was running;
+                        // its own first-page load owns the list, but the draft validation
+                        // maps above are still fresh and must be kept.
+                        state.copy(assignedSpools = assigned, pickerSelectedSpool = pick)
+                    } else {
+                        state.copy(
+                            available = state.available.refreshed(page),
+                            assignedSpools = assigned,
+                            pickerSelectedSpool = pick
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update { it.copy(available = it.available.failed()) }
+                postMessage("读取料盘失败：${error.message ?: "数据库异常"}")
+            }
+        }
     }
 
     fun requestConfirm() {
@@ -308,12 +562,19 @@ class InboundViewModel(
 
         if (current.rollsInput.isBlank()) return postMessage("请填写卷数")
         current.rollsError?.let { return postMessage(it) }
-        if (current.unitPriceError || current.totalPriceError) return
+        if (current.unitPriceError || current.totalPriceError) {
+            return postMessage("请检查价格输入，金额需为有效数字")
+        }
+        if (current.totalPriceCents <= 0L) {
+            return postMessage("请输入大于 0 的单卷价或总价")
+        }
         if (current.spoolAssignments.any { assignment ->
                 when (assignment) {
                     SpoolAssignment.None -> false
                     is SpoolAssignment.New -> current.spoolTypes.none { it.id == assignment.typeId }
-                    is SpoolAssignment.Existing -> current.spools.none { it.spool.id == assignment.spoolId }
+                    // assignedSpools only carries rows still idle and non-exhausted per the
+                    // latest refresh; addBatch re-checks them atomically inside its transaction.
+                    is SpoolAssignment.Existing -> current.assignedSpools[assignment.spoolId] == null
                 }
             }
         ) return postMessage("部分料盘已不可用，请重新配置")
@@ -368,10 +629,13 @@ class InboundViewModel(
                 _state.update {
                     it.cleared().copy(message = "入库成功，已生成 ${tickets.size} 条记录")
                 }
+                localRefresh.tryEmit(Unit)
             }.onFailure { error ->
                 _state.update {
                     it.copy(isSaving = false, confirmPayload = null, message = error.message ?: "入库失败，请重试")
                 }
+                // The failed transaction may have rolled back a stale assignment; revalidate.
+                localRefresh.tryEmit(Unit)
             }
         }
     }
@@ -397,12 +661,17 @@ class InboundViewModel(
         selectedWeightId = defaultWeightId(dictionaries),
         customWeightGrams = null,
         spoolTypes = spoolTypes,
-        spools = spools
+        available = available
     )
 
     private fun InboundUiState.resizeSpoolAssignments(): InboundUiState {
         if (rollsInput.isBlank() || rollsError != null || effectiveRolls == spoolAssignments.size) return this
-        return copy(spoolAssignments = List(effectiveRolls) { spoolAssignments.getOrElse(it) { SpoolAssignment.None } })
+        val next = List(effectiveRolls) { spoolAssignments.getOrElse(it) { SpoolAssignment.None } }
+        val kept = next.filterIsInstance<SpoolAssignment.Existing>().mapTo(HashSet()) { it.spoolId }
+        return copy(
+            spoolAssignments = next,
+            assignedSpools = assignedSpools.filterKeys { it in kept }
+        )
     }
     private fun InboundUiState.recalculated(): InboundUiState = when (lastEditedPrice) {
         PriceField.UNIT -> {
@@ -432,7 +701,8 @@ class InboundViewModel(
                 InboundViewModel(
                     inventoryRepository = container.inventoryRepository,
                     dictionaryRepository = container.dictionaryRepository,
-                    spoolRepository = container.spoolRepository
+                    spoolRepository = container.spoolRepository,
+                    queries = container.inboundQueryRepository
                 )
             }
         }

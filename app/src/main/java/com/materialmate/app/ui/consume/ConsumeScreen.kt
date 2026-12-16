@@ -98,8 +98,9 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
-import com.materialmate.app.ui.inventory.RequiredSpoolDialog
 import com.materialmate.app.ui.inventory.typeLabel
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val CONSUME_PRESETS = listOf(50, 100, 200)
@@ -117,7 +118,11 @@ private data class PickStepView(
     val brandOptions: List<QuickOption>,
     val typeOptions: List<QuickOption>,
     val candidates: List<ConsumableRoll>,
-    val availableRollCount: Int
+    val candidateTotal: Int,
+    val candidatesLoading: Boolean,
+    val loadingMoreCandidates: Boolean,
+    val availableRollCount: Int,
+    val dataLoaded: Boolean
 )
 
 /** 数量步骤的展示快照；保证「更换耗材」退场期间预览数字与按钮状态不闪动。 */
@@ -149,7 +154,11 @@ private fun ConsumeUiState.toAddStep(): AddStep {
             brandOptions = brandOptions,
             typeOptions = typeOptions,
             candidates = candidates,
-            availableRollCount = availableRollCount
+            candidateTotal = candidateTotal,
+            candidatesLoading = candidatesLoading,
+            loadingMoreCandidates = loadingMoreCandidates,
+            availableRollCount = availableRollCount,
+            dataLoaded = dataLoaded
         )
     )
     return AddStep.Amount(
@@ -174,11 +183,33 @@ fun ConsumeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbarHostState.showSnackbar(message)
-            viewModel.consumeMessage()
-        }
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.state.map { it.message }
+            .filterNotNull()
+            .collect { message ->
+                // Consume before showing: a cancelled screen never replays old toasts.
+                viewModel.consumeMessage()
+                snackbarHostState.showSnackbar(message)
+            }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.state.map { it.result }
+            .filterNotNull()
+            .collect { result ->
+                // Move the one-shot receipt out of state before waiting on the
+                // Snackbar, so tab switches / recomposition cannot replay undo.
+                val receipt = viewModel.takeResultForDisplay() ?: return@collect
+                val outcome = snackbarHostState.showSnackbar(
+                    message = "已登记消耗 ${receipt.grams} g · 剩余 ${receipt.remainingAfter} g",
+                    actionLabel = "撤回",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long
+                )
+                if (outcome == SnackbarResult.ActionPerformed) {
+                    viewModel.undoLastConsume(receipt)
+                }
+            }
     }
 
     // 添加抽屉的收起动画：关闭后保留最后一帧内容与组件，等 hide() 播完再移出组合。
@@ -249,10 +280,14 @@ fun ConsumeScreen(
 
             if (state.recent.isEmpty()) {
                 item(key = "empty-recent") {
-                    EmptyConsumeState(
-                        title = "暂无消耗记录",
-                        description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
-                    )
+                    if (!state.dataLoaded) {
+                        LoadingConsumeState(text = "正在读取消耗记录…")
+                    } else {
+                        EmptyConsumeState(
+                            title = "暂无消耗记录",
+                            description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
+                        )
+                    }
                 }
             } else {
                 items(state.recent, key = { it.id }) { record ->
@@ -285,6 +320,7 @@ fun ConsumeScreen(
             onToggleBrand = viewModel::toggleBrand,
             onToggleType = viewModel::toggleType,
             onClearPick = viewModel::clearPick,
+            onLoadMoreCandidates = viewModel::loadMoreCandidates,
             onSelectCandidate = viewModel::selectCandidate,
             onClearPickedRoll = viewModel::clearPickedRoll,
             onAddInputChange = viewModel::onAddInputChange,
@@ -296,7 +332,8 @@ fun ConsumeScreen(
     if (state.allSheetOpen) {
         AllConsumptionsSheet(
             state = state,
-            onDismiss = viewModel::closeAll
+            onDismiss = viewModel::closeAll,
+            onLoadMore = viewModel::loadMoreConsumptions
         )
     }
 
@@ -311,30 +348,18 @@ fun ConsumeScreen(
     }
 
     bindingPrompt?.let { prompt ->
-        RequiredSpoolDialog(
+        ConsumeSpoolBindingDialog(
             prompt = prompt,
             types = state.spoolTypes,
             available = state.availableSpools,
+            availableTotal = state.availableSpoolTotal,
+            loadingMore = state.loadingMoreSpools,
+            onLoadMore = viewModel::loadMoreAvailableSpools,
             onDismiss = viewModel::dismissBindingPrompt,
             onConfirm = viewModel::confirmBindingPrompt
         )
     }
 
-    state.result?.let { result ->
-        LaunchedEffect(result) {
-            val outcome = snackbarHostState.showSnackbar(
-                message = "已登记消耗 ${result.grams} g · 剩余 ${result.remainingAfter} g",
-                actionLabel = "撤回",
-                withDismissAction = true,
-                duration = SnackbarDuration.Long
-            )
-            if (outcome == SnackbarResult.ActionPerformed) {
-                viewModel.undoLastConsume()
-            } else {
-                viewModel.dismissResult()
-            }
-        }
-    }
 }
 
 @Composable
@@ -429,7 +454,8 @@ private fun ConsumptionRecord.materialLine(): String = listOfNotNull(
 @Composable
 private fun AllConsumptionsSheet(
     state: ConsumeUiState,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onLoadMore: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -452,7 +478,11 @@ private fun AllConsumptionsSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "共 ${state.consumeTotal} 条消耗记录",
+                        text = if (state.hasMoreConsumptions) {
+                            "共 ${state.consumeTotal} 条 · 已加载最近 ${state.allConsumptions.size} 条"
+                        } else {
+                            "共 ${state.consumeTotal} 条消耗记录"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -463,7 +493,11 @@ private fun AllConsumptionsSheet(
             }
             Spacer(Modifier.height(8.dp))
             if (state.allConsumptions.isEmpty()) {
-                EmptyConsumeState(title = "暂无消耗记录", description = "登记过的消耗会按时间从新到旧显示在这里")
+                if (!state.dataLoaded) {
+                    LoadingConsumeState(text = "正在读取消耗记录…")
+                } else {
+                    EmptyConsumeState(title = "暂无消耗记录", description = "登记过的消耗会按时间从新到旧显示在这里")
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -472,6 +506,29 @@ private fun AllConsumptionsSheet(
                 ) {
                     items(state.allConsumptions, key = { it.id }) { record ->
                         AllConsumptionRow(record)
+                    }
+                    if (state.hasMoreConsumptions) {
+                        item(key = "load-more-consumptions") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                TextButton(
+                                    onClick = onLoadMore,
+                                    enabled = !state.loadingMoreConsumptions
+                                ) {
+                                    if (state.loadingMoreConsumptions) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = LocalContentColor.current
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(if (state.loadingMoreConsumptions) "正在加载更早的消耗…" else "加载更早的消耗")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -549,6 +606,7 @@ private fun AddConsumeSheet(
     onToggleBrand: (String) -> Unit,
     onToggleType: (String) -> Unit,
     onClearPick: () -> Unit,
+    onLoadMoreCandidates: () -> Unit,
     onSelectCandidate: (ConsumableRoll) -> Unit,
     onClearPickedRoll: () -> Unit,
     onAddInputChange: (String) -> Unit,
@@ -601,6 +659,7 @@ private fun AddConsumeSheet(
                         onToggleBrand = onToggleBrand,
                         onToggleType = onToggleType,
                         onClearPick = onClearPick,
+                        onLoadMoreCandidates = onLoadMoreCandidates,
                         onSelectCandidate = onSelectCandidate,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -659,6 +718,7 @@ private fun PickStepContent(
     onToggleBrand: (String) -> Unit,
     onToggleType: (String) -> Unit,
     onClearPick: () -> Unit,
+    onLoadMoreCandidates: () -> Unit,
     onSelectCandidate: (ConsumableRoll) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -681,6 +741,10 @@ private fun PickStepContent(
             }
         }
         Spacer(Modifier.height(6.dp))
+        if (!view.dataLoaded) {
+            LoadingConsumeState(text = "正在读取可消耗耗材…")
+            return@Column
+        }
         if (view.availableRollCount == 0) {
             EmptyConsumeState(
                 title = "暂无可消耗耗材",
@@ -749,34 +813,74 @@ private fun PickStepContent(
                 )
             } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = when {
-                            view.candidates.isEmpty() -> "没有符合条件的耗材"
-                            view.candidates.size == 1 -> "已匹配 1 卷耗材"
-                            else -> "匹配 ${view.candidates.size} 卷，点选一卷"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    if (view.candidates.isEmpty()) {
+                    if (view.candidatesLoading) {
+                        // 条件刚切换：旧候选立即隐藏，等 SQL 结果回来再显示新的第一页。
                         Text(
-                            text = "请调整或清除筛选条件后重试",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "正在筛选…",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "正在查询符合条件的耗材",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else {
-                        AnimatedContent(
-                            targetState = view.candidates,
-                            contentKey = { rolls -> rolls.joinToString("|") { it.item.id } },
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                            },
-                            label = "candidates"
-                        ) { rolls ->
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rolls.forEach { roll ->
-                                    CandidateRollRow(roll = roll, onClick = { onSelectCandidate(roll) })
+                        Text(
+                            text = candidateHeadline(view.candidateTotal, view.candidates.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        if (view.candidateTotal == 0) {
+                            Text(
+                                text = "请调整或清除筛选条件后重试",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = view.candidates,
+                                contentKey = { rolls -> rolls.joinToString("|") { it.item.id } },
+                                transitionSpec = {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                                },
+                                label = "candidates"
+                            ) { rolls ->
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rolls.forEach { roll ->
+                                        CandidateRollRow(roll = roll, onClick = { onSelectCandidate(roll) })
+                                    }
+                                }
+                            }
+                            if (view.candidateTotal > view.candidates.size) {
+                                Spacer(Modifier.height(2.dp))
+                                TextButton(
+                                    onClick = onLoadMoreCandidates,
+                                    enabled = !view.loadingMoreCandidates,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (view.loadingMoreCandidates) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = LocalContentColor.current
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = if (view.loadingMoreCandidates) {
+                                            "正在加载更多候选…"
+                                        } else {
+                                            loadMoreCandidatesLabel(view.candidates.size, view.candidateTotal)
+                                        },
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                             }
                         }
@@ -860,7 +964,7 @@ private fun CandidateRollRow(
                 )
                 Text(
                     text = "${roll.item.brandName} · ${roll.item.typeLabel} · " +
-                        (roll.spool?.number ?: "无料盘"),
+                        (roll.spoolNumber ?: "无料盘"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1268,6 +1372,25 @@ private fun AmountChip(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = content,
             maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun LoadingConsumeState(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

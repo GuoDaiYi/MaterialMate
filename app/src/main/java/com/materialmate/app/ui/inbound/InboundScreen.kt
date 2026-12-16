@@ -69,6 +69,7 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
+import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,11 +100,13 @@ fun InboundScreen(
         }
     }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbarHostState.showSnackbar(message)
-            viewModel.consumeMessage()
-        }
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.state.map { it.message }
+            .collect { message ->
+                val text = message ?: return@collect
+                viewModel.consumeMessage()
+                snackbarHostState.showSnackbar(text)
+            }
     }
 
     Column(
@@ -218,6 +221,7 @@ fun InboundScreen(
                         {
                             focusManager.clearFocus(force = true)
                             keyboardController?.hide()
+                            viewModel.onSpoolPickerOpened()
                             showSpoolPicker = true
                         }
                     } else null,
@@ -244,14 +248,26 @@ fun InboundScreen(
     }
 
     if (showSpoolPicker) {
+        val knownSpools = remember(state.assignedSpools, state.pickerSelectedSpool) {
+            state.assignedSpools + listOfNotNull(state.pickerSelectedSpool).associateBy { it.id }
+        }
         BatchSpoolDialog(
             initial = state.spoolAssignments,
             types = state.spoolTypes,
-            available = state.spools,
+            available = state.available,
+            knownSpools = knownSpools,
             defaultNewType = defaultNewSpoolType,
-            onDismiss = closeSpoolPicker,
+            onQueryChange = viewModel::onAvailableSpoolQueryChange,
+            onLoadMore = viewModel::loadMoreAvailableSpools,
+            onRetry = viewModel::retryAvailableSpools,
+            onExistingSelected = viewModel::onPickerSpoolSelected,
+            onDismiss = {
+                viewModel.onSpoolPickerDismissed()
+                closeSpoolPicker()
+            },
             onConfirm = {
                 viewModel.onSpoolAssignmentsChange(it)
+                viewModel.onSpoolPickerDismissed()
                 closeSpoolPicker()
             }
         )

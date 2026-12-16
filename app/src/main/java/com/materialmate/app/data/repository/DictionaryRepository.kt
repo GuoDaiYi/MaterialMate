@@ -32,6 +32,11 @@ class DictionaryRepository(
     suspend fun countBySubtype(name: String): Int = inventoryDao.countBySubtype(name)
     suspend fun countByColor(name: String): Int = inventoryDao.countByColor(name)
 
+    /** Usage counts by stable dictionary primary key (unaffected by any snapshot drift). */
+    suspend fun countByBrandId(id: Long): Int = inventoryDao.countByBrandId(id)
+    suspend fun countByTypeId(id: Long): Int = inventoryDao.countByTypeId(id)
+    suspend fun countBySubtypeId(id: Long): Int = inventoryDao.countBySubtypeId(id)
+
     suspend fun addBrand(rawName: String, rawCode: String): Result<Unit> =
         saveBrand(rawName, rawCode, createOriginalSpool = false)
 
@@ -87,14 +92,52 @@ class DictionaryRepository(
         require(!dictionaryDao.brandCodeExistsExcept(code, id)) { "品牌标识「$code」已被使用" }
         database.withTransaction {
             dictionaryDao.updateBrand(id, name, code)
-            if (name != oldName) {
-                inventoryDao.renameBrand(oldName, name)
-            }
+            syncBrandSnapshots(id, name)
         }
     }
 
+    /**
+     * Schema v15: the dictionary row is updated first, then every snapshot
+     * linked by primary key follows (inventory + ledger + purchase). Records
+     * without an id (custom names / legacy fixtures) are deliberately left as
+     * they are; there is no fallback to matching [oldName].
+     *
+     * Schema v16: this bulk display-name backfill is NOT a stock transaction and
+     * deliberately appends no `stock_event` rows for the touched rolls. The
+     * append-only stock ledger records quantity / status / spec facts; a
+     * dictionary rename only rewrites display snapshots (and bumps versions),
+     * so forging one event per roll here would pollute the audit trail. Event
+     * rows already written keep their frozen historical names.
+     */
+    private suspend fun syncBrandSnapshots(brandId: Long, newName: String) {
+        inventoryDao.renameBrand(brandId, newName)
+        val logDao = database.consumptionLogDao()
+        logDao.renameBrand(brandId, newName)
+        logDao.renamePurchaseBrand(brandId, newName)
+    }
+
+    private suspend fun syncTypeSnapshots(typeId: Long, newName: String) {
+        inventoryDao.renameType(typeId, newName)
+        val logDao = database.consumptionLogDao()
+        logDao.renameType(typeId, newName)
+        logDao.renamePurchaseType(typeId, newName)
+    }
+
+    private suspend fun syncSubtypeSnapshots(subtypeId: Long, newName: String) {
+        inventoryDao.renameSubtype(subtypeId, newName)
+        val logDao = database.consumptionLogDao()
+        logDao.renameSubtype(subtypeId, newName)
+        logDao.renamePurchaseSubtype(subtypeId, newName)
+    }
+
+    /**
+     * Deletes the dictionary row. The schema's `ON DELETE SET NULL` foreign keys
+     * (enabled by Room on every open) clear `brandId` on inventory, ledger and
+     * purchase rows while their snapshot names stay readable. Deleting a brand
+     * that is still referenced remains allowed, exactly like before v15.
+     */
     suspend fun deleteBrand(id: Long) {
-        dictionaryDao.deleteBrand(id)
+        database.withTransaction { dictionaryDao.deleteBrand(id) }
     }
 
     suspend fun addType(rawName: String): Result<Unit> = runCatching {
@@ -113,14 +156,13 @@ class DictionaryRepository(
         require(!dictionaryDao.typeExistsExcept(name, id)) { "种类「$name」已存在" }
         database.withTransaction {
             dictionaryDao.updateTypeName(id, name)
-            if (name != oldName) {
-                inventoryDao.renameType(oldName, name)
-            }
+            syncTypeSnapshots(id, name)
         }
     }
 
+    /** Deletes a type row; `typeId` references are cleared by the SET NULL FK. */
     suspend fun deleteType(id: Long) {
-        dictionaryDao.deleteType(id)
+        database.withTransaction { dictionaryDao.deleteType(id) }
     }
 
     suspend fun addSubtype(rawName: String): Result<Unit> = runCatching {
@@ -137,14 +179,13 @@ class DictionaryRepository(
         require(!dictionaryDao.subtypeExistsExcept(name, id)) { "子项「$name」已存在" }
         database.withTransaction {
             dictionaryDao.updateSubtypeName(id, name)
-            if (name != oldName) {
-                inventoryDao.renameSubtype(oldName, name)
-            }
+            syncSubtypeSnapshots(id, name)
         }
     }
 
+    /** Deletes a subtype row; `subtypeId` references are cleared by the SET NULL FK. */
     suspend fun deleteSubtype(id: Long) {
-        dictionaryDao.deleteSubtype(id)
+        database.withTransaction { dictionaryDao.deleteSubtype(id) }
     }
 
     suspend fun addColor(rawName: String, rawHex: String, rawCode: String): Result<Unit> = runCatching {
@@ -178,37 +219,51 @@ class DictionaryRepository(
         require(!dictionaryDao.colorCodeExistsExcept(code, id)) { "颜色标识「$code」已被使用" }
         database.withTransaction {
             dictionaryDao.updateColor(id, name, hex, code)
-            renameColorInInventory(oldName, name, hex)
+            renameColorReferences(id, name, hex)
         }
     }
 
     /**
-     * 颜色改名 / 改色值同步历史库存。
-     * 多色库存的颜色名是「红/金」这类组合串，必须按颜色逐个替换 —— 整串匹配会漏掉它们。
+     * 颜色改名 / 改色值同步规范化的 `roll_color` 引用与库存旧快照列。
+     *
+     * 关联以 `colorLabelId`（字典主键）为准，而不是按旧的名称字符串匹配：
+     * - 只更新确实引用该字典颜色的组件行（多色卷只改对应位置，不动其它颜色/自定义色）；
+     * - 随后按 `position` 顺序用组件行重写受影响卷的 `colorName/colorHex/colorHexes`，
+     *   保证旧快照与规范表保持一致。
+     *
+     * Schema v16: like the brand / type / subtype backfill above, this is a
+     * dictionary-driven display-snapshot rewrite, not a user stock edit, and
+     * intentionally appends no `stock_event` rows (existing events keep their
+     * frozen colour snapshot). A user editing a roll's colours goes through
+     * `InventoryRepository.updateMaterial`, which does append EDIT_SPEC.
      */
-    private suspend fun renameColorInInventory(oldName: String, newName: String, newHex: String) {
-        val affected = inventoryDao.itemsContainingColor(oldName)
-        for (item in affected) {
-            val names = item.colorName.split("/").map { it.trim() }
-            val index = names.indexOf(oldName)
-            if (index < 0) continue
-            val hexes = item.colorHexes.ifBlank { item.colorHex }
-                .split("|").map { it.trim() }.toMutableList()
-            while (hexes.size < names.size) hexes.add(item.colorHex)
-            if (index < hexes.size) hexes[index] = newHex
-
-            val updatedNames = names.toMutableList().also { it[index] = newName }
+    private suspend fun renameColorReferences(colorLabelId: Long, newName: String, newHex: String) {
+        val rollColorDao = database.rollColorDao()
+        val affectedItemIds = rollColorDao.itemIdsForLabel(colorLabelId)
+        if (affectedItemIds.isEmpty()) return
+        rollColorDao.updateLinkedColor(colorLabelId, newName, newHex)
+        for (itemId in affectedItemIds) {
+            val rows = rollColorDao.forItem(itemId)
+            if (rows.isEmpty()) continue
+            val snapshot = RollColorRows.snapshotOf(rows)
             inventoryDao.updateColorFields(
-                id = item.id,
-                colorName = updatedNames.joinToString("/"),
-                colorHex = hexes.firstOrNull() ?: newHex,
-                colorHexes = hexes.joinToString("|")
+                id = itemId,
+                colorName = snapshot.name,
+                colorHex = snapshot.hex,
+                colorHexes = snapshot.hexes
             )
         }
     }
 
+    /**
+     * 删除字典颜色只解除引用：`roll_color` 保留当时的 name/hex 快照并将
+     * `colorLabelId` 置空（schema 的 SET NULL 外键是第二道保障）。
+     */
     suspend fun deleteColor(id: Long) {
-        dictionaryDao.deleteColor(id)
+        database.withTransaction {
+            database.rollColorDao().clearColorLabel(id)
+            dictionaryDao.deleteColor(id)
+        }
     }
 
     private fun validateName(rawName: String, label: String): String {

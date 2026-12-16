@@ -78,6 +78,25 @@ fun quickOptions(
     return options.sortedWith(compareByDescending<QuickOption> { it.count }.thenBy { it.label })
 }
 
+/**
+ * 候选区标题：按 SQL 统计的命中总数展示，而不是只报当前页条数。
+ * 超过一页时同时告诉用户已加载多少，避免误以为后面没有更多。
+ */
+fun candidateHeadline(total: Int, loaded: Int): String = when {
+    total <= 0 -> "没有符合条件的耗材"
+    total == 1 -> "已匹配 1 卷耗材"
+    loaded < total -> "匹配 $total 卷 · 已加载 $loaded 卷，可继续加载更多"
+    else -> "匹配 $total 卷，点选一卷"
+}
+
+/** 「加载更多候选」按钮文案：同时显示已加载 / 总数。 */
+fun loadMoreCandidatesLabel(loaded: Int, total: Int): String =
+    "加载更多候选（已加载 $loaded / 共 $total 卷）"
+
+/** 绑定弹窗里空闲料盘的分页提示。 */
+fun loadMoreSpoolsLabel(loaded: Int, total: Int): String =
+    "已加载 $loaded / 共 $total 个空闲料盘"
+
 /** 浏览历史消耗时统一使用完整到分钟的本地时间，保证跨年也能读清。 */
 private val CONSUME_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 

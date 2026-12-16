@@ -43,6 +43,15 @@ interface DictionaryDao {
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM brand")
     suspend fun nextBrandSortOrder(): Int
 
+    /**
+     * Schema v15 stable dictionary lookup: the primary key of the row whose
+     * name matches after trimming and ASCII case folding (`NOCASE`, the same
+     * collation as the unique name index). Returns null for custom/unknown
+     * names so writers never invent a dictionary row.
+     */
+    @Query("SELECT id FROM brand WHERE name = :name COLLATE NOCASE ORDER BY id ASC LIMIT 1")
+    suspend fun findBrandIdByName(name: String): Long?
+
     @Query("SELECT * FROM material_type ORDER BY sortOrder ASC, id ASC")
     fun observeTypes(): Flow<List<MaterialTypeEntity>>
 
@@ -67,6 +76,9 @@ interface DictionaryDao {
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM material_type")
     suspend fun nextTypeSortOrder(): Int
 
+    @Query("SELECT id FROM material_type WHERE name = :name COLLATE NOCASE ORDER BY id ASC LIMIT 1")
+    suspend fun findTypeIdByName(name: String): Long?
+
     @Query("SELECT * FROM material_subtype ORDER BY sortOrder ASC, id ASC")
     fun observeSubtypes(): Flow<List<MaterialSubtypeEntity>>
 
@@ -90,6 +102,9 @@ interface DictionaryDao {
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM material_subtype")
     suspend fun nextSubtypeSortOrder(): Int
+
+    @Query("SELECT id FROM material_subtype WHERE name = :name COLLATE NOCASE ORDER BY id ASC LIMIT 1")
+    suspend fun findSubtypeIdByName(name: String): Long?
 
     @Query("SELECT * FROM color_label ORDER BY sortOrder ASC, id ASC")
     fun observeColors(): Flow<List<ColorLabelEntity>>

@@ -9,12 +9,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,74 +33,60 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.SpoolStatusFilter
 import com.materialmate.app.ui.components.AvailableSpoolPicker
 import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.RequiredReasonField
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.components.detachabilityLabel
 
-private enum class SpoolStatusFilter(val label: String) {
-    AVAILABLE("空闲"),
-    BOUND("已绑定"),
-    EXHAUSTED("已用尽")
-}
-
-private fun SpoolRecord.matchesStatus(filter: SpoolStatusFilter?): Boolean = when (filter) {
-    null -> true
-    SpoolStatusFilter.AVAILABLE -> isAvailable
-    SpoolStatusFilter.BOUND -> spool.itemId != null && !spool.exhausted
-    SpoolStatusFilter.EXHAUSTED -> spool.exhausted
-}
-
+/**
+ * Spool tab. v5.1: bounded state — only the loaded keyset pages are held in
+ * memory; search, status and type filters are executed in SQL over all spools,
+ * and the header buckets come from SQL aggregates. "加载更多料盘" uses the id
+ * cursor, so pages never overlap or skip.
+ */
 @Composable
 fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
-    var query by rememberSaveable { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
-    var selectedId by remember { mutableStateOf<Long?>(null) }
-    var statusFilter by rememberSaveable { mutableStateOf<SpoolStatusFilter?>(null) }
-    var typeFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    val available = state.spools.count { it.isAvailable }
-    val exhausted = state.spools.count { it.spool.exhausted }
-    val bound = state.spools.size - available - exhausted
-    val typeOptions = remember(state.spools) {
-        state.spools.map { it.typeName }.distinct().sorted()
-    }
-    val matches = remember(state.spools, query, statusFilter, typeFilter) {
-        val term = query.trim()
-        state.spools.filter { record ->
-            record.matchesStatus(statusFilter) &&
-                (typeFilter == null || record.typeName == typeFilter) &&
-                (term.isEmpty() ||
-                    record.displayName.contains(term, ignoreCase = true) ||
-                    record.typeCode.contains(term, ignoreCase = true) ||
-                    record.statusLabel.contains(term) ||
-                    record.materialTicketNo?.contains(term, ignoreCase = true) == true)
-        }
-    }
+    val tab = state.spoolTab
+    LaunchedEffect(Unit) { viewModel.ensureSpoolTabLoaded() }
+    val matches = tab.spools
+    val available = tab.totals.available
+    val bound = tab.totals.bound
+    val exhausted = tab.totals.exhausted
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -133,8 +121,8 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                 }
             }
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it.take(50) },
+                value = tab.query,
+                onValueChange = viewModel::onSpoolQueryChange,
                 placeholder = { Text("盘号 / 种类 / 状态 / 耗材单号") },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
@@ -151,30 +139,38 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
             ) {
                 FilterMenuChip(
                     title = "种类",
-                    selected = typeFilter,
-                    options = typeOptions,
+                    selected = tab.typeFilter,
+                    options = tab.typeOptions,
                     optionLabel = { it },
-                    onSelect = { typeFilter = it }
+                    onSelect = viewModel::onSpoolTypeFilterChange
                 )
                 FilterMenuChip(
                     title = "状态",
-                    selected = statusFilter,
+                    selected = tab.statusFilter,
                     options = SpoolStatusFilter.entries,
                     optionLabel = { it.label },
-                    onSelect = { statusFilter = it }
+                    onSelect = viewModel::onSpoolStatusFilterChange
                 )
-                if (statusFilter != null || typeFilter != null) {
-                    TextButton(onClick = {
-                        statusFilter = null
-                        typeFilter = null
-                    }) { Text("清除") }
+                if (tab.statusFilter != null || tab.typeFilter != null) {
+                    TextButton(onClick = viewModel::clearSpoolFilters) { Text("清除") }
                 }
             }
         }
-        if (matches.isEmpty()) {
+        if (!tab.loaded && tab.loading) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                }
+            }
+        } else if (matches.isEmpty()) {
             item {
                 Text(
-                    if (state.spools.isEmpty()) "暂无料盘" else "没有匹配的料盘",
+                    if (available + bound + exhausted == 0) "暂无料盘" else "没有匹配的料盘",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
@@ -182,7 +178,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
         }
         items(matches, key = { it.spool.id }) { record ->
             Surface(
-                onClick = { selectedId = record.spool.id },
+                onClick = { viewModel.openSpool(record.spool.id) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -223,6 +219,43 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                 }
             }
         }
+        if (tab.hasMore) {
+            item(key = "load-more-spools") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::loadMoreSpools,
+                        enabled = !tab.loadingMore
+                    ) {
+                        if (tab.loadingMore) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            if (tab.loadingMore) "正在加载料盘…"
+                            else "加载更多料盘（已显示 ${tab.spools.size} / ${tab.totalMatching} 条）"
+                        )
+                    }
+                }
+            }
+        }
+        if (tab.loaded && tab.totalMatching > 0) {
+            item(key = "spool-match-summary") {
+                Text(
+                    text = "匹配 ${tab.totalMatching} 条 · 已加载 ${tab.spools.size} 条",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                )
+            }
+        }
     }
     if (adding) {
         AddSpoolDialog(
@@ -234,8 +267,8 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
             }
         )
     }
-    state.spools.firstOrNull { it.spool.id == selectedId }?.let {
-        SpoolDetails(it, viewModel) { selectedId = null }
+    state.spoolDetail?.let {
+        SpoolDetails(it, viewModel) { viewModel.closeSpool() }
     }
 }
 
@@ -294,15 +327,232 @@ private fun AddSpoolDialog(
     )
 }
 
+/**
+ * Bounded available-spool picker for binding dialogs. The list is a SQL keyset
+ * page (idle, non-exhausted spools only); the search field and "load more"
+ * button query the database instead of filtering a fully loaded list in memory.
+ */
+@Composable
+internal fun BoundedAvailableSpoolPicker(
+    picker: SpoolPickerState,
+    selectedId: Long?,
+    onSelect: (Long) -> Unit,
+    onQueryChange: (String) -> Unit,
+    onLoadMore: () -> Unit
+) {
+    OutlinedTextField(
+        value = picker.query,
+        onValueChange = onQueryChange,
+        label = { Text("搜索盘号或种类") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    when {
+        picker.loading && !picker.loaded -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        picker.spools.isEmpty() -> {
+            Text(
+                if (picker.query.isBlank()) "暂无可绑定的空闲料盘" else "没有匹配的空闲料盘",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        else -> {
+            LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                items(picker.spools, key = { it.spool.id }) { record ->
+                    val selected = record.spool.id == selectedId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected, role = Role.RadioButton) { onSelect(record.spool.id) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Column {
+                            Text(record.displayName, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                detachabilityLabel(record.spool.detachable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                if (picker.hasMore) {
+                    item(key = "picker-load-more") {
+                        TextButton(
+                            onClick = onLoadMore,
+                            enabled = !picker.loadingMore,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (picker.loadingMore) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                if (picker.loadingMore) "正在加载…"
+                                else "加载更多空闲料盘（已显示 ${picker.spools.size} / ${picker.totalCount}）"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (picker.loaded && picker.totalCount > 0 && picker.spools.isNotEmpty()) {
+        Text(
+            text = "匹配 ${picker.totalCount} 个空闲料盘 · 已显示 ${picker.spools.size} 个",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Bounded replacement for the old full-list bind sheet (kept in RollSheets.kt
+ * for reference). The idle-spool list, its search and "load more" all go
+ * through [InventoryViewModel]'s SQL-backed picker state.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BoundedBindSpoolSheet(
+    item: InventoryItemEntity,
+    types: List<SpoolTypeEntity>,
+    picker: SpoolPickerState,
+    defaultNewType: SpoolTypeEntity?,
+    onDismiss: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    onBindExisting: (Long) -> Unit,
+    onBindNew: (Long, Boolean) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var mode by remember { mutableStateOf(BoundedBindMode.EXISTING) }
+    var existingId by remember { mutableStateOf<Long?>(null) }
+    var newTypeId by remember(defaultNewType) { mutableStateOf(defaultNewType?.id) }
+    var detachable by remember(defaultNewType) {
+        mutableStateOf(defaultNewType?.detachableByDefault ?: true)
+    }
+    // Only when the database confirms there is no idle spool at all (not just
+    // an empty search result) start on "登记新盘", like the old sheet did.
+    LaunchedEffect(picker.loaded, picker.query, picker.totalCount) {
+        if (picker.loaded && picker.query.isBlank() && picker.totalCount == 0) mode = BoundedBindMode.NEW
+    }
+    val canConfirm = when (mode) {
+        BoundedBindMode.EXISTING -> picker.spools.any { it.spool.id == existingId }
+        BoundedBindMode.NEW -> types.any { it.id == newTypeId }
+    }
+    val close = {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        onDismiss()
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+        ) {
+            Text("绑定料盘", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = "${item.brandName} · ${item.typeLabel} · ${item.colorName} · " +
+                    "剩余 ${item.remainingGrams} g",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = mode == BoundedBindMode.EXISTING,
+                    onClick = { mode = BoundedBindMode.EXISTING },
+                    label = { Text("已有空盘") }
+                )
+                FilterChip(
+                    selected = mode == BoundedBindMode.NEW,
+                    onClick = { mode = BoundedBindMode.NEW },
+                    label = { Text("登记新盘") }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            when (mode) {
+                BoundedBindMode.EXISTING -> {
+                    BoundedAvailableSpoolPicker(
+                        picker = picker,
+                        selectedId = existingId,
+                        onSelect = { existingId = it },
+                        onQueryChange = onQueryChange,
+                        onLoadMore = onLoadMore
+                    )
+                    if (picker.loaded && picker.query.isBlank() && picker.totalCount == 0) {
+                        TextButton(onClick = { mode = BoundedBindMode.NEW }) { Text("登记一个新盘") }
+                    }
+                }
+                BoundedBindMode.NEW -> SpoolTypeFields(types, newTypeId, detachable) { id, canDetach ->
+                    newTypeId = id
+                    detachable = canDetach
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    keyboard?.hide()
+                    when (mode) {
+                        BoundedBindMode.EXISTING -> existingId?.let(onBindExisting)
+                        BoundedBindMode.NEW -> newTypeId?.let { onBindNew(it, detachable) }
+                    }
+                },
+                enabled = canConfirm,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("确认绑定")
+            }
+        }
+    }
+}
+
+private enum class BoundedBindMode { EXISTING, NEW }
+
+/**
+ * "先绑定料盘" dialog shared with the consume page. The consume page keeps
+ * passing its own available list (default parameters); the inventory page
+ * passes a bounded SQL picker slot so no full spool list is ever loaded here.
+ */
 @Composable
 fun RequiredSpoolDialog(
     prompt: SpoolBindingPrompt,
     types: List<SpoolTypeEntity>,
     available: List<SpoolRecord>,
     onDismiss: () -> Unit,
-    onConfirm: (SpoolAssignment) -> Unit
+    onConfirm: (SpoolAssignment) -> Unit,
+    availableLoaded: Boolean = true,
+    noAvailableSpools: Boolean = available.isEmpty(),
+    picker: (@Composable (Long?, (Long) -> Unit) -> Unit)? = null
 ) {
-    var createNew by remember { mutableStateOf(available.isEmpty()) }
+    var createNew by remember { mutableStateOf(if (availableLoaded) available.isEmpty() else false) }
+    LaunchedEffect(noAvailableSpools) {
+        if (noAvailableSpools) createNew = true
+    }
     var existingId by remember { mutableStateOf<Long?>(null) }
     var newSpool by remember { mutableStateOf<SpoolAssignment.New?>(null) }
     val assignment = if (createNew) {
@@ -351,7 +601,11 @@ fun RequiredSpoolDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            AvailableSpoolPicker(available, existingId) { existingId = it }
+                            if (picker != null) {
+                                picker(existingId) { existingId = it }
+                            } else {
+                                AvailableSpoolPicker(available, existingId) { existingId = it }
+                            }
                         }
                     }
                 }

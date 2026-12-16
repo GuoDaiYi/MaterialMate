@@ -8,6 +8,8 @@ import com.materialmate.app.data.local.entity.SpoolSequenceEntity
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.domain.MaterialStatus
 import com.materialmate.app.domain.ConsumptionKind
+import com.materialmate.app.domain.STOCK_EVENT_STATUS_DELETED
+import com.materialmate.app.domain.StockEventType
 
 sealed interface SpoolAssignment {
     data object None : SpoolAssignment
@@ -20,6 +22,10 @@ class SpoolRequiredException : IllegalStateException("请先绑定料盘，再�
 class SpoolRepository(private val database: AppDatabase) {
     private val dao = database.spoolDao()
     private val inventory = database.inventoryDao()
+    /** Schema v15: ledger rows written by spool operations carry dictionary ids too. */
+    private val identityResolver = DictionaryIdentityResolver(database.dictionaryDao())
+    /** Schema v16: shared append-only stock ledger recorder (same transaction as the projection write). */
+    private val stockEvents = StockEventRecorder(database)
     val spools = dao.observeSpools()
     val types = dao.observeTypes()
 
@@ -57,10 +63,20 @@ class SpoolRepository(private val database: AppDatabase) {
         }
     }
 
-    suspend fun bind(itemId: String, spoolId: Long) = database.withTransaction {
+    suspend fun bind(itemId: String, spoolId: Long): Unit = database.withTransaction {
         val item = requireBindableItem(itemId)
         attachAvailable(spoolId, itemId)
         inventory.markSpoolRegistered(item.id)
+        // v16: binding changes the inventory row (spoolRegistered / version) with a
+        // zero gram delta; it is audited as SPOOL_BIND. The item status/remaining are
+        // unchanged by bind, the final row is re-read for the snapshot.
+        val updated = requireNotNull(inventory.find(itemId)) { "该耗材已不存在" }
+        stockEvents.appendEvent(
+            item = updated,
+            eventType = StockEventType.SPOOL_BIND,
+            deltaGrams = updated.remainingGrams - item.remainingGrams,
+            detail = "绑定料盘 ${dao.findSpool(spoolId)?.number.orEmpty()}"
+        )
     }
 
     // 登记一个新盘并直接绑定到耗材；盘号生成、绑定和标记放在同一事务内
@@ -69,10 +85,17 @@ class SpoolRepository(private val database: AppDatabase) {
             val item = requireBindableItem(itemId)
             val number = createSpool(SpoolAssignment.New(typeId, detachable), item.id)
             inventory.markSpoolRegistered(item.id)
+            val updated = requireNotNull(inventory.find(itemId)) { "该耗材已不存在" }
+            stockEvents.appendEvent(
+                item = updated,
+                eventType = StockEventType.SPOOL_BIND,
+                deltaGrams = updated.remainingGrams - item.remainingGrams,
+                detail = "绑定料盘 $number"
+            )
             number
         }
 
-    suspend fun release(spoolId: Long, expectedItemId: String?, target: MaterialStatus, reason: String) =
+    suspend fun release(spoolId: Long, expectedItemId: String?, target: MaterialStatus, reason: String): Unit =
         database.withTransaction {
             val spool = requireSpool(spoolId)
             require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认退绑" }
@@ -93,12 +116,27 @@ class SpoolRepository(private val database: AppDatabase) {
                 ""
             }
             inventory.updateStatus(item.id, target.storageValue, discardReason, item.remainingGrams)
+            var referenceLogId: Long? = null
             if (target == MaterialStatus.DISCARDED && status != MaterialStatus.DISCARDED) {
-                database.consumptionLogDao().logChange(
-                    item, ConsumptionKind.DISCARD, item.remainingGrams, -item.remainingGrams, discardReason
+                referenceLogId = database.consumptionLogDao().logChange(
+                    item, ConsumptionKind.DISCARD, item.remainingGrams, -item.remainingGrams, discardReason,
+                    resolver = identityResolver
                 )
             }
             detach(spool)
+            // v16: releasing a spool is a user-initiated inventory write. LOOSE keeps
+            // the grams (delta 0) and is audited as SPOOL_UNBIND; DISCARDED keeps the
+            // projection grams too, so its DISCARD event carries the real delta 0 and
+            // statusAfter=DISCARDED (consumption_log keeps its virtual -remaining entry).
+            val updated = requireNotNull(inventory.find(item.id)) { "该耗材已不存在" }
+            stockEvents.appendEvent(
+                item = updated,
+                eventType = if (target == MaterialStatus.DISCARDED) StockEventType.DISCARD else StockEventType.SPOOL_UNBIND,
+                deltaGrams = updated.remainingGrams - item.remainingGrams,
+                referenceLogId = referenceLogId,
+                detail = "退绑料盘 ${spool.number} → ${target.storageValue}" +
+                    if (reason.isNotBlank()) "：${reason.trim()}" else ""
+            )
         }
 
     suspend fun reactivate(spoolId: Long, expectedItemId: String?, reason: String) = database.withTransaction {
@@ -112,6 +150,17 @@ class SpoolRepository(private val database: AppDatabase) {
             inventory.updateStatus(item.id, MaterialStatus.LOOSE.storageValue, "", 0)
         }
         detach(spool)
+        // v16: reactivation flips the roll to LOOSE (still 0 g) and is audited as a
+        // zero-delta SPOOL_UNBIND; only when the inventory row was actually written.
+        if (item != null && MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED) {
+            val updated = requireNotNull(inventory.find(item.id)) { "该耗材已不存在" }
+            stockEvents.appendEvent(
+                item = updated,
+                eventType = StockEventType.SPOOL_UNBIND,
+                deltaGrams = updated.remainingGrams - item.remainingGrams,
+                detail = "启用已用尽料盘 ${spool.number}，耗材转为散盘"
+            )
+        }
     }
 
     internal suspend fun markLoose(item: InventoryItemEntity, reason: String) {
@@ -124,7 +173,7 @@ class SpoolRepository(private val database: AppDatabase) {
         inventory.markSpoolRegistered(item.id)
     }
 
-    suspend fun deleteSpool(spoolId: Long, expectedItemId: String?, deleteMaterial: Boolean) =
+    suspend fun deleteSpool(spoolId: Long, expectedItemId: String?, deleteMaterial: Boolean): Unit =
         database.withTransaction {
             val spool = requireSpool(spoolId)
             require(spool.itemId == expectedItemId) { "绑定已变化，请重新确认删除" }
@@ -132,12 +181,37 @@ class SpoolRepository(private val database: AppDatabase) {
             spool.itemId?.let { id ->
                 if (deleteMaterial) {
                     val item = inventory.find(id)
+                    var removeLogId: Long? = null
                     if (item != null && MaterialStatus.fromStorage(item.status) != MaterialStatus.DISCARDED) {
-                        database.consumptionLogDao().logChange(item, ConsumptionKind.REMOVE, remainingAfter = 0)
+                        removeLogId = database.consumptionLogDao().logChange(
+                            item, ConsumptionKind.REMOVE, remainingAfter = 0, resolver = identityResolver
+                        )
                     }
                     inventory.deleteById(id)
+                    // v16: deleting the material together with its spool is terminal:
+                    // DELETE -remainingBefore closes the roll's ledger at 0.
+                    if (item != null) {
+                        val deletedSnapshot = item.copy(remainingGrams = 0, status = STOCK_EVENT_STATUS_DELETED)
+                        stockEvents.appendEvent(
+                            item = deletedSnapshot,
+                            eventType = StockEventType.DELETE,
+                            deltaGrams = -item.remainingGrams,
+                            referenceLogId = removeLogId,
+                            detail = "删除料盘 ${spool.number} 并删除耗材"
+                        )
+                    }
                 } else {
                     inventory.markSpoolRegistered(id)
+                    // v16: the roll survives; only its spool binding / version changed.
+                    val item = inventory.find(id)
+                    if (item != null) {
+                        stockEvents.appendEvent(
+                            item = item,
+                            eventType = StockEventType.SPOOL_UNBIND,
+                            deltaGrams = 0,
+                            detail = "删除料盘 ${spool.number}，耗材保留"
+                        )
+                    }
                 }
             }
         }

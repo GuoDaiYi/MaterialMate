@@ -13,8 +13,8 @@ android {
         applicationId = "com.materialmate.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 40
-        versionName = "4.5"
+        versionCode = 51
+        versionName = "5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -35,11 +35,29 @@ android {
                 keyPassword = "android"
             }
         }
+        // Release credentials are never stored in the repository. Export the
+        // four MATERIALMATE_RELEASE_* variables in the local release shell only.
+        val releaseStore = System.getenv("MATERIALMATE_RELEASE_STORE_FILE")
+        val releaseStorePassword = System.getenv("MATERIALMATE_RELEASE_STORE_PASSWORD")
+        val releaseAlias = System.getenv("MATERIALMATE_RELEASE_KEY_ALIAS")
+        val releaseAliasPassword = System.getenv("MATERIALMATE_RELEASE_KEY_PASSWORD")
+        if (!releaseStore.isNullOrBlank() && !releaseStorePassword.isNullOrBlank() &&
+            !releaseAlias.isNullOrBlank() && !releaseAliasPassword.isNullOrBlank()
+        ) {
+            create("release") {
+                storeFile = rootProject.file(releaseStore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseAlias
+                keyPassword = releaseAliasPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -66,6 +84,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+ksp {
+    // Schema snapshots are safe, reviewable metadata (no user data).
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

@@ -21,6 +21,8 @@ secrets.properties
 *.token
 .env
 .env.*
+# 加密备份文件（用户数据，禁止入库）
+*.mmbak
 
 # 本地环境与缓存
 .venv/
@@ -42,6 +44,11 @@ Thumbs.db
 
 # 日志
 *.log
+# 本地性能、内存与日志采集产物（禁止上传）
+*.pftrace
+*.hprof
+gfxinfo*.txt
+logcat*.txt
 
 # 本地私有规范（含本机环境与流程信息，禁止上传）
 /仓库上传规范.md
@@ -51,3 +58,7 @@ Thumbs.db
 # 本地电脑端预览（禁止上传）
 # 含：Android 模拟器 AVD 数据、运行脚本、预览文档、历史 HTML 稿
 /preview/
+
+# 本地技术评估与审计产物（禁止上传）
+# 含：重设计报告、逐文件审计笔记、容量基准脚本及原始结果
+/local-review/

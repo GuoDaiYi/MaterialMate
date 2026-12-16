@@ -1,0 +1,369 @@
+package com.materialmate.app.data.repository
+
+import com.materialmate.app.data.local.dao.DailyUsageRow
+import com.materialmate.app.data.local.dao.StatsDao
+import com.materialmate.app.data.local.entity.InventoryItemEntity
+import com.materialmate.app.domain.BucketUsageDetail
+import com.materialmate.app.domain.ColorSpec
+import com.materialmate.app.domain.ColorStock
+import com.materialmate.app.domain.ColorStockDetail
+import com.materialmate.app.domain.ColorStockRoll
+import com.materialmate.app.domain.ColorStockSpec
+import com.materialmate.app.domain.ConsumptionKind
+import com.materialmate.app.domain.DataBucket
+import com.materialmate.app.domain.DataStats
+import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.MaterialStatus
+import com.materialmate.app.domain.PurchaseEntry
+import com.materialmate.app.domain.SpecKey
+import com.materialmate.app.domain.SpecPrice
+import com.materialmate.app.domain.StatsEngine
+import com.materialmate.app.domain.StatsRange
+import com.materialmate.app.domain.UsageDetail
+import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
+import kotlin.math.floor
+import kotlin.math.roundToLong
+
+/** Small, bounded home snapshot: aggregates only, never the raw ledger. */
+data class StatsHome(
+    val trend: DataStats,
+    val todayGrams: Long,
+    val todayCostCents: Long
+)
+
+/**
+ * SQL-first read side for the data page (v5).
+ *
+ * Fresh installs have no pre-ledger history to estimate, so every displayed
+ * number comes from real ledger rows or the current inventory. The hot path
+ * reads a handful of daily aggregate rows; detail rows are fetched only when
+ * the user opens one bucket or one color. Nothing here observes full tables.
+ */
+class StatsRepository(private val dao: StatsDao) {
+
+    fun observeRevision(): Flow<Long> = dao.observeRevision()
+
+    suspend fun loadHome(range: StatsRange, today: LocalDate): StatsHome {
+        val window = resolveWindow(range, today)
+        val start = window.buckets.first().start.toString()
+        val end = window.buckets.last().end.toString()
+        val daily = dao.dailyUsage(start, end)
+        val buckets = if (window.daily) {
+            val byDate = daily.associateBy { it.businessDate }
+            window.buckets.map { bucket ->
+                val row = byDate[bucket.start.toString()]
+                bucket.copy(
+                    usageGrams = row?.grams ?: 0L,
+                    usageCostCents = row?.costCents ?: 0L
+                )
+            }
+        } else {
+            val byMonth = HashMap<YearMonth, MutableList<DailyUsageRow>>()
+            daily.forEach { row ->
+                parseDate(row.businessDate)?.let { date ->
+                    byMonth.getOrPut(YearMonth.from(date)) { mutableListOf() } += row
+                }
+            }
+            window.buckets.map { bucket ->
+                val rows = byMonth[YearMonth.from(bucket.start)].orEmpty()
+                bucket.copy(
+                    usageGrams = rows.sumOf { it.grams },
+                    usageCostCents = rows.sumOf { it.costCents }
+                )
+            }
+        }
+        val totalGrams = buckets.sumOf { it.usageGrams }
+        val totalCost = buckets.sumOf { it.usageCostCents }
+
+        val prices = loadPrices(today)
+        val colorStocks = buildColorStocks()
+        val stats = DataStats(
+            range = range,
+            buckets = buckets,
+            bucketDaily = window.daily,
+            totalUsageGrams = totalGrams,
+            totalUsageCostCents = totalCost,
+            colorStocks = colorStocks,
+            priceSpecs = prices,
+            hasData = true
+        )
+        // The last bucket of a monthly window is month-to-date, not "today".
+        // Always ask for today's own day row.
+        val todayRows = dao.dailyUsage(today.toString(), today.toString())
+        return StatsHome(
+            trend = stats,
+            todayGrams = todayRows.sumOf { it.grams },
+            todayCostCents = todayRows.sumOf { it.costCents }
+        )
+    }
+
+    /**
+     * Loads only the rows inside one opened bucket. For a 30-day window this is
+     * at most a month of data; for a year it is on demand rather than retained
+     * by every refresh.
+     */
+    suspend fun loadBucketUsage(bucket: DataBucket): BucketUsageDetail {
+        val rows = dao.bucketUsageRows(bucket.start.toString(), bucket.end.toString())
+        var grams = 0L
+        var cost = 0L
+        val details = rows.map { row ->
+            val used = -row.gramsDelta.toLong()
+            val costCents = (used.toDouble() * row.unitPriceCents /
+                row.unitWeightGrams.coerceAtLeast(1)).roundToLong()
+            grams += used
+            cost += costCents
+            val hexes = row.itemColorName?.let { itemColor ->
+                ColorSpec.fromItem(
+                    itemColor,
+                    row.itemColorHexes.orEmpty(),
+                    row.itemColorHex.orEmpty()
+                ).hexes
+            }.orEmpty()
+            UsageDetail(
+                key = "log-${row.id}",
+                occurredAt = row.occurredAt,
+                kind = ConsumptionKind.fromStorage(row.kind),
+                material = materialLabel(
+                    row.brandName,
+                    row.typeName,
+                    row.subtypeName,
+                    row.colorName,
+                    row.unitWeightGrams
+                ),
+                colorName = row.colorName,
+                detail = row.detail,
+                grams = used,
+                costCents = costCents,
+                estimated = false,
+                hexes = hexes
+            )
+        }
+        return BucketUsageDetail(
+            label = bucket.label,
+            fullLabel = bucket.fullLabel,
+            start = bucket.start,
+            end = bucket.end,
+            usageGrams = grams,
+            usageCostCents = cost,
+            estimatedGrams = 0L,
+            rows = details
+        )
+    }
+
+    /** Loads one color's detail on demand, using the same share/value rules as the dashboard. */
+    suspend fun loadColorDetail(name: String): ColorStockDetail? {
+        val stock = buildColorStocks().firstOrNull { it.name == name } ?: return null
+        // The DAO selects only rolls with exactly one roll_color row whose
+        // normalised name equals `name`; no parsing of legacy snapshot columns
+        // happens here, so roll_color is the single authority.
+        val items = dao.inStockByColor(name)
+        if (items.isEmpty()) return null
+        val specs = items.groupBy { SpecKey(it.brandName, it.typeName, it.subtypeName, it.unitWeightGrams) }
+            .map { (key, group) ->
+                ColorStockSpec(
+                    displayName = key.displayName,
+                    rolls = group.size,
+                    remainingGrams = group.sumOf { it.remainingGrams.toLong() }
+                )
+            }
+            .sortedWith(compareByDescending<ColorStockSpec> { it.remainingGrams }.thenBy { it.displayName })
+        return ColorStockDetail(
+            name = stock.name,
+            hex = stock.hex,
+            rolls = stock.rolls,
+            remainingGrams = stock.remainingGrams,
+            sharePercent = stock.sharePercent,
+            valueCents = estimateValueCents(items),
+            specs = specs,
+            items = items.map { item ->
+                ColorStockRoll(
+                    itemId = item.id,
+                    ticketNo = item.ticketNo,
+                    brandName = item.brandName,
+                    typeName = item.typeName,
+                    subtypeName = item.subtypeName,
+                    unitWeightGrams = item.unitWeightGrams,
+                    remainingGrams = item.remainingGrams,
+                    unitPriceCents = item.unitPriceCents,
+                    inboundDate = item.inboundDate,
+                    status = MaterialStatus.fromStorage(item.status),
+                    valueCents = estimateValueCents(listOf(item))
+                )
+            }
+        )
+    }
+
+    private suspend fun loadPrices(today: LocalDate): List<SpecPrice> {
+        val history = dao.allPurchases()
+            .mapNotNull { record ->
+                val date = parseDate(record.inboundDate) ?: return@mapNotNull null
+                if (date > today) return@mapNotNull null
+                PurchaseEntry(date, record)
+            }
+            .groupBy { entry ->
+                SpecKey(
+                    entry.record.brandName,
+                    entry.record.typeName,
+                    entry.record.subtypeName,
+                    entry.record.unitWeightGrams
+                )
+            }
+            .mapValues { (_, entries) ->
+                entries.sortedWith(
+                    compareBy<PurchaseEntry> { it.date }
+                        .thenBy { it.record.recordedAt }
+                        .thenBy { it.record.id }
+                )
+            }
+        return history
+            .map { (key, entries) -> StatsEngine.buildSpecPrice(key, entries) }
+            .sortedWith(
+                compareByDescending<SpecPrice> { it.latestDate ?: LocalDate.MIN }
+                    .thenBy { it.displayName }
+            )
+    }
+
+    private suspend fun buildColorStocks(): List<ColorStock> {
+        val grouped = LinkedHashMap<String, ColorAcc>()
+        for (row in dao.colorAggregates()) {
+            // The SQL already restricts to rolls with exactly one roll_color
+            // row; keep the explicit cardinality guard so a fake/older DAO can
+            // never leak a multi-colour roll into colour stock either.
+            if (row.componentCount != 1) continue
+            val name = row.colorName.trim()
+            if (name.isEmpty()) continue
+            val hex = row.colorHex
+            val existing = grouped[name]
+            if (existing == null) {
+                grouped[name] = ColorAcc(hex, row.rolls, row.grams)
+            } else {
+                existing.rolls += row.rolls
+                existing.grams += row.grams
+            }
+        }
+        val ordered = grouped.entries.sortedWith(
+            compareByDescending<Map.Entry<String, ColorAcc>> { it.value.grams }
+                .thenByDescending { it.value.rolls }
+                .thenBy { it.key }
+        )
+        val percents = allocatePercents(ordered.map { it.value.grams })
+        return ordered.mapIndexed { index, (name, acc) ->
+            ColorStock(
+                name = name,
+                hex = acc.hex,
+                rolls = acc.rolls,
+                remainingGrams = acc.grams,
+                sharePercent = percents[index]
+            )
+        }
+    }
+
+    private data class StatsWindow(val buckets: List<DataBucket>, val daily: Boolean)
+
+    private data class ColorAcc(val hex: String, var rolls: Int, var grams: Long)
+
+    private suspend fun resolveWindow(range: StatsRange, today: LocalDate): StatsWindow {
+        if (range != StatsRange.AUTO) {
+            return if (range.isDaily) {
+                val days = range.days ?: 1L
+                val start = today.minusDays(days - 1)
+                StatsWindow(
+                    buckets = (0 until days.toInt()).map { offset ->
+                        dailyBucket(start.plusDays(offset.toLong()))
+                    },
+                    daily = true
+                )
+            } else {
+                val months = range.months ?: 12
+                val last = YearMonth.from(today)
+                val first = last.minusMonths((months - 1).toLong())
+                val crossYear = first.year != last.year
+                StatsWindow(
+                    buckets = (0 until months).map { offset ->
+                        monthBucket(first.plusMonths(offset.toLong()), today, crossYear)
+                    },
+                    daily = false
+                )
+            }
+        }
+        val earliest = dao.earliestActivityDate()?.let(::parseDate)
+        val firstDate = earliest?.takeIf { !it.isAfter(today) } ?: today.minusDays(29)
+        val span = ChronoUnit.DAYS.between(firstDate, today).coerceAtLeast(0) + 1
+        return if (span <= 45) {
+            StatsWindow(
+                buckets = (0 until span.toInt()).map { offset ->
+                    dailyBucket(firstDate.plusDays(offset.toLong()))
+                },
+                daily = true
+            )
+        } else {
+            val firstMonth = YearMonth.from(firstDate)
+            val lastMonth = YearMonth.from(today)
+            val total = ChronoUnit.MONTHS.between(firstMonth, lastMonth).toInt() + 1
+            val visible = total.coerceAtMost(60)
+            val visibleFirst = lastMonth.minusMonths((visible - 1).toLong())
+            val crossYear = visibleFirst.year != lastMonth.year
+            StatsWindow(
+                buckets = (0 until visible).map { offset ->
+                    monthBucket(visibleFirst.plusMonths(offset.toLong()), today, crossYear)
+                },
+                daily = false
+            )
+        }
+    }
+
+    private fun dailyBucket(date: LocalDate) = DataBucket(
+        label = "${date.monthValue}/${date.dayOfMonth}",
+        fullLabel = "${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",
+        start = date,
+        end = date
+    )
+
+    private fun monthBucket(month: YearMonth, today: LocalDate, crossYear: Boolean) = DataBucket(
+        label = if (crossYear) {
+            "${(month.year % 100).toString().padStart(2, '0')}/${month.monthValue.toString().padStart(2, '0')}"
+        } else {
+            "${month.monthValue} 月"
+        },
+        fullLabel = "${month.year} 年 ${month.monthValue} 月",
+        start = month.atDay(1),
+        end = minOf(month.atEndOfMonth(), today)
+    )
+
+    private fun parseDate(text: String): LocalDate? = try {
+        LocalDate.parse(text.trim())
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+    private fun materialLabel(brand: String, type: String, subtype: String, color: String, grams: Int): String {
+        val typePart = if (subtype.isBlank()) type else "$type $subtype"
+        return "$brand · $typePart $color ${Formatters.gramsToKg(grams)} kg"
+    }
+
+    private fun estimateValueCents(items: List<InventoryItemEntity>): Long {
+        var scaled = 0L
+        for (item in items) {
+            if (item.unitWeightGrams <= 0) continue
+            val numerator = item.unitPriceCents.toLong() * item.remainingGrams * 10_000L
+            scaled += (numerator * 2 + item.unitWeightGrams) / (2L * item.unitWeightGrams)
+        }
+        return (scaled + 5_000) / 10_000
+    }
+
+    private fun allocatePercents(values: List<Long>): List<Int> {
+        val total = values.sum()
+        if (total <= 0) return values.map { 0 }
+        val exact = values.map { it.toDouble() * 100 / total }
+        val percents = exact.map { floor(it).toInt() }.toMutableList()
+        val remainder = 100 - percents.sum()
+        exact.indices.sortedByDescending { exact[it] - percents[it] }
+            .take(remainder.coerceAtLeast(0))
+            .forEach { percents[it] += 1 }
+        return percents
+    }
+}

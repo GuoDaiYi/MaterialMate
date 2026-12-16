@@ -10,5 +10,9 @@ import kotlinx.coroutines.flow.Flow
 class ConsumptionRepository(private val dao: ConsumptionLogDao) {
     val purchases = dao.observePurchases()
 
-    val logs: Flow<List<ConsumptionLogEntity>> = dao.observeAll()
+    /** Total count of real consume records, independent of how many rows are loaded. */
+    val consumeCount: Flow<Int> = dao.observeConsumeCount()
+
+    fun recentLogs(limit: Int): Flow<List<ConsumptionLogEntity>> =
+        dao.observeRecentConsumes(limit)
 }

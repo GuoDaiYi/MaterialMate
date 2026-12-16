@@ -1,6 +1,9 @@
 package com.materialmate.app.ui.settings
 
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -22,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -33,13 +37,16 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,10 +66,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.R
+import com.materialmate.app.data.backup.BackupPasswords
 import com.materialmate.app.data.local.entity.BrandEntity
 import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
@@ -76,6 +87,8 @@ import com.materialmate.app.ui.components.DetachabilityChips
 import com.materialmate.app.ui.components.NameDialog
 import com.materialmate.app.ui.components.detachabilityLabel
 import kotlinx.coroutines.CancellationException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +98,7 @@ fun SettingsScreen(
 ) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
 
     var addingBrand by remember { mutableStateOf(false) }
     var editingBrand by remember { mutableStateOf<BrandEntity?>(null) }
@@ -106,6 +120,13 @@ fun SettingsScreen(
     var deletingSpoolType by remember { mutableStateOf<SpoolTypeEntity?>(null) }
     var showAbout by remember { mutableStateOf(false) }
 
+    // Backup passphrases are intentionally kept in plain `remember` state only
+    // (never rememberSaveable / ViewModel / DataStore / logs) and cleared as
+    // soon as the password dialog is confirmed or dismissed.
+    var showExportPasswordDialog by remember { mutableStateOf(false) }
+    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+
     var brandsExpanded by rememberSaveable { mutableStateOf(false) }
     var typesExpanded by rememberSaveable { mutableStateOf(false) }
     var subtypesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -115,10 +136,32 @@ fun SettingsScreen(
     val context = LocalContext.current
     val versionName = remember { appVersionName(context) }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbarHostState.showSnackbar(message)
+    // Export step 2: after the passphrase dialog, let the user pick a save
+    // location. The password is consumed exactly once in this callback and
+    // cleared immediately, whether the picker returned a URI or was cancelled.
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val password = pendingExportPassword
+        pendingExportPassword = null
+        if (uri != null && password != null) {
+            viewModel.exportBackup(uri, password)
+        }
+    }
+    // Import step 1: accept any document the user picks; the archive itself
+    // is validated (magic/format/schema/GCM tag) before anything is restored.
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        pendingImportUri = uri
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        // Collect the one-shot message flow directly. `snapshotFlow { state.value.message }`
+        // never re-emits: reading a StateFlow's `value` is not a Compose snapshot read.
+        viewModel.messages.collect { text ->
             viewModel.consumeMessage()
+            snackbarHostState.showSnackbar(text)
         }
     }
 
@@ -248,6 +291,21 @@ fun SettingsScreen(
         }
 
         item {
+            BackupSection(
+                busy = backupBusy,
+                onExportClick = {
+                    if (!backupBusy) showExportPasswordDialog = true
+                },
+                onImportClick = {
+                    if (!backupBusy) {
+                        pendingImportUri = null
+                        importLauncher.launch(arrayOf("*/*"))
+                    }
+                }
+            )
+        }
+
+        item {
             Surface(
                 onClick = { showAbout = true },
                 modifier = Modifier.fillMaxWidth(),
@@ -293,6 +351,37 @@ fun SettingsScreen(
         AboutDialog(
             versionName = versionName,
             onDismiss = { showAbout = false }
+        )
+    }
+
+    if (showExportPasswordDialog) {
+        BackupPasswordDialog(
+            title = "导出加密备份",
+            description = "备份包含当前全部库存、流水、采购、字典与料盘数据，使用口令加密为 .mmbak 文件并保存到本机。口令不会保存在任何地方，忘记后无法恢复备份。",
+            confirmLabel = "下一步：选择保存位置",
+            confirmInput = true,
+            busy = backupBusy,
+            onDismiss = { showExportPasswordDialog = false },
+            onConfirm = { password ->
+                showExportPasswordDialog = false
+                pendingExportPassword = password
+                exportLauncher.launch(defaultBackupFileName())
+            }
+        )
+    }
+
+    pendingImportUri?.let { uri ->
+        BackupPasswordDialog(
+            title = "导入并恢复",
+            description = "恢复会覆盖当前全部数据（库存、流水、采购、字典与料盘），且无法撤销。请输入所选备份文件的加密口令；只有在口令正确、文件完整且版本一致时才会执行恢复。",
+            confirmLabel = "确认覆盖并恢复",
+            confirmInput = false,
+            busy = backupBusy,
+            onDismiss = { pendingImportUri = null },
+            onConfirm = { password ->
+                pendingImportUri = null
+                viewModel.importBackup(uri, password)
+            }
         )
     }
 
@@ -657,6 +746,185 @@ private fun AboutInfoBlock(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+private fun BackupSection(
+    busy: Boolean,
+    onExportClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "备份与恢复",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "在本机导出经口令加密的 .mmbak 备份，或从备份文件导入并覆盖恢复。" +
+                    "全程离线、无需网络或存储权限。导入会覆盖当前全部数据，请谨慎操作。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onExportClick,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    Text("导出加密备份", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onImportClick,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                ) {
+                    Text("导入并恢复", maxLines = 1)
+                }
+            }
+            if (busy) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "正在处理备份，请稍候…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Text(
+                    text = "备份口令至少 ${BackupPasswords.MIN_LENGTH} 个字符；口令不会上传或保存，忘记后备份无法恢复。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Passphrase dialog shared by export (passphrase entered twice) and import
+ * (passphrase for the chosen file, with an explicit overwrite warning).
+ * The passphrase lives only in this dialog's disposable `remember` state.
+ */
+@Composable
+private fun BackupPasswordDialog(
+    title: String,
+    description: String,
+    confirmLabel: String,
+    confirmInput: Boolean,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val submit: () -> Unit = {
+        val problem = BackupPasswords.problem(password)
+        when {
+            problem != null -> error = problem
+            confirmInput && password != confirmation -> error = "两次输入的口令不一致，请重新输入"
+            else -> {
+                val accepted = password
+                password = ""
+                confirmation = ""
+                error = null
+                onConfirm(accepted)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        error = null
+                    },
+                    label = { Text(if (confirmInput) "设置备份口令" else "备份口令") },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = if (confirmInput) ImeAction.Next else ImeAction.Done
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (confirmInput) {
+                    OutlinedTextField(
+                        value = confirmation,
+                        onValueChange = {
+                            confirmation = it
+                            error = null
+                        },
+                        label = { Text("再次输入口令") },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "口令至少 ${BackupPasswords.MIN_LENGTH} 个字符，且不能全为空格。两次输入需一致。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = submit, enabled = !busy) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+        }
+    )
+}
+
+/** Default `.mmbak` document name suggested to the system create-document picker. */
+private fun defaultBackupFileName(): String {
+    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+    return "MaterialMate-backup-$stamp.mmbak"
 }
 
 @Suppress("DEPRECATION")
