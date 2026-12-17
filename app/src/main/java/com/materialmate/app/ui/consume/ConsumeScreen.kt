@@ -48,14 +48,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -92,12 +94,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
+import com.materialmate.app.ui.components.TodayConsumptionCard
 import com.materialmate.app.ui.inventory.typeLabel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -212,6 +217,11 @@ fun ConsumeScreen(
             }
     }
 
+    // 「今日消耗」看板按 usage_daily 的当天聚合行显示；进入页面 / 回到前台时刷新归属日期，
+    // 跨天后会触发一次快照重读，避免一直显示昨天的数字。
+    LaunchedEffect(Unit) { viewModel.refreshDate() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshDate() }
+
     // 添加抽屉的收起动画：关闭后保留最后一帧内容与组件，等 hide() 播完再移出组合。
     var keepAddSheet by remember { mutableStateOf(false) }
     var lastOpenState by remember { mutableStateOf<ConsumeUiState?>(null) }
@@ -233,6 +243,13 @@ fun ConsumeScreen(
             contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "today-card") {
+                TodayConsumptionCard(
+                    grams = state.todayGrams.takeIf { state.dataLoaded },
+                    costCents = state.todayCostCents.takeIf { state.dataLoaded }
+                )
+            }
+
             item(key = "add-action") {
                 Button(
                     onClick = viewModel::openAdd,
@@ -251,52 +268,78 @@ fun ConsumeScreen(
                 }
             }
 
-            item(key = "recent-header") {
+            item(key = "records-header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "最近消耗",
+                        text = "全部消耗",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
-                    if (state.consumeTotal > 0) {
-                        TextButton(
-                            onClick = viewModel::openAll,
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("更多", fontWeight = FontWeight.SemiBold)
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    if (state.dataLoaded) {
+                        Text(
+                            text = "共 ${state.totalConsumeCount} 条",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            if (state.recent.isEmpty()) {
-                item(key = "empty-recent") {
-                    if (!state.dataLoaded) {
-                        LoadingConsumeState(text = "正在读取消耗记录…")
-                    } else {
-                        EmptyConsumeState(
-                            title = "暂无消耗记录",
-                            description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
-                        )
-                    }
+            if (!state.dataLoaded) {
+                item(key = "loading-records") {
+                    LoadingConsumeState(text = "正在读取消耗记录…")
+                }
+            } else if (state.consumptions.isEmpty()) {
+                item(key = "empty-records") {
+                    EmptyConsumeState(
+                        title = "暂无消耗记录",
+                        description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
+                    )
                 }
             } else {
-                items(state.recent, key = { it.id }) { record ->
-                    RecentConsumptionRow(record = record, onAdjust = { viewModel.openAdjust(record.id) })
+                items(state.consumptions, key = { it.id }) { record ->
+                    ConsumptionRow(
+                        record = record,
+                        onAdjust = { viewModel.openAdjust(record.id) },
+                        onDelete = { viewModel.openDelete(record.id) }
+                    )
                 }
-                if (state.consumeTotal > RECENT_CONSUME_LIMIT) {
-                    item(key = "recent-footer") {
+                item(key = "records-footer") {
+                    if (state.hasMoreConsumptions) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TextButton(
+                                onClick = viewModel::loadMoreConsumptions,
+                                enabled = !state.loadingMoreConsumptions
+                            ) {
+                                if (state.loadingMoreConsumptions) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = LocalContentColor.current
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    if (state.loadingMoreConsumptions) {
+                                        "正在加载更早的消耗…"
+                                    } else {
+                                        "加载更早的消耗（已显示 ${state.consumptions.size} / 共 ${state.totalConsumeCount} 条）"
+                                    }
+                                )
+                            }
+                        }
+                    } else {
                         Text(
-                            text = "仅显示最近 $RECENT_CONSUME_LIMIT 条 · 共 ${state.consumeTotal} 条消耗记录",
+                            text = "已显示全部 ${state.totalConsumeCount} 条消耗记录",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -329,14 +372,6 @@ fun ConsumeScreen(
         )
     }
 
-    if (state.allSheetOpen) {
-        AllConsumptionsSheet(
-            state = state,
-            onDismiss = viewModel::closeAll,
-            onLoadMore = viewModel::loadMoreConsumptions
-        )
-    }
-
     state.adjust?.let { adjust ->
         AdjustConsumeSheet(
             adjust = adjust,
@@ -344,6 +379,14 @@ fun ConsumeScreen(
             onInputChange = viewModel::onAdjustInputChange,
             onQuickAmount = viewModel::setAdjustQuickAmount,
             onConfirm = viewModel::confirmAdjust
+        )
+    }
+
+    state.delete?.let { delete ->
+        DeleteConsumptionDialog(
+            delete = delete,
+            onDismiss = viewModel::closeDelete,
+            onConfirm = viewModel::confirmDelete
         )
     }
 
@@ -362,10 +405,18 @@ fun ConsumeScreen(
 
 }
 
+/**
+ * 一级菜单里的一条消耗记录（v5.2 起不再有单独的只读「全部消耗」抽屉）。
+ *
+ * 左：色标 + 品牌 · 种类 + 短卷号 / 颜色 / 料盘 + 时间与事件后剩余快照；右：本次克数与
+ * 「调整」入口。行尾的删除图标始终可点，打开二次确认弹窗；不可调整的记录（耗材已删除 /
+ * 已废弃 / 已散盘）只显示原因，但仍可删除——仓库会只删流水，不改动这些卷的库存。
+ */
 @Composable
-private fun RecentConsumptionRow(
+private fun ConsumptionRow(
     record: ConsumptionRecord,
-    onAdjust: () -> Unit
+    onAdjust: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
     Surface(
@@ -380,7 +431,7 @@ private fun RecentConsumptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
@@ -401,10 +452,11 @@ private fun RecentConsumptionRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = formatConsumeTime(record.occurredAt),
+                    text = "${formatConsumeTime(record.occurredAt)} · 余 ${record.remainingAfter} g",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -441,6 +493,17 @@ private fun RecentConsumptionRow(
                     )
                 }
             }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "删除这条消耗记录",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -451,140 +514,92 @@ private fun ConsumptionRecord.materialLine(): String = listOfNotNull(
     spoolNumber
 ).joinToString(" · ")
 
+/**
+ * 删除消耗记录的二次确认弹窗（v5.2 新增）。
+ *
+ * 弹窗不复述说明性口径，只回答一件事：删掉这笔记录后，该卷剩余会从多少变成多少；
+ * 耗材已删除 / 已废弃 / 已散盘时明确告知不恢复库存、只删记录并更新统计。
+ */
 @Composable
-private fun AllConsumptionsSheet(
-    state: ConsumeUiState,
+private fun DeleteConsumptionDialog(
+    delete: DeleteConsumeUiState,
     onDismiss: () -> Unit,
-    onLoadMore: () -> Unit
+    onConfirm: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    AlertDialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        scrimColor = Color.Black.copy(alpha = 0.32f)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.84f)
-                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "全部消耗",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (state.hasMoreConsumptions) {
-                            "共 ${state.consumeTotal} 条 · 已加载最近 ${state.allConsumptions.size} 条"
-                        } else {
-                            "共 ${state.consumeTotal} 条消耗记录"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭全部消耗")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (state.allConsumptions.isEmpty()) {
-                if (!state.dataLoaded) {
-                    LoadingConsumeState(text = "正在读取消耗记录…")
-                } else {
-                    EmptyConsumeState(title = "暂无消耗记录", description = "登记过的消耗会按时间从新到旧显示在这里")
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp)
-                ) {
-                    items(state.allConsumptions, key = { it.id }) { record ->
-                        AllConsumptionRow(record)
-                    }
-                    if (state.hasMoreConsumptions) {
-                        item(key = "load-more-consumptions") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                TextButton(
-                                    onClick = onLoadMore,
-                                    enabled = !state.loadingMoreConsumptions
-                                ) {
-                                    if (state.loadingMoreConsumptions) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = LocalContentColor.current
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(if (state.loadingMoreConsumptions) "正在加载更早的消耗…" else "加载更早的消耗")
-                                }
-                            }
-                        }
+        title = { Text("删除消耗记录") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ColorDots(hexes = delete.hexes.ifEmpty { FALLBACK_DOT }, size = 22.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${delete.brandName} · ${delete.typeName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                delete.shortNumber ?: "已删除",
+                                delete.colorName.takeIf { it.isNotBlank() },
+                                delete.spoolNumber
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AllConsumptionRow(record: ConsumptionRecord) {
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${record.brandName} · ${record.typeName}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = record.materialLine(),
+                    text = "${formatConsumeTime(delete.occurredAt)} · 本次消耗 ${delete.grams} g",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = when {
+                        !delete.restoresStock ->
+                            "${delete.stockSkipReason ?: "该卷不可恢复库存"}，仅删除这条记录并更新数据统计，不恢复库存。"
+                        (delete.restoredGrams ?: 0) > 0 ->
+                            "删除后，该卷剩余将从 ${delete.currentRemaining} g 恢复到 ${delete.remainingAfter} g，" +
+                                "今日消耗与数据统计同步更新。"
+                        else -> "该卷已是满卷，删除后库存不变，今日消耗与数据统计同步更新。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = "${formatConsumeTime(record.occurredAt)} · 余 ${record.remainingAfter} g",
+                    text = "此操作不可撤销。",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.error
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${record.grams} g",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = delete.canConfirm) {
+                if (delete.saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = if (delete.saving) "删除中…" else "删除",
+                    color = if (delete.saving) LocalContentColor.current else MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !delete.saving) { Text("取消") }
         }
-    }
+    )
 }
 
 /* ────────────────────────── 添加消耗：两步抽屉 ────────────────────────── */

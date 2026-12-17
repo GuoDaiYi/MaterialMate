@@ -219,7 +219,8 @@ class ConsumeBoundedStateTest {
 
         val base = state(snap, ConsumeDraft())
         assertTrue(base.dataLoaded)
-        assertEquals(3, base.recent.size)
+        // v5.2：一级菜单直接使用整页已加载记录，不再像 v4.3 那样只留 3 条。
+        assertEquals(300, base.consumptions.size)
         assertTrue(base.hasMoreConsumptions)
         assertTrue(base.hasMoreAvailableSpools)
         assertFalse(base.loadingMoreSpools)
@@ -228,7 +229,7 @@ class ConsumeBoundedStateTest {
         val loadingMore = state(snap, ConsumeDraft(), ConsumeLimits(consumptions = 600, spools = 40))
         assertTrue(loadingMore.loadingMoreConsumptions)
         assertTrue(loadingMore.loadingMoreSpools)
-        assertEquals("old log page stays visible while loading", 300, loadingMore.allConsumptions.size)
+        assertEquals("old log page stays visible while loading", 300, loadingMore.consumptions.size)
         assertEquals(20, loadingMore.availableSpools.size)
 
         val more = snap.copy(
@@ -239,7 +240,7 @@ class ConsumeBoundedStateTest {
         val loadedMore = state(more, ConsumeDraft(), ConsumeLimits(consumptions = 600, spools = 40))
         assertFalse(loadedMore.loadingMoreConsumptions)
         assertFalse(loadedMore.loadingMoreSpools)
-        assertEquals(600, loadedMore.allConsumptions.size)
+        assertEquals(600, loadedMore.consumptions.size)
         assertEquals(40, loadedMore.availableSpools.size)
         assertTrue(loadedMore.hasMoreConsumptions)
         assertTrue(loadedMore.hasMoreAvailableSpools)
@@ -249,8 +250,16 @@ class ConsumeBoundedStateTest {
     fun initialSnapshotIsReportedAsNotLoadedInsteadOfAsEmptyData() {
         val initial = state(ConsumeSnapshot(), ConsumeDraft(addSheetOpen = true))
         assertFalse(initial.dataLoaded)
-        assertTrue(initial.recent.isEmpty())
+        assertTrue(initial.consumptions.isEmpty())
         assertEquals(0, initial.availableRollCount)
+    }
+
+    @Test
+    fun uiStateCarriesTodaysUsageFromTheDailyAggregateSnapshot() {
+        val snap = snapshot(key = key()).copy(todayGrams = 135, todayCostCents = 420)
+        val state = state(snap, ConsumeDraft())
+        assertEquals(135L, state.todayGrams)
+        assertEquals(420L, state.todayCostCents)
     }
 
     @Test

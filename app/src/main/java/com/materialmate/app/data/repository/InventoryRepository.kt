@@ -57,6 +57,26 @@ data class ConsumeAdjustment(
     val newStatus: MaterialStatus
 )
 
+/**
+ * 删除一条消耗记录的结果。
+ *
+ * [grams] 是这条流水原本登记的消耗量；[stockRestored] 表示是否把克数恢复回了库存
+ * （耗材仍存在且为在用状态）。[restoredGrams] 是实际恢复进投影的克数：正常情况下等于
+ * [grams]，当前已是满卷时被整卷封顶为 0。[previousRemaining] / [newRemaining] 只在
+ * [stockRestored] 为 true 时有意义。
+ */
+data class ConsumeDeletion(
+    val logId: Long,
+    val itemId: String,
+    val grams: Int,
+    val stockRestored: Boolean,
+    val restoredGrams: Int,
+    val previousRemaining: Int,
+    val newRemaining: Int,
+    val previousStatus: MaterialStatus?,
+    val newStatus: MaterialStatus?
+)
+
 /** The optimistic write hit a newer row version; refresh before retrying. */
 class InventoryChangedException : IllegalStateException("数据已变化，请刷新后重试")
 
@@ -557,6 +577,82 @@ class InventoryRepository(
             newGrams = newGrams,
             currentRemainingBefore = item.remainingGrams,
             currentRemainingAfter = newRemaining,
+            previousStatus = previousStatus,
+            newStatus = newStatus
+        )
+    }
+
+    /**
+     * 删除一条已登记的消耗记录（v5.2）。
+     *
+     * 与 [undoConsume]（只撤回某卷最近一条流水）不同，任意一条 CONSUME 流水都可以删除：
+     * - 耗材仍存在且未废弃 / 未散盘：删除流水、把这笔消耗的克数恢复回该卷（整卷封顶）、
+     *   按余量重算状态、平移同卷后续流水的 remainingAfter 快照，并追加一条 UNDO_CONSUME 库存事件；
+     * - 耗材已删除 / 已废弃 / 已散盘：只删除流水并更新统计，不改动库存，也不追加库存事件
+     *   （已删除的卷其 DELETE 事件必须仍是该卷最后一条事件）。
+     *
+     * `usage_daily` 与 `data_revision` 由 `consumption_log` 上的 SQLite 触发器在同一事务内维护。
+     * 调回有余量时不自动启用已用尽的不可拆料盘（与撤回 / 调整口径一致）。
+     */
+    suspend fun deleteConsume(logId: Long, expectedVersion: Long? = null): ConsumeDeletion = database.withTransaction {
+        val log = requireNotNull(consumptionLogDao.findById(logId)) { "这条消耗记录已不存在" }
+        require(ConsumptionKind.fromStorage(log.kind) == ConsumptionKind.CONSUME && log.gramsDelta < 0) {
+            "只能删除消耗记录"
+        }
+        val grams = -log.gramsDelta
+        val item = inventoryDao.find(log.itemId)
+        if (item != null) {
+            expectedVersion?.let { expected ->
+                if (item.version != expected) throw InventoryChangedException()
+            }
+        }
+        val previousStatus = item?.let { MaterialStatus.fromStorage(it.status) }
+        val terminalStatus = previousStatus == MaterialStatus.DISCARDED || previousStatus == MaterialStatus.LOOSE
+        if (item == null || terminalStatus) {
+            val deleted = consumptionLogDao.deleteByIdForItem(logId, log.itemId)
+            require(deleted > 0) { "这条消耗记录已变化，请重试" }
+            return@withTransaction ConsumeDeletion(
+                logId = logId,
+                itemId = log.itemId,
+                grams = grams,
+                stockRestored = false,
+                restoredGrams = 0,
+                previousRemaining = 0,
+                newRemaining = 0,
+                previousStatus = previousStatus,
+                newStatus = null
+            )
+        }
+        val previousRemaining = item.remainingGrams
+        // 与 undoConsume 一致：恢复量按整卷封顶。当前已是满卷（例如之后手动改回未拆封）时
+        // 不重复加克数，只删流水；投影始终落在 0..unitWeightGrams。
+        val newRemaining = (previousRemaining + grams).coerceIn(0, item.unitWeightGrams)
+        val restored = newRemaining - previousRemaining
+        val newStatus = when {
+            newRemaining <= 0 -> MaterialStatus.USED_UP
+            newRemaining >= item.unitWeightGrams -> MaterialStatus.UNOPENED
+            else -> MaterialStatus.IN_USE
+        }
+        val deleted = consumptionLogDao.deleteByIdForItem(logId, log.itemId)
+        require(deleted > 0) { "这条消耗记录已变化，请重试" }
+        inventoryDao.restoreRoll(item.id, newRemaining, newStatus.storageValue)
+        if (restored != 0) consumptionLogDao.shiftRemainingAfter(item.id, log.occurredAt, log.id, restored)
+        val updated = requireNotNull(inventoryDao.find(item.id)) { "该耗材已不存在" }
+        appendEvent(
+            item = updated,
+            eventType = StockEventType.UNDO_CONSUME,
+            deltaGrams = updated.remainingGrams - previousRemaining,
+            referenceLogId = log.id,
+            detail = "删除消耗记录 ${grams} g"
+        )
+        ConsumeDeletion(
+            logId = logId,
+            itemId = log.itemId,
+            grams = grams,
+            stockRestored = true,
+            restoredGrams = restored,
+            previousRemaining = previousRemaining,
+            newRemaining = newRemaining,
             previousStatus = previousStatus,
             newStatus = newStatus
         )

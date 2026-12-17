@@ -12,6 +12,7 @@ import com.materialmate.app.data.local.entity.InventoryItemEntity
 import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.repository.ConsumeFilter
+import com.materialmate.app.data.repository.ConsumeDeletion
 import com.materialmate.app.data.repository.ConsumeLogRow
 import com.materialmate.app.data.repository.ConsumeQueryRepository
 import com.materialmate.app.data.repository.ConsumeQuickOption
@@ -19,6 +20,7 @@ import com.materialmate.app.data.repository.ConsumeRollRow
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.data.repository.SpoolRequiredException
+import com.materialmate.app.data.repository.StatsRepository
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.ConsumptionKind
@@ -46,10 +48,12 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
-/** 消耗页主页固定展示最近 N 条消耗，「更多」查看全部。 */
-const val RECENT_CONSUME_LIMIT = 3
-/** 首次进入只加载最近 300 条；用户可每次再取 300 条，避免默认读取全历史。 */
+/**
+ * 消耗页一级菜单直接展示全部消耗记录（不再只显示最近 3 条，也没有单独的只读「全部消耗」抽屉）。
+ * 首次进入只加载最近 300 条；列表末尾可显式「加载更早的消耗」每次再取 300 条，避免默认读取全历史。
+ */
 const val CONSUME_PAGE_SIZE = 300
 /** 快速选择候选首次只取 100 卷，用户可显式继续加载下一批。 */
 const val CANDIDATE_PAGE_SIZE = 100
@@ -149,12 +153,49 @@ data class AdjustConsumeUiState(
     val canConfirm: Boolean get() = newGrams != null && !unchanged && !saving
 }
 
+/**
+ * 确认删除一条消耗记录前的展示状态与库存影响预览（v5.2）。
+ *
+ * 删除口径：在用的卷（未拆封 / 已使用 / 已用尽，且未被废弃或散盘）会把这笔消耗的克数
+ * 恢复到库存（整卷封顶，见 [remainingAfter]）；耗材已删除、已废弃或已散盘的记录只删除
+ * 流水并更新统计，不改动库存。是否可调整与是否可恢复库存共用同一个判断（记录行可调整即
+ * 表示该卷仍在用），避免两个入口给出相互矛盾的结果。
+ */
+data class DeleteConsumeUiState(
+    val logId: Long,
+    val itemId: String,
+    val brandName: String,
+    val typeName: String,
+    val colorName: String,
+    val hexes: List<String>,
+    val shortNumber: String?,
+    val spoolNumber: String?,
+    val occurredAt: Long,
+    val grams: Int,
+    val currentRemaining: Int,
+    val unitWeightGrams: Int,
+    /** true：耗材仍存在且为在用状态，删除后会把克数恢复到该卷；false：只删除记录。 */
+    val restoresStock: Boolean,
+    /** 不恢复库存的原因（耗材已删除 / 耗材已废弃 / 耗材已散盘）；可恢复时为 null。 */
+    val stockSkipReason: String?,
+    val saving: Boolean = false
+) {
+    /** 删除后该卷的剩余克数（整卷封顶）；只删除记录时为 null。 */
+    val remainingAfter: Int?
+        get() = if (restoresStock) (currentRemaining + grams).coerceAtMost(unitWeightGrams) else null
+
+    /** 实际能恢复到库存的克数（当前已是满卷时为 0）；只删除记录时为 null。 */
+    val restoredGrams: Int?
+        get() = remainingAfter?.let { (it - currentRemaining).coerceAtLeast(0) }
+
+    val canConfirm: Boolean get() = !saving
+}
+
 data class ConsumeUiState(
-    val recent: List<ConsumptionRecord> = emptyList(),
-    val allConsumptions: List<ConsumptionRecord> = emptyList(),
+    /** 一级菜单直接展示的全部消耗记录（有界分页：首次 300 条，可继续加载更早的）。 */
+    val consumptions: List<ConsumptionRecord> = emptyList(),
     val totalConsumeCount: Int = 0,
     val addSheetOpen: Boolean = false,
-    val allSheetOpen: Boolean = false,
     val pick: QuickPick = QuickPick(),
     val colorOptions: List<QuickOption> = emptyList(),
     val brandOptions: List<QuickOption> = emptyList(),
@@ -168,19 +209,22 @@ data class ConsumeUiState(
     val addInput: String = "",
     val addSaving: Boolean = false,
     val adjust: AdjustConsumeUiState? = null,
+    val delete: DeleteConsumeUiState? = null,
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val availableSpools: List<SpoolRecord> = emptyList(),
     val availableSpoolTotal: Int = 0,
     val loadingMoreSpools: Boolean = false,
     val loadingMoreConsumptions: Boolean = false,
     val availableRollCount: Int = 0,
+    /** 今天真实消耗克数与折合金额（usage_daily 当天聚合行；供顶部「今日消耗」看板使用）。 */
+    val todayGrams: Long = 0,
+    val todayCostCents: Long = 0,
     /** 首次有界快照尚未到达时为 false，用于区分加载中与真正空数据。 */
     val dataLoaded: Boolean = false,
     val result: ConsumeResult? = null,
     val message: String? = null
 ) {
-    val consumeTotal: Int get() = totalConsumeCount
-    val hasMoreConsumptions: Boolean get() = allConsumptions.size < totalConsumeCount
+    val hasMoreConsumptions: Boolean get() = consumptions.size < totalConsumeCount
     val hasMoreCandidates: Boolean get() = candidates.size < candidateTotal
     val hasMoreAvailableSpools: Boolean get() = availableSpools.size < availableSpoolTotal
 
@@ -226,7 +270,6 @@ data class ConsumeUiState(
 
 internal data class ConsumeDraft(
     val addSheetOpen: Boolean = false,
-    val allSheetOpen: Boolean = false,
     val pick: QuickPick = QuickPick(),
     val addRollId: String? = null,
     /** 最近一次选中/自动命中的卷快照，用于在按 id 刷新的查询返回前立刻进入数量步骤。 */
@@ -235,12 +278,15 @@ internal data class ConsumeDraft(
     val pendingSingleMatch: Boolean = false,
     val addInput: String = "",
     val adjustLogId: Long? = null,
-    val adjustInput: String = ""
+    val adjustInput: String = "",
+    /** 非空表示正在确认删除这条消耗记录（底部确认弹窗由该值驱动）。 */
+    val deleteLogId: Long? = null
 )
 
 internal data class ConsumeRuntime(
     val addSaving: Boolean = false,
     val adjustSaving: Boolean = false,
+    val deleteSaving: Boolean = false,
     val result: ConsumeResult? = null,
     val resultSaving: Boolean = false,
     val message: String? = null
@@ -273,6 +319,8 @@ internal data class ConsumeSnapshot(
     val selectedRoll: ConsumableRoll? = null,
     val consumptions: List<ConsumptionRecord> = emptyList(),
     val totalConsumeCount: Int = 0,
+    val todayGrams: Long = 0,
+    val todayCostCents: Long = 0,
     val spoolTypes: List<SpoolTypeEntity> = emptyList(),
     val availableSpools: List<SpoolRecord> = emptyList(),
     val availableSpoolTotal: Int = 0
@@ -285,12 +333,15 @@ private data class ConsumeAttempt(
 
 class ConsumeViewModel(
     private val inventoryRepository: InventoryRepository,
-    private val queries: ConsumeQueryRepository
+    private val queries: ConsumeQueryRepository,
+    private val stats: StatsRepository
 ) : ViewModel() {
 
     private val draft = MutableStateFlow(ConsumeDraft())
     private val runtime = MutableStateFlow(ConsumeRuntime())
     private val limits = MutableStateFlow(ConsumeLimits())
+    /** 顶部「今日消耗」看板的归属日期；跨天 / 返回前台时由 [refreshDate] 推进。 */
+    private val today = MutableStateFlow(LocalDate.now())
     private val _bindingPrompt = MutableStateFlow<SpoolBindingPrompt?>(null)
     val bindingPrompt = _bindingPrompt.asStateFlow()
     private var pendingAttempt: ConsumeAttempt? = null
@@ -320,9 +371,9 @@ class ConsumeViewModel(
     ).onStart { emit(Unit) }
 
     // 只有 revision / 选择条件 / 分页上限变化才重新查询；State 只接收有界结果。
-    private val snapshot: StateFlow<ConsumeSnapshot> = combine(refreshSignals, queryKey) { _, key -> key }
+    private val snapshot: StateFlow<ConsumeSnapshot> = combine(refreshSignals, queryKey, today) { _, key, day -> key to day }
         .conflate()
-        .mapLatest { key -> loadSnapshotOrFallback(key) }
+        .mapLatest { (key, day) -> loadSnapshotOrFallback(key, day) }
         .flowOn(Dispatchers.IO)
         .stateIn(
             scope = viewModelScope,
@@ -529,24 +580,22 @@ class ConsumeViewModel(
         }
     }
 
-    // ---------- 最近消耗与全部消耗 ----------
+    // ---------- 一级菜单的全部消耗记录 ----------
 
-    fun openAll() {
-        draft.update { it.copy(allSheetOpen = true) }
-    }
-
-    fun closeAll() {
-        draft.update { it.copy(allSheetOpen = false) }
-    }
-
-    /** Explicitly request one more page; the default page never loads all history. */
+    /** Explicitly request one more page; the default page only loads the newest [CONSUME_PAGE_SIZE] rows. */
     fun loadMoreConsumptions() {
         val latest = snapshot.value
         if (latest.loaded && latest.consumptions.size >= latest.totalConsumeCount) return
         limits.update { it.copy(consumptions = it.consumptions + CONSUME_PAGE_SIZE) }
     }
 
-    // ---------- 调整最近消耗的数量 ----------
+    /** 刷新「今日消耗」的归属日期；跨天后会触发一次快照重读。 */
+    fun refreshDate() {
+        val now = LocalDate.now()
+        if (today.value != now) today.value = now
+    }
+
+    // ---------- 调整消耗记录的数量 ----------
 
     fun openAdjust(logId: Long) {
         val record = snapshot.value.consumptions.firstOrNull { it.log.id == logId } ?: return
@@ -601,6 +650,49 @@ class ConsumeViewModel(
                 postMessage("调整失败：${error.message ?: "请重试"}")
             } finally {
                 runtime.update { it.copy(adjustSaving = false) }
+            }
+        }
+    }
+
+    // ---------- 删除消耗记录（v5.2） ----------
+
+    /** 打开删除确认弹窗；只接受当前列表中真实存在的记录。 */
+    fun openDelete(logId: Long) {
+        if (runtime.value.deleteSaving) return
+        val record = snapshot.value.consumptions.firstOrNull { it.log.id == logId } ?: return
+        draft.update { it.copy(deleteLogId = record.id) }
+    }
+
+    /** 保存中不允许关闭弹窗，避免写事务还在进行时目标被清空。 */
+    fun closeDelete() {
+        if (runtime.value.deleteSaving) return
+        draft.update { if (it.deleteLogId == null) it else it.copy(deleteLogId = null) }
+    }
+
+    /**
+     * 确认删除：仓库在同一事务里删流水、按需恢复库存并追加库存事件；成功后关闭弹窗、
+     * 触发重读（今日消耗 / 列表 / 数据统计都会随 revision 刷新）并提示结果。
+     */
+    fun confirmDelete() {
+        val logId = draft.value.deleteLogId ?: return
+        val record = snapshot.value.consumptions.firstOrNull { it.log.id == logId } ?: return
+        if (runtime.value.deleteSaving) return
+        runtime.update { it.copy(deleteSaving = true) }
+        viewModelScope.launch {
+            try {
+                val result = inventoryRepository.deleteConsume(
+                    logId = logId,
+                    expectedVersion = record.item?.version
+                )
+                draft.update { if (it.deleteLogId == logId) it.copy(deleteLogId = null) else it }
+                notifyChanged()
+                postMessage(consumeDeletionMessage(result))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                postMessage("删除失败：${error.message ?: "请重试"}")
+            } finally {
+                runtime.update { it.copy(deleteSaving = false) }
             }
         }
     }
@@ -700,8 +792,8 @@ class ConsumeViewModel(
         else current.pickedRoll?.takeIf { it.item.id == id }
     }
 
-    private suspend fun loadSnapshotOrFallback(key: ConsumeQueryKey): ConsumeSnapshot = try {
-        loadSnapshot(key)
+    private suspend fun loadSnapshotOrFallback(key: ConsumeQueryKey, day: LocalDate): ConsumeSnapshot = try {
+        loadSnapshot(key, day)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -709,7 +801,7 @@ class ConsumeViewModel(
         ConsumeSnapshot(key = key, loaded = true)
     }
 
-    private suspend fun loadSnapshot(key: ConsumeQueryKey): ConsumeSnapshot {
+    private suspend fun loadSnapshot(key: ConsumeQueryKey, day: LocalDate): ConsumeSnapshot {
         val filter = key.pick.toFilter()
         val availableRollCount = queries.consumableRollCount()
         val colorOptions = queries.colorOptions(filter).map { it.toUiOption() }
@@ -725,6 +817,8 @@ class ConsumeViewModel(
         val selected = key.addRollId?.let { id -> queries.findConsumableRoll(id)?.toConsumableRoll() }
         val totalConsumeCount = queries.consumeLogCount()
         val consumptions = queries.recentConsumptions(key.logLimit).map { it.toConsumptionRecord() }
+        // 今日消耗与数据页的消耗趋势共用 usage_daily 的当天聚合行（不是按列表里已加载的页求和）。
+        val todayUsage = stats.loadTodayUsage(day)
         val spoolTypes = queries.spoolTypes()
         val availableSpoolTotal = queries.availableSpoolCount()
         val availableSpools = if (availableSpoolTotal > 0) queries.availableSpools(key.spoolLimit) else emptyList()
@@ -740,6 +834,8 @@ class ConsumeViewModel(
             selectedRoll = selected,
             consumptions = consumptions,
             totalConsumeCount = totalConsumeCount,
+            todayGrams = todayUsage.grams,
+            todayCostCents = todayUsage.costCents,
             spoolTypes = spoolTypes,
             availableSpools = availableSpools,
             availableSpoolTotal = availableSpoolTotal
@@ -766,7 +862,8 @@ class ConsumeViewModel(
             initializer {
                 ConsumeViewModel(
                     inventoryRepository = container.inventoryRepository,
-                    queries = container.consumeQueryRepository
+                    queries = container.consumeQueryRepository,
+                    stats = container.statsRepository
                 )
             }
         }
@@ -840,14 +937,33 @@ internal fun buildConsumeUiState(
         key?.addRollId == draft.addRollId -> snapshot.selectedRoll
         else -> draft.pickedRoll?.takeIf { it.item.id == draft.addRollId }
     }
+    val deleteRecord = draft.deleteLogId?.let { id -> snapshot.consumptions.firstOrNull { it.log.id == id } }
+    val delete = deleteRecord?.let { record ->
+        val item = record.item
+        DeleteConsumeUiState(
+            logId = record.id,
+            itemId = record.log.itemId,
+            brandName = record.brandName,
+            typeName = record.typeName,
+            colorName = record.colorName,
+            hexes = record.hexes,
+            shortNumber = record.shortNumber,
+            spoolNumber = record.spoolNumber,
+            occurredAt = record.occurredAt,
+            grams = record.grams,
+            currentRemaining = item?.remainingGrams ?: 0,
+            unitWeightGrams = item?.unitWeightGrams ?: 0,
+            restoresStock = record.editable,
+            stockSkipReason = if (record.editable) null else record.uneditableReason ?: "耗材已不可恢复库存",
+            saving = runtime.deleteSaving
+        )
+    }
     val candidates = if (onPickStep && pickDataReady) snapshot.candidates else emptyList()
     val candidateTotal = if (onPickStep && pickDataReady) snapshot.candidateTotal else 0
     return ConsumeUiState(
-        recent = snapshot.consumptions.take(RECENT_CONSUME_LIMIT),
-        allConsumptions = snapshot.consumptions,
+        consumptions = snapshot.consumptions,
         totalConsumeCount = snapshot.totalConsumeCount,
         addSheetOpen = draft.addSheetOpen,
-        allSheetOpen = draft.allSheetOpen,
         pick = pick,
         // 选项在切换筛选后、快照返回前短暂保留上一帧以避免面板闪空；候选则严格按当前条件对齐。
         colorOptions = if (onPickStep && snapshot.loaded) snapshot.colorOptions else emptyList(),
@@ -862,16 +978,27 @@ internal fun buildConsumeUiState(
         addInput = draft.addInput,
         addSaving = runtime.addSaving,
         adjust = adjust,
+        delete = delete,
         spoolTypes = snapshot.spoolTypes,
         availableSpools = snapshot.availableSpools,
         availableSpoolTotal = snapshot.availableSpoolTotal,
         loadingMoreSpools = snapshot.loaded && key != null && key.spoolLimit < limits.spools,
         loadingMoreConsumptions = snapshot.loaded && key != null && key.logLimit < limits.consumptions,
         availableRollCount = snapshot.availableRollCount,
+        todayGrams = snapshot.todayGrams,
+        todayCostCents = snapshot.todayCostCents,
         dataLoaded = snapshot.loaded,
         result = runtime.result,
         message = runtime.message
     )
+}
+
+/** 删除成功后的 Snackbar 文案：区分真正恢复了库存、满卷无变化与仅删记录三种情况。 */
+internal fun consumeDeletionMessage(deletion: ConsumeDeletion): String = when {
+    deletion.stockRestored && deletion.restoredGrams > 0 ->
+        "已删除消耗记录 · 恢复 ${deletion.restoredGrams} g，剩余 ${deletion.newRemaining} g"
+    deletion.stockRestored -> "已删除消耗记录 · 该卷已是满卷，库存未变化"
+    else -> "已删除消耗记录 · 未改动库存"
 }
 
 private fun QuickPick.toFilter(): ConsumeFilter = ConsumeFilter(color = color, brand = brand, typeName = typeName)

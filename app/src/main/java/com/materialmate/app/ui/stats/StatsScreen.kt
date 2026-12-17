@@ -197,6 +197,7 @@ fun StatsScreen(
                     palette = palette,
                     listState = homeListState,
                     onRangeChange = viewModel::onTrendRangeChange,
+                    onMetricChange = viewModel::onTrendMetricChange,
                     onSelectBucket = viewModel::openBucketDetail,
                     onColorClick = viewModel::openColorDetail,
                     onOpenPurchases = { spec -> viewModel.openPriceDetail(spec.key) }
@@ -243,6 +244,7 @@ private fun StatsHome(
     palette: List<Color>,
     listState: LazyListState,
     onRangeChange: (StatsRange) -> Unit,
+    onMetricChange: (TrendMetric) -> Unit,
     onSelectBucket: (Int) -> Unit,
     onColorClick: (String) -> Unit,
     onOpenPurchases: (SpecPrice) -> Unit
@@ -253,15 +255,16 @@ private fun StatsHome(
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { TodayCard(state.todayGrams, state.todayCostCents) }
         item { ColorStockCard(stocks = trend.colorStocks, onColorClick = onColorClick) }
         item {
-            ConsumptionTrendCard(
+            ConsumptionOverviewCard(
                 range = state.trendRange,
+                metric = state.trendMetric,
                 trend = trend,
                 palette = palette,
                 selectedIndex = state.selectedBucketIndex,
                 onRangeChange = onRangeChange,
+                onMetricChange = onMetricChange,
                 onSelectBucket = onSelectBucket
             )
         }
@@ -272,48 +275,6 @@ private fun StatsHome(
                 palette = palette,
                 onOpenPurchases = onOpenPurchases
             )
-        }
-    }
-}
-
-/* ────────────────────────── 今日消耗 ────────────────────────── */
-
-@Composable
-private fun TodayCard(grams: Long, costCents: Long) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                text = "今日消耗",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "$grams g",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "折合",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = Formatters.centsToYuanWithSymbol(costCents),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
         }
     }
 }
@@ -477,127 +438,6 @@ private fun ColorStockColumn(
             maxLines = 1
         )
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ConsumptionTrendCard(
-    range: StatsRange,
-    trend: DataStats,
-    palette: List<Color>,
-    selectedIndex: Int?,
-    onRangeChange: (StatsRange) -> Unit,
-    onSelectBucket: (Int) -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "消耗趋势",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                AnimatedContent(
-                    targetState = trend,
-                    transitionSpec = { trendTotalTransition() },
-                    contentKey = { it.range },
-                    modifier = Modifier.clipToBounds(),
-                    contentAlignment = Alignment.CenterEnd,
-                    label = "trendTotal"
-                ) { animatedTrend ->
-                    Text(
-                        text = Formatters.gramsToKgWithUnit(animatedTrend.totalUsageGrams),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatsRange.consumptionTrendRanges.forEach { option ->
-                    FilterChip(
-                        selected = option == range,
-                        onClick = { onRangeChange(option) },
-                        label = { Text(option.label, maxLines = 1) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-
-            AnimatedContent(
-                targetState = trend,
-                transitionSpec = { trendChartTransition() },
-                contentKey = { it.range },
-                modifier = Modifier.fillMaxWidth().clipToBounds(),
-                label = "trendChart"
-            ) { animatedTrend ->
-                val useKg = animatedTrend.totalUsageGrams >= 1000
-                val values = animatedTrend.buckets.map {
-                    if (useKg) it.usageGrams / 1000.0 else it.usageGrams.toDouble()
-                }
-                val average = values.average()
-                StackedBarChart(
-                    labels = animatedTrend.buckets.map { it.label },
-                    series = listOf(
-                        ChartSeries(
-                            name = "消耗",
-                            color = palette.first(),
-                            values = values
-                        )
-                    ),
-                    axisText = { value -> if (useKg) kgAxis(value) else "${value.roundToInt()} g" },
-                    totalText = { value -> if (useKg) barKgText(value) else "${value.roundToInt()} g" },
-                    height = 164.dp,
-                    emptyText = "暂无消耗",
-                    average = average.takeIf { it > 0 && values.size >= 2 },
-                    averageLabel = "平均",
-                    selectedIndex = selectedIndex,
-                    onSelect = onSelectBucket
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (trend.bucketDaily) "点按柱条查看当日消耗明细" else "点按柱条查看当月消耗明细",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-/**
- * 总消耗数字的无缝衔接动画：等行高纵向滚轮，新旧数字上下首尾相接。
- * 范围变大时新数字自下而上滚入、旧数字向上滚出；变小时方向相反。
- */
-private fun AnimatedContentTransitionScope<DataStats>.trendTotalTransition(): ContentTransform {
-    val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
-    val roll = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    return slideInVertically(animationSpec = roll) { height -> direction * height } togetherWith
-        slideOutVertically(animationSpec = roll) { height -> -direction * height }
-}
-
-/**
- * 柱状图的无缝衔接动画：新旧图表等宽，首尾相接整幅等速横移，不做淡入淡出。
- * 范围变大时新图表从右侧滑入、旧图表向左滑出；变小时方向相反。
- * 两个内容使用相同 300ms + FastOutSlowInEasing 同步位移，中间不出现空白或重影。
- */
-private fun AnimatedContentTransitionScope<DataStats>.trendChartTransition(): ContentTransform {
-    val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    return slideInHorizontally(animationSpec = slide) { width -> direction * width } togetherWith
-        slideOutHorizontally(animationSpec = slide) { width -> -direction * width }
 }
 
 /* ────────────────────────── 价格走势 ────────────────────────── */
@@ -1593,16 +1433,16 @@ private val FALLBACK_USAGE_DOT = listOf("#8B93A3")
 
 /* ────────────────────────── 格式化 ────────────────────────── */
 
-private fun money(cents: Long): String = Formatters.centsToYuanWithSymbol(cents)
+internal fun money(cents: Long): String = Formatters.centsToYuanWithSymbol(cents)
 
-private fun kgAxis(value: Double): String =
+internal fun kgAxis(value: Double): String =
     if (value >= 10.0) {
         "${value.roundToInt()} kg"
     } else {
         "${(Math.round(value * 10) / 10.0)} kg"
     }
 
-private fun barKgText(value: Double): String {
+internal fun barKgText(value: Double): String {
     val grams = (value * 1000).roundToInt()
     return if (grams < 1000) {
         "$grams g"
@@ -1611,7 +1451,7 @@ private fun barKgText(value: Double): String {
     }
 }
 
-private fun moneyAxis(cents: Double): String {
+internal fun moneyAxis(cents: Double): String {
     val value = cents.roundToLong()
     return if (value % 100 == 0L) "¥${value / 100}" else money(value)
 }

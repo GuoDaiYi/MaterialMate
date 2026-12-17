@@ -9,7 +9,9 @@ import com.materialmate.app.domain.ColorStock
 import com.materialmate.app.domain.ColorStockDetail
 import com.materialmate.app.domain.ColorStockRoll
 import com.materialmate.app.domain.ColorStockSpec
+import com.materialmate.app.domain.ColorUsage
 import com.materialmate.app.domain.ConsumptionKind
+import com.materialmate.app.domain.ConsumptionOverview
 import com.materialmate.app.domain.DataBucket
 import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.Formatters
@@ -20,6 +22,8 @@ import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsEngine
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.UsageDetail
+import com.materialmate.app.domain.buildColorRunways
+import com.materialmate.app.domain.usageComparison
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.time.YearMonth
@@ -36,6 +40,18 @@ data class StatsHome(
 )
 
 /**
+ * One local day's real consumption aggregate (`usage_daily`): grams used and
+ * the cost converted with each ledger row's own unit price.
+ *
+ * Shared by the data page's trend window and the consume page's top
+ * 「今日消耗」card, so both surfaces always show the same number.
+ */
+data class TodayUsage(
+    val grams: Long,
+    val costCents: Long
+)
+
+/**
  * SQL-first read side for the data page (v5).
  *
  * Fresh installs have no pre-ledger history to estimate, so every displayed
@@ -46,6 +62,15 @@ data class StatsHome(
 class StatsRepository(private val dao: StatsDao) {
 
     fun observeRevision(): Flow<Long> = dao.observeRevision()
+
+    /** Loads only today's aggregate row; never materialises individual logs. */
+    suspend fun loadTodayUsage(today: LocalDate): TodayUsage {
+        val rows = dao.dailyUsage(today.toString(), today.toString())
+        return TodayUsage(
+            grams = rows.sumOf { it.grams },
+            costCents = rows.sumOf { it.costCents }
+        )
+    }
 
     suspend fun loadHome(range: StatsRange, today: LocalDate): StatsHome {
         val window = resolveWindow(range, today)
@@ -81,6 +106,14 @@ class StatsRepository(private val dao: StatsDao) {
 
         val prices = loadPrices(today)
         val colorStocks = buildColorStocks()
+        val overview = buildOverview(
+            range = range,
+            window = window,
+            today = today,
+            totalGrams = totalGrams,
+            totalCostCents = totalCost,
+            colorStocks = colorStocks
+        )
         val stats = DataStats(
             range = range,
             buckets = buckets,
@@ -89,16 +122,83 @@ class StatsRepository(private val dao: StatsDao) {
             totalUsageCostCents = totalCost,
             colorStocks = colorStocks,
             priceSpecs = prices,
-            hasData = true
+            hasData = true,
+            overview = overview
         )
         // The last bucket of a monthly window is month-to-date, not "today".
         // Always ask for today's own day row.
-        val todayRows = dao.dailyUsage(today.toString(), today.toString())
+        val todayUsage = loadTodayUsage(today)
         return StatsHome(
             trend = stats,
-            todayGrams = todayRows.sumOf { it.grams },
-            todayCostCents = todayRows.sumOf { it.costCents }
+            todayGrams = todayUsage.grams,
+            todayCostCents = todayUsage.costCents
         )
+    }
+
+    /**
+     * v5.2 方案 B「消耗总览」的派生指标，全部来自有界聚合查询：
+     * 上期总量取上一等长窗口的 `usage_daily` 合计；颜色用量按窗口内的 `consumption_log`
+     * 分组（最多十几行）；「最先见底」固定按最近 30 天速度，用当前颜色库存与近 30 天的
+     * 按色用量估算。不读取逐笔流水，也不把全库库存 / 流水载入内存。
+     */
+    private suspend fun buildOverview(
+        range: StatsRange,
+        window: StatsWindow,
+        today: LocalDate,
+        totalGrams: Long,
+        totalCostCents: Long,
+        colorStocks: List<ColorStock>
+    ): ConsumptionOverview {
+        val start = window.buckets.first().start
+        val end = window.buckets.last().end
+        val windowDays = (ChronoUnit.DAYS.between(start, end) + 1).coerceAtLeast(1)
+
+        val previousGrams = previousWindow(range, start)?.let { (previousStart, previousEnd) ->
+            dao.dailyUsage(previousStart.toString(), previousEnd.toString()).sumOf { it.grams }
+        }
+        val comparison = usageComparison(totalGrams, previousGrams)
+
+        val usageRows = dao.colorUsageRows(start.toString(), end.toString())
+        val labels = dao.colorLabelHexes().associate { it.name to it.hex }
+        val percents = allocatePercents(usageRows.map { it.grams })
+        val colorUsages = usageRows.mapIndexed { index, row ->
+            ColorUsage(
+                name = row.colorName.trim().ifBlank { "未标注颜色" },
+                grams = row.grams,
+                sharePercent = percents[index],
+                hexes = resolveColorHexes(row.colorName, labels)
+            )
+        }
+
+        // 「最先见底」固定按最近 30 天速度估算，不随顶部窗口切换（短窗口波动太大）。
+        val last30Start = today.minusDays(29)
+        val usage30 = dao.colorUsageRows(last30Start.toString(), today.toString())
+            .map { it.colorName to it.grams }
+        val runways = buildColorRunways(colorStocks, usage30, today)
+
+        return ConsumptionOverview(
+            averageDailyGrams = totalGrams / windowDays,
+            averageDailyCostCents = totalCostCents / windowDays,
+            comparison = comparison,
+            colorUsages = colorUsages,
+            runways = runways
+        )
+    }
+
+    /**
+     * 当前窗口紧邻的上一等长窗口（闭区间）：
+     * 按天窗口向前平移同样天数；按月窗口向前平移同样月份数、结束于当前首日前一天。
+     * 自动范围 / 无法确定跨度的范围不参与对比（返回 null）。
+     */
+    private fun previousWindow(range: StatsRange, currentStart: LocalDate): Pair<LocalDate, LocalDate>? {
+        val days = range.days
+        if (days != null) {
+            val previousEnd = currentStart.minusDays(1)
+            return previousEnd.minusDays(days - 1) to previousEnd
+        }
+        val months = range.months ?: return null
+        val previousStart = YearMonth.from(currentStart).minusMonths(months.toLong()).atDay(1)
+        return previousStart to currentStart.minusDays(1)
     }
 
     /**
@@ -366,4 +466,28 @@ class StatsRepository(private val dao: StatsDao) {
             .forEach { percents[it] += 1 }
         return percents
     }
+}
+
+private val HEX_COLOR_NAME = Regex("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+
+/**
+ * 把消耗流水里的颜色快照名称解析成真实线材色 HEX 列表（v5.2 方案 B「用在哪」/「最先见底」）。
+ *
+ * - 单色字典名（如「黑」）→ 对应 HEX；
+ * - 多色（如「红/金」）→ 按 `/` 拆分后逐个解析，顺序与名称一致；
+ * - 自定义色的名称本身就是 HEX（如 `#8E24AA` 或 `#8E24AA/#D4AF37`）→ 直接使用；
+ * - 任何一段无法解析（例如历史被改名 / 删除的字典色）→ 返回空列表，界面用中性色兜底，
+ *   不拿半个颜色冒充多色。
+ *
+ * @param labels 颜色字典的 名称 → HEX 映射；大小写与首尾空白在函数内归一化。
+ */
+internal fun resolveColorHexes(colorName: String, labels: Map<String, String>): List<String> {
+    val parts = colorName.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return emptyList()
+    val normalized = labels.entries.associate { it.key.trim().lowercase() to it.value.trim() }
+    val resolved = parts.map { part ->
+        if (HEX_COLOR_NAME.matches(part)) part.uppercase() else normalized[part.lowercase()]
+    }
+    if (resolved.any { it.isNullOrBlank() }) return emptyList()
+    return resolved.filterNotNull().map { it.trim().uppercase() }
 }

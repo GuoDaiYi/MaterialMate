@@ -2,6 +2,8 @@ package com.materialmate.app.data.repository
 
 import com.materialmate.app.data.local.dao.BucketUsageRow
 import com.materialmate.app.data.local.dao.ColorAggregateRow
+import com.materialmate.app.data.local.dao.ColorLabelHexRow
+import com.materialmate.app.data.local.dao.ColorUsageRow
 import com.materialmate.app.data.local.dao.DailyUsageRow
 import com.materialmate.app.data.local.dao.StatsDao
 import com.materialmate.app.data.local.entity.InventoryItemEntity
@@ -31,6 +33,8 @@ class StatsRepositoryTest {
         var colorItems: List<InventoryItemEntity> = emptyList()
         var bucketRows: List<BucketUsageRow> = emptyList()
         var earliest: String? = null
+        var colorUsage: List<DayColorUsage> = emptyList()
+        var labelHexes: List<ColorLabelHexRow> = emptyList()
 
         override fun observeRevision(): Flow<Long> = flowOf(1L)
         override suspend fun currentRevision(): Long = 1L
@@ -46,7 +50,15 @@ class StatsRepositoryTest {
         }
         override suspend fun bucketUsageRows(startDate: String, endDate: String) = bucketRows
         override suspend fun earliestActivityDate() = earliest
+        override suspend fun colorUsageRows(startDate: String, endDate: String): List<ColorUsageRow> =
+            colorUsage.filter { it.date in startDate..endDate }
+                .groupBy { it.colorName }
+                .map { (name, rows) -> ColorUsageRow(name, rows.sumOf { it.grams }) }
+                .sortedWith(compareByDescending<ColorUsageRow> { it.grams }.thenBy { it.colorName })
+        override suspend fun colorLabelHexes(): List<ColorLabelHexRow> = labelHexes
     }
+
+    private data class DayColorUsage(val date: String, val colorName: String, val grams: Long)
 
     private fun item(
         id: String,
@@ -221,5 +233,89 @@ class StatsRepositoryTest {
         assertEquals(7000L, pla.latestCentsPerKg)
         assertEquals(6000L, pla.firstCentsPerKg)
         assertEquals(6333L, pla.averageCentsPerKg)
+    }
+
+    @Test
+    fun overviewComparesPreviousWindowAggregatesColorUsageAndBuildsRunways() = runBlocking {
+        val dao = FakeDao().apply {
+            daily = listOf(
+                DailyUsageRow("2026-12-10", 100, 650),
+                DailyUsageRow("2026-12-16", 50, 320),
+                DailyUsageRow("2026-12-03", 40, 260),
+                DailyUsageRow("2026-12-09", 70, 410)
+            )
+            colors = listOf(
+                ColorAggregateRow("红", "#E53935", componentCount = 1, rolls = 1, grams = 400),
+                ColorAggregateRow("白", "#FFFFFF", componentCount = 1, rolls = 1, grams = 1000),
+                ColorAggregateRow("蓝", "#2F6FED", componentCount = 1, rolls = 1, grams = 50)
+            )
+            colorUsage = listOf(
+                DayColorUsage("2026-12-10", "红", 90),
+                DayColorUsage("2026-12-16", "白", 60),
+                DayColorUsage("2026-12-08", "红", 500),
+                DayColorUsage("2026-11-01", "黑", 999)
+            )
+            labelHexes = listOf(ColorLabelHexRow("红", "#e53935"), ColorLabelHexRow("白", "#FFFFFF"))
+        }
+        val home = StatsRepository(dao).loadHome(StatsRange.LAST_7_DAYS, today)
+        assertEquals(150L, home.trend.totalUsageGrams)
+        val overview = home.trend.overview
+
+        // 上一等长窗口 12/03–12/09 合计 110 g：150 相对 110 → +36%（四舍五入）。
+        assertEquals(110L, overview.comparison?.previousGrams)
+        assertEquals(36, overview.comparison?.changePercent)
+        assertEquals(21L, overview.averageDailyGrams) // 150 / 7 天，向下取整
+        assertEquals(138L, overview.averageDailyCostCents) // 970 / 7 天，向下取整
+
+        // 「用在哪」只取当前窗口 12/10–12/16，不含上期与窗口外的颜色：红 90 + 白 60。
+        assertEquals(listOf("红", "白"), overview.colorUsages.map { it.name })
+        assertEquals(listOf(90L, 60L), overview.colorUsages.map { it.grams })
+        assertEquals(listOf(60, 40), overview.colorUsages.map { it.sharePercent })
+        assertEquals(listOf("#E53935"), overview.colorUsages.first().hexes)
+        assertEquals(listOf("#FFFFFF"), overview.colorUsages.last().hexes)
+        assertEquals(100, overview.colorUsages.sumOf { it.sharePercent })
+
+        // 「最先见底」固定按近 30 天（11/17–12/16）：红 590、白 60；11/01 的黑不计入，无用的蓝不出现。
+        assertEquals(listOf("红", "白"), overview.runways.map { it.name })
+        val red = overview.runways.first()
+        assertEquals(590L, red.usageGramsLast30Days)
+        assertEquals(400L, red.stockGrams)
+        assertEquals(20, red.daysLeft) // round(400 × 30 ÷ 590) = 20
+        assertEquals(today.plusDays(20), red.expectedEmptyDate)
+        assertEquals(500, overview.runways.last().daysLeft) // 1000 × 30 ÷ 60
+    }
+
+    @Test
+    fun monthlyOverviewComparesPreviousSameMonthSpanAndAveragesElapsedDays() = runBlocking {
+        val dao = FakeDao().apply {
+            daily = listOf(
+                DailyUsageRow("2026-06-30", 999, 999), // 在上一窗口之前，必须忽略
+                DailyUsageRow("2026-07-01", 1, 1),
+                DailyUsageRow("2026-09-30", 49, 49),
+                DailyUsageRow("2026-10-01", 100, 100),
+                DailyUsageRow("2026-12-16", 200, 200)
+            )
+        }
+        val home = StatsRepository(dao).loadHome(StatsRange.LAST_3_MONTHS, today)
+        assertEquals(300L, home.trend.totalUsageGrams)
+        val overview = home.trend.overview
+        assertEquals(50L, overview.comparison?.previousGrams)
+        assertEquals(500, overview.comparison?.changePercent) // (300 − 50) ÷ 50 = +500%
+        // 10/01–12/16 共 77 个自然日（不是 90 天）：300 g / 300 分按实际天数取整。
+        assertEquals(3L, overview.averageDailyGrams)
+        assertEquals(3L, overview.averageDailyCostCents)
+        assertTrue(overview.colorUsages.isEmpty())
+        assertTrue(overview.runways.isEmpty())
+    }
+
+    @Test
+    fun colorNameHexesResolveDictionaryNamesMultiColourAndCustomHex() {
+        val labels = mapOf("红" to "#e53935", " 金 " to " #d4af37 ")
+        assertEquals(listOf("#E53935"), resolveColorHexes("红", labels))
+        assertEquals(listOf("#E53935", "#D4AF37"), resolveColorHexes("红/金", labels))
+        assertEquals(listOf("#8E24AA", "#D4AF37"), resolveColorHexes("#8E24AA/#D4AF37", emptyMap()))
+        assertTrue(resolveColorHexes("未知色", labels).isEmpty())
+        assertTrue("多色里有一段无法解析时整组回退为空", resolveColorHexes("红/未知色", labels).isEmpty())
+        assertTrue(resolveColorHexes("   ", labels).isEmpty())
     }
 }

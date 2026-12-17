@@ -28,10 +28,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+/** 「消耗总览」柱状图的显示口径（v5.2 方案 B）：用量（克）或折合金额（分）。 */
+enum class TrendMetric(val label: String) {
+    USAGE("用量"),
+    COST("金额")
+}
+
 data class StatsUiState(
-    val trendRange: StatsRange = StatsRange.LAST_7_DAYS,
-    val todayGrams: Long = 0,
-    val todayCostCents: Long = 0,
+    val trendRange: StatsRange = StatsRange.LAST_30_DAYS,
+    val trendMetric: TrendMetric = TrendMetric.USAGE,
     val trend: DataStats? = null,
     val message: String? = null,
     /** Non-null means the last load failed; the screen can show a retry state. */
@@ -61,7 +66,8 @@ private data class StatsSelection(
     val colorDetail: ColorStockDetail? = null,
     val bucketIndex: Int? = null,
     val bucketDetail: BucketUsageDetail? = null,
-    val bucketSheetOpen: Boolean = false
+    val bucketSheetOpen: Boolean = false,
+    val metric: TrendMetric = TrendMetric.USAGE
 )
 
 private sealed interface StatsLoad {
@@ -73,7 +79,7 @@ class StatsViewModel(
     private val statsRepository: StatsRepository
 ) : ViewModel() {
 
-    private val trendRange = MutableStateFlow(StatsRange.LAST_7_DAYS)
+    private val trendRange = MutableStateFlow(StatsRange.LAST_30_DAYS)
     private val date = MutableStateFlow(LocalDate.now())
     private val reloadToken = MutableStateFlow(0)
     private val message = MutableStateFlow<String?>(null)
@@ -111,6 +117,7 @@ class StatsViewModel(
         when (load) {
             is StatsLoad.Failed -> StatsUiState(
                 trendRange = trendRange.value,
+                trendMetric = selected.metric,
                 message = currentMessage,
                 error = load.message
             )
@@ -122,8 +129,7 @@ class StatsViewModel(
                 }
                 StatsUiState(
                     trendRange = trendRange.value,
-                    todayGrams = snapshot.todayGrams,
-                    todayCostCents = snapshot.todayCostCents,
+                    trendMetric = selected.metric,
                     trend = trend,
                     message = currentMessage,
                     priceDetailKey = selected.priceDetailKey,
@@ -155,6 +161,12 @@ class StatsViewModel(
         selection.update {
             it.copy(bucketIndex = null, bucketDetail = null, bucketSheetOpen = false)
         }
+    }
+
+    /** 只切换柱状图的用量 / 金额口径；不重新加载统计，也不清除当前柱条选中。 */
+    fun onTrendMetricChange(value: TrendMetric) {
+        if (selection.value.metric == value) return
+        selection.update { it.copy(metric = value) }
     }
 
     // ---------- 数据页二级入口 ----------

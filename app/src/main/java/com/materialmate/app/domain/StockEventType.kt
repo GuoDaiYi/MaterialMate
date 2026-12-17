@@ -25,8 +25,12 @@ package com.materialmate.app.domain
  *   adjusted log id in `referenceLogId`), an upward consume-shaped write, or a
  *   `RESTORE` / delete that also moves grams. Its delta is always the real
  *   projection change, never a virtual stat-only amount.
- * - `UNDO_CONSUME`: an undone consume; `deltaGrams = +restored grams` and
- *   `referenceLogId` is the deleted `consumption_log.id`.
+ * - `UNDO_CONSUME`: an undone or deleted consume; `deltaGrams = +restored grams`
+ *   and `referenceLogId` is the deleted `consumption_log.id`. Written by both
+ *   `undoConsume` (the snackbar's 「撤回」) and `deleteConsume` (deleting any
+ *   consume row from the list); the latter's `detail` names the deleted
+ *   record's grams. Deleting a record whose roll is already deleted / discarded
+ *   / loose is record-only and appends no event.
  * - `DISCARD`: `updateStatus(..., DISCARDED)` / spool release to discarded.
  *   `inventory_item.remainingGrams` deliberately keeps its value when a roll
  *   is discarded (the row is still present), so this event has

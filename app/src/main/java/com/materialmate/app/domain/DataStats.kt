@@ -38,9 +38,13 @@ enum class StatsRange(
         get() = days ?: (months ?: 1) * 30L
 
     companion object {
-        /** 数据页消耗趋势可选的窗口：1 天 / 7 天 / 30 天 / 3 个月 / 6 个月 / 1 年。 */
+        /**
+         * 数据页「消耗总览」可选的窗口（v5.2 方案 B）：7 天 / 30 天 / 3 个月 / 6 个月 / 1 年。
+         *
+         * 「1 天」已移除：当天消耗由消耗页最顶部的今日消耗看板承担，趋势不再重复展示。
+         * [TODAY] 枚举保留仅为兼容旧统计引擎与既有测试，不在数据页界面上出现。
+         */
         val consumptionTrendRanges = listOf(
-            TODAY,
             LAST_7_DAYS,
             LAST_30_DAYS,
             LAST_3_MONTHS,
@@ -351,7 +355,9 @@ data class DataStats(
     val estimateSharePercent: Int = 0,
     val ledgerStartLabel: String? = null,
     val ledger: StatsLedger = StatsLedger(),
-    val hasData: Boolean = false
+    val hasData: Boolean = false,
+    /** v5.2 方案 B「消耗总览」的派生指标（日均、上期对比、颜色用量占比、最先见底）。 */
+    val overview: ConsumptionOverview = ConsumptionOverview()
 )
 
 /**
