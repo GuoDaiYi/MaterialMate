@@ -356,7 +356,7 @@ data class DataStats(
     val ledgerStartLabel: String? = null,
     val ledger: StatsLedger = StatsLedger(),
     val hasData: Boolean = false,
-    /** v5.2 方案 B「消耗总览」的派生指标（日均、上期对比、颜色用量占比、最先见底）。 */
+    /** v5.2 方案 B「消耗总览」的派生指标（日均、上期对比、颜色用量占比）。 */
     val overview: ConsumptionOverview = ConsumptionOverview()
 )
 

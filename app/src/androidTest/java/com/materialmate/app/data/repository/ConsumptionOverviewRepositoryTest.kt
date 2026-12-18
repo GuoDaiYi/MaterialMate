@@ -20,8 +20,9 @@ import java.time.ZoneId
 
 /**
  * v5.2 方案 B「消耗总览」真实 SQL / 触发器回归（生产 callback 的 in-memory Room）：
- * 验证 `colorUsageRows` 的分组与同口径过滤、上期对比、按色用量占比与「最先见底」估算，
+ * 验证 `colorUsageRows` 的分组与同口径过滤、上期对比与按色用量占比，
  * 以及这些聚合在真实 Room 生成代码上可执行。
+ * （「最先见底」估算已按用户 2026-12-18 的审核意见删除，相关断言同步移除。）
  */
 @RunWith(AndroidJUnit4::class)
 class ConsumptionOverviewRepositoryTest {
@@ -89,7 +90,7 @@ class ConsumptionOverviewRepositoryTest {
     }
 
     @Test
-    fun overviewReadsRealSqlAggregatesForComparisonColorSharesAndRunways() = runBlocking {
+    fun overviewReadsRealSqlAggregatesForComparisonAndColorShares() = runBlocking {
         val black = addRoll("黑", "BK", "#1E1E1E", priceCents = 2500)
         val white = addRoll("白", "WH", "#FFFFFF", priceCents = 3000)
 
@@ -97,7 +98,7 @@ class ConsumptionOverviewRepositoryTest {
         log(black, daysAgo = 2L, grams = 100)
         log(white, daysAgo = 1L, grams = 50)
         log(black, daysAgo = 8L, grams = 60)
-        // 40 天前的历史消耗：不在当前窗口、不在上一窗口、也不在近 30 天续航窗口内。
+        // 40 天前的历史消耗：不在当前窗口、也不在上一等长窗口内。
         log(black, daysAgo = 40L, grams = 500)
 
         val home = StatsRepository(database.statsDao()).loadHome(StatsRange.LAST_7_DAYS, today)
@@ -124,18 +125,5 @@ class ConsumptionOverviewRepositoryTest {
             assertEquals("字典色应解析成单色 HEX", 1, usage.hexes.size)
             assertTrue(usage.hexes.single().startsWith("#"))
         }
-
-        // 「最先见底」按近 27–30 天的速度（固定近 30 天，不随 7 天窗口收窄）：
-        // 黑 = 100 + 60 = 160 g；白 = 50 g；40 天前的 500 g 黑不计入。
-        assertEquals(listOf("黑", "白"), overview.runways.map { it.name })
-        val blackRunway = overview.runways.first()
-        assertEquals(160L, blackRunway.usageGramsLast30Days)
-        assertEquals(1000L, blackRunway.stockGrams)
-        assertEquals(188, blackRunway.daysLeft) // round(1000 × 30 ÷ 160) = round(187.5) = 188
-        assertEquals(today.plusDays(188), blackRunway.expectedEmptyDate)
-        val whiteRunway = overview.runways.last()
-        assertEquals(50L, whiteRunway.usageGramsLast30Days)
-        assertEquals(600, whiteRunway.daysLeft)
-        assertEquals(today.plusDays(600), whiteRunway.expectedEmptyDate)
     }
 }

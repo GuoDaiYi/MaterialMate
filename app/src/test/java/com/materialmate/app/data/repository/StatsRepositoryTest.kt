@@ -236,7 +236,7 @@ class StatsRepositoryTest {
     }
 
     @Test
-    fun overviewComparesPreviousWindowAggregatesColorUsageAndBuildsRunways() = runBlocking {
+    fun overviewComparesPreviousWindowAndAggregatesDailyAverageAndColorUsage() = runBlocking {
         val dao = FakeDao().apply {
             daily = listOf(
                 DailyUsageRow("2026-12-10", 100, 650),
@@ -244,14 +244,10 @@ class StatsRepositoryTest {
                 DailyUsageRow("2026-12-03", 40, 260),
                 DailyUsageRow("2026-12-09", 70, 410)
             )
-            colors = listOf(
-                ColorAggregateRow("红", "#E53935", componentCount = 1, rolls = 1, grams = 400),
-                ColorAggregateRow("白", "#FFFFFF", componentCount = 1, rolls = 1, grams = 1000),
-                ColorAggregateRow("蓝", "#2F6FED", componentCount = 1, rolls = 1, grams = 50)
-            )
             colorUsage = listOf(
                 DayColorUsage("2026-12-10", "红", 90),
                 DayColorUsage("2026-12-16", "白", 60),
+                // 以下两行分别落在上一窗口 / 更早：只验「用在哪」按当前窗口过滤，v5.2 后续已无续航估算。
                 DayColorUsage("2026-12-08", "红", 500),
                 DayColorUsage("2026-11-01", "黑", 999)
             )
@@ -274,15 +270,7 @@ class StatsRepositoryTest {
         assertEquals(listOf("#E53935"), overview.colorUsages.first().hexes)
         assertEquals(listOf("#FFFFFF"), overview.colorUsages.last().hexes)
         assertEquals(100, overview.colorUsages.sumOf { it.sharePercent })
-
-        // 「最先见底」固定按近 30 天（11/17–12/16）：红 590、白 60；11/01 的黑不计入，无用的蓝不出现。
-        assertEquals(listOf("红", "白"), overview.runways.map { it.name })
-        val red = overview.runways.first()
-        assertEquals(590L, red.usageGramsLast30Days)
-        assertEquals(400L, red.stockGrams)
-        assertEquals(20, red.daysLeft) // round(400 × 30 ÷ 590) = 20
-        assertEquals(today.plusDays(20), red.expectedEmptyDate)
-        assertEquals(500, overview.runways.last().daysLeft) // 1000 × 30 ÷ 60
+        assertEquals(home.trend.totalUsageGrams, overview.colorUsages.sumOf { it.grams })
     }
 
     @Test
@@ -305,7 +293,6 @@ class StatsRepositoryTest {
         assertEquals(3L, overview.averageDailyGrams)
         assertEquals(3L, overview.averageDailyCostCents)
         assertTrue(overview.colorUsages.isEmpty())
-        assertTrue(overview.runways.isEmpty())
     }
 
     @Test

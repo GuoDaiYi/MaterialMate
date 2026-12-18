@@ -384,7 +384,7 @@ fun MultiLineChart(
     }
 }
 
-private fun Modifier.chartSelection(
+internal fun Modifier.chartSelection(
     count: Int,
     axisWidth: Int,
     rightPadding: Dp,
@@ -539,7 +539,7 @@ private fun DrawScope.drawEmptyText(
 }
 
 /** 纵轴刻度：上下限与步长都取整到 1 / 2 / 5 这类「好看」的数值。 */
-private data class AxisScale(val min: Double, val max: Double, val step: Double) {
+internal data class AxisScale(val min: Double, val max: Double, val step: Double) {
     val span: Double get() = (max - min).coerceAtLeast(0.0001)
 
     fun ticks(): List<Double> {
@@ -548,7 +548,7 @@ private data class AxisScale(val min: Double, val max: Double, val step: Double)
     }
 }
 
-private fun niceScale(min: Double, max: Double, targetTicks: Int): AxisScale {
+internal fun niceScale(min: Double, max: Double, targetTicks: Int): AxisScale {
     val safeMin = if (min.isFinite()) min else 0.0
     val safeMax = if (max.isFinite() && max > safeMin) max else safeMin + 1.0
     val step = niceStep((safeMax - safeMin) / targetTicks.coerceAtLeast(1))

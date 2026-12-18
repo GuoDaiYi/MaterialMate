@@ -22,7 +22,6 @@ import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsEngine
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.UsageDetail
-import com.materialmate.app.domain.buildColorRunways
 import com.materialmate.app.domain.usageComparison
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
@@ -109,10 +108,8 @@ class StatsRepository(private val dao: StatsDao) {
         val overview = buildOverview(
             range = range,
             window = window,
-            today = today,
             totalGrams = totalGrams,
-            totalCostCents = totalCost,
-            colorStocks = colorStocks
+            totalCostCents = totalCost
         )
         val stats = DataStats(
             range = range,
@@ -138,16 +135,14 @@ class StatsRepository(private val dao: StatsDao) {
     /**
      * v5.2 方案 B「消耗总览」的派生指标，全部来自有界聚合查询：
      * 上期总量取上一等长窗口的 `usage_daily` 合计；颜色用量按窗口内的 `consumption_log`
-     * 分组（最多十几行）；「最先见底」固定按最近 30 天速度，用当前颜色库存与近 30 天的
-     * 按色用量估算。不读取逐笔流水，也不把全库库存 / 流水载入内存。
+     * 分组（最多十几行）。不读取逐笔流水，也不把全库库存 / 流水载入内存。
+     * （「最先见底」估算卡片已按用户 2026-12-18 的审核意见删除，颜色库存仍用于首卡颜色库存。）
      */
     private suspend fun buildOverview(
         range: StatsRange,
         window: StatsWindow,
-        today: LocalDate,
         totalGrams: Long,
-        totalCostCents: Long,
-        colorStocks: List<ColorStock>
+        totalCostCents: Long
     ): ConsumptionOverview {
         val start = window.buckets.first().start
         val end = window.buckets.last().end
@@ -170,18 +165,11 @@ class StatsRepository(private val dao: StatsDao) {
             )
         }
 
-        // 「最先见底」固定按最近 30 天速度估算，不随顶部窗口切换（短窗口波动太大）。
-        val last30Start = today.minusDays(29)
-        val usage30 = dao.colorUsageRows(last30Start.toString(), today.toString())
-            .map { it.colorName to it.grams }
-        val runways = buildColorRunways(colorStocks, usage30, today)
-
         return ConsumptionOverview(
             averageDailyGrams = totalGrams / windowDays,
             averageDailyCostCents = totalCostCents / windowDays,
             comparison = comparison,
-            colorUsages = colorUsages,
-            runways = runways
+            colorUsages = colorUsages
         )
     }
 
@@ -471,7 +459,7 @@ class StatsRepository(private val dao: StatsDao) {
 private val HEX_COLOR_NAME = Regex("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
 /**
- * 把消耗流水里的颜色快照名称解析成真实线材色 HEX 列表（v5.2 方案 B「用在哪」/「最先见底」）。
+ * 把消耗流水里的颜色快照名称解析成真实线材色 HEX 列表（v5.2 方案 B「用在哪」）。
  *
  * - 单色字典名（如「黑」）→ 对应 HEX；
  * - 多色（如「红/金」）→ 按 `/` 拆分后逐个解析，顺序与名称一致；

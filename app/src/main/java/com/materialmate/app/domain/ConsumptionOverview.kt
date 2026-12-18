@@ -1,6 +1,5 @@
 package com.materialmate.app.domain
 
-import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
@@ -33,19 +32,6 @@ data class ColorUsage(
     val hexes: List<String>
 )
 
-/**
- * 「最先见底」：按近 30 天该颜色的平均消耗速度，估算当前单色卷库存还能用多少天。
- * 只是按速度的线性估算，用于提醒先关注哪种颜色，不是到货承诺或补货指令。
- */
-data class ColorRunway(
-    val name: String,
-    val hex: String,
-    val stockGrams: Long,
-    val usageGramsLast30Days: Long,
-    val daysLeft: Int,
-    val expectedEmptyDate: LocalDate
-)
-
 /** 消耗总览（v5.2 方案 B）趋势图之外的派生指标。 */
 data class ConsumptionOverview(
     /** 当前窗口的日均用量（totalUsageGrams ÷ 窗口自然日数，整数克向下取整）。 */
@@ -54,9 +40,7 @@ data class ConsumptionOverview(
     val averageDailyCostCents: Long = 0,
     val comparison: UsageComparison? = null,
     /** 当前窗口按颜色用量，用量降序；sharePercent 用最大余数法合计恒为 100。 */
-    val colorUsages: List<ColorUsage> = emptyList(),
-    /** 近 30 天速度估算的「最先见底」颜色，最多 3 个，按剩余天数升序。 */
-    val runways: List<ColorRunway> = emptyList()
+    val colorUsages: List<ColorUsage> = emptyList()
 )
 
 /**
@@ -73,40 +57,6 @@ fun usageComparison(currentGrams: Long, previousGrams: Long?): UsageComparison? 
         null
     }
     return UsageComparison(previousGrams = previousGrams, changePercent = percent)
-}
-
-/**
- * 「最先见底」估算（纯函数，便于单测）：
- * - 只考虑当前有库存（[stocks] 已按颜色库存口径过滤单色 / 非废弃 / 余量 > 0）的颜色；
- * - 近 30 天没有消耗的颜色无法给出日均速度，直接跳过；
- * - 天数 = round(当前余量 × 30 ÷ 近 30 天用量)，至少 1 天；日期 = 今天 + 天数；
- * - 按剩余天数升序（同天数取余量更大的更靠前，再按名称稳定排序），最多 [limit] 个。
- */
-fun buildColorRunways(
-    stocks: List<ColorStock>,
-    usageRows: List<Pair<String, Long>>,
-    today: LocalDate,
-    limit: Int = 3
-): List<ColorRunway> {
-    if (limit <= 0) return emptyList()
-    val usageByName = usageRows.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
-    return stocks.mapNotNull { stock ->
-        val used = usageByName[stock.name] ?: 0L
-        if (used <= 0L || stock.remainingGrams <= 0L) return@mapNotNull null
-        val days = (stock.remainingGrams.toDouble() * 30.0 / used).roundToInt().coerceAtLeast(1)
-        ColorRunway(
-            name = stock.name,
-            hex = stock.hex,
-            stockGrams = stock.remainingGrams,
-            usageGramsLast30Days = used,
-            daysLeft = days,
-            expectedEmptyDate = today.plusDays(days.toLong())
-        )
-    }.sortedWith(
-        compareBy<ColorRunway> { it.daysLeft }
-            .thenByDescending { it.stockGrams }
-            .thenBy { it.name }
-    ).take(limit)
 }
 
 /**

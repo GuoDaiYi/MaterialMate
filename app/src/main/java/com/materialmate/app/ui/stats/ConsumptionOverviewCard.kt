@@ -5,9 +5,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -57,18 +54,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.materialmate.app.domain.ColorRunway
 import com.materialmate.app.domain.ColorUsage
 import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.UsageComparison
 import com.materialmate.app.domain.colorUsageLegend
-import com.materialmate.app.ui.components.ChartSeries
 import com.materialmate.app.ui.components.ColorDots
-import com.materialmate.app.ui.components.StackedBarChart
 import com.materialmate.app.ui.components.filamentDisplayColor
-import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -77,7 +70,7 @@ import kotlin.math.roundToInt
 private val OVERVIEW_FALLBACK_DOT = listOf("#8B93A3")
 
 /**
- * 图例 / 「最先见底」小圆点与堆叠条使用同一套线材色明暗修正（白色在浅色主题下压暗、
+ * 「用在哪」图例小圆点与堆叠条使用同一套线材色明暗修正（白色在浅色主题下压暗、
  * 黑色在深色主题下提亮），避免深色主题里黑点几乎看不见、浅色主题里白点只剩描边。
  * 仅影响展示，不写回库存颜色。
  */
@@ -100,8 +93,9 @@ private fun overviewDotHexes(hexes: List<String>): List<String> {
  * v5.2 方案 B「消耗总览」：数据页的消耗趋势卡重构
  *
  * 自上而下：标题 → 5 个时间胶囊（默认 30 天，去掉与消耗页今日看板重复的 1 天）→
- * 主数字（折合金额、日均、较前 N 天变化）→ 图表（用量 / 金额切换）→ 点柱提示 →
- * 「用在哪」（颜色占比堆叠条 + 图例）→「最先见底」（按近 30 天速度估算的 3 个颜色）。
+ * 主数字（折合金额、日均、较前 N 天变化）→ 图表（用量 / 金额切换；窗口切换由
+ * ConsumptionTrendChart 在同一画布上做柱条级 morph）→ 点柱提示 →
+ * 「用在哪」（颜色占比堆叠条 + 图例）。「最先见底」卡片已按用户 2026-12-18 的审核意见删除。
  * 全部数据来自 StatsRepository.loadHome 的有界聚合（DataStats.overview），不读原始流水。
  * ══════════════════════════════════════════════════════════════════════════ */
 
@@ -133,7 +127,7 @@ internal fun ConsumptionOverviewCard(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "用量 · 花费 · 去向 · 续航",
+                    text = "用量 · 花费 · 去向",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -167,21 +161,15 @@ internal fun ConsumptionOverviewCard(
                 TrendMetricToggle(metric = metric, onMetricChange = onMetricChange)
             }
 
-            AnimatedContent(
-                targetState = trend,
-                transitionSpec = { trendOverviewChartTransition() },
-                contentKey = { it.range },
-                modifier = Modifier.fillMaxWidth().clipToBounds(),
-                label = "trendChart"
-            ) { animatedTrend ->
-                TrendChart(
-                    trend = animatedTrend,
-                    metric = metric,
-                    palette = palette,
-                    selectedIndex = selectedIndex,
-                    onSelectBucket = onSelectBucket
-                )
-            }
+            // 窗口 / 口径切换：同一块 Canvas 内逐根柱条 morph（不再整图横移）。
+            ConsumptionTrendChart(
+                trend = trend,
+                metric = metric,
+                palette = palette,
+                selectedIndex = selectedIndex,
+                onSelectBucket = onSelectBucket,
+                modifier = Modifier.fillMaxWidth()
+            )
             Text(
                 text = if (trend.bucketDaily) "点按柱条查看当日消耗明细" else "点按柱条查看当月消耗明细",
                 style = MaterialTheme.typography.labelSmall,
@@ -192,8 +180,6 @@ internal fun ConsumptionOverviewCard(
 
             TrendDivider()
             ColorUsageSection(usages = overview.colorUsages, rangeLabel = trend.range.label)
-            TrendDivider()
-            RunwaySection(runways = overview.runways)
         }
     }
 }
@@ -421,58 +407,6 @@ private fun TrendMetricToggle(
     }
 }
 
-/**
- * 柱状图本体：保留 v4.2 的无缝横移动画与点柱看明细；仅把取值口径扩展为用量 / 金额。
- * - 用量：总用量 ≥ 1000 g 时换算 kg（与原实现一致）；否则直接以 g 显示；
- * - 金额：以「分」为取值单位绘制，轴与柱顶用人民币格式（四舍五入到分 / 元）。
- */
-@Composable
-private fun TrendChart(
-    trend: DataStats,
-    metric: TrendMetric,
-    palette: List<Color>,
-    selectedIndex: Int?,
-    onSelectBucket: (Int) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val useKg = metric == TrendMetric.USAGE && trend.totalUsageGrams >= 1000
-    val values = when (metric) {
-        TrendMetric.USAGE -> trend.buckets.map { bucket ->
-            if (useKg) bucket.usageGrams / 1000.0 else bucket.usageGrams.toDouble()
-        }
-        TrendMetric.COST -> trend.buckets.map { bucket -> bucket.usageCostCents.toDouble() }
-    }
-    val average = if (values.isEmpty()) 0.0 else values.average()
-    StackedBarChart(
-        labels = trend.buckets.map { it.label },
-        series = listOf(
-            ChartSeries(
-                name = if (metric == TrendMetric.USAGE) "消耗" else "折合金额",
-                color = palette.first(),
-                values = values
-            )
-        ),
-        axisText = { value ->
-            when (metric) {
-                TrendMetric.USAGE -> if (useKg) kgAxis(value) else "${value.roundToInt()} g"
-                TrendMetric.COST -> moneyAxis(value)
-            }
-        },
-        totalText = { value ->
-            when (metric) {
-                TrendMetric.USAGE -> if (useKg) barKgText(value) else "${value.roundToInt()} g"
-                TrendMetric.COST -> costTotalText(value)
-            }
-        },
-        height = 164.dp,
-        emptyText = "暂无消耗",
-        average = average.takeIf { it > 0 && values.size >= 2 },
-        averageLabel = "平均",
-        selectedIndex = selectedIndex,
-        onSelect = onSelectBucket
-    )
-}
-
 /** 160×? 的细线分隔：只用 outlineVariant 的 55% 不透明度，和卡片描边同族但更轻。 */
 @Composable
 private fun TrendDivider() {
@@ -598,107 +532,6 @@ private fun ColorUsageLegendItem(usage: ColorUsage, modifier: Modifier = Modifie
     }
 }
 
-/* ────────────────────────── 最先见底：按近 30 天速度估算 ────────────────────────── */
-
-@Composable
-private fun RunwaySection(runways: List<ColorRunway>) {
-    val scheme = MaterialTheme.colorScheme
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "最先见底",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "按近 30 天速度估算",
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        if (runways.isEmpty()) {
-            Text(
-                text = "近 30 天暂无可估算续航的颜色",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-            )
-            return@Column
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            runways.forEach { runway ->
-                RunwayCard(runway = runway, modifier = Modifier.weight(1f).fillMaxHeight())
-            }
-            repeat(3 - runways.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-}
-
-/**
- * 「最先见底」单色小卡：约 X 天 + 当前余量 / 预计见底日期。
- * 不写死「· PLA」之类的规格（同一颜色可能同时有 PLA、PETG 多规格），避免给出错误的品类归属。
- */
-@Composable
-private fun RunwayCard(runway: ColorRunway, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
-    val emptyLabel = shortOverviewDate(runway.expectedEmptyDate)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.65f), shape)
-            .semantics(mergeDescendants = true) {
-                contentDescription =
-                    "${runway.name}色，约 ${runway.daysLeft} 天后见底，剩余 ${Formatters.gramsToKgWithUnit(runway.stockGrams)}，预计 $emptyLabel"
-            }
-            .padding(horizontal = 8.dp, vertical = 7.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ColorDots(hexes = overviewDotHexes(listOf(runway.hex)), size = 9.dp)
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = runway.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Text(
-            text = "约 ${runway.daysLeft} 天",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = scheme.tertiary,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        Text(
-            text = "剩 ${Formatters.gramsToKgWithUnit(runway.stockGrams)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 1.dp)
-        )
-        Text(
-            text = "预计 $emptyLabel 见底",
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            maxLines = 2,
-            modifier = Modifier.padding(top = 1.dp)
-        )
-    }
-}
-
 /* ────────────────────────── 文案与动画 ────────────────────────── */
 
 internal fun trendChartTitle(range: StatsRange, bucketDaily: Boolean, metric: TrendMetric): String {
@@ -715,8 +548,6 @@ internal fun costTotalText(cents: Double): String {
     return if (fraction == 0) "¥$yuan" else "¥$yuan.${fraction.toString().padStart(2, '0')}"
 }
 
-private fun shortOverviewDate(date: LocalDate): String = "${date.monthValue}/${date.dayOfMonth}"
-
 /**
  * 主数字区的无缝纵向滚轮（v5.2）：范围变大时新内容自下而上滚入、旧内容向上滚出；变小相反。
  * 同一范围内数据刷新不触发（AnimatedContent contentKey = range）。
@@ -726,15 +557,4 @@ private fun AnimatedContentTransitionScope<DataStats>.trendOverviewTotalTransiti
     val roll = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
     return slideInVertically(animationSpec = roll) { height -> direction * height } togetherWith
         slideOutVertically(animationSpec = roll) { height -> -direction * height }
-}
-
-/**
- * 柱状图无缝横移（沿用 v4.2 / v4.4）：新旧图表等宽首尾相接，300ms + FastOutSlowInEasing，
- * 无淡入淡出；范围变大新图从右滑入，变小相反。
- */
-private fun AnimatedContentTransitionScope<DataStats>.trendOverviewChartTransition(): ContentTransform {
-    val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    return slideInHorizontally(animationSpec = slide) { width -> direction * width } togetherWith
-        slideOutHorizontally(animationSpec = slide) { width -> -direction * width }
 }
