@@ -10,7 +10,6 @@ import androidx.lifecycle.lifecycleScope
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.ui.MaterialMateApp
 import com.materialmate.app.ui.theme.MaterialMateTheme
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -29,10 +28,9 @@ class MainActivity : ComponentActivity() {
                 MaterialMateApp(
                     container = container,
                     themeMode = themeMode,
-                    onToggleTheme = {
+                    onThemeModeChange = { target ->
                         lifecycleScope.launch {
-                            val current = container.settingsRepository.themeMode.first()
-                            container.settingsRepository.setThemeMode(current.next())
+                            container.settingsRepository.setThemeMode(target)
                         }
                     }
                 )

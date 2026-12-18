@@ -52,9 +52,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -104,9 +107,15 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.TodayConsumptionCard
 import com.materialmate.app.ui.inventory.typeLabel
+import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val CONSUME_PRESETS = listOf(50, 100, 200)
 private val FALLBACK_DOT = listOf("#8B93A3")
@@ -233,6 +242,15 @@ fun ConsumeScreen(
     }
     val shownAddState = if (state.addSheetOpen) state else lastOpenState ?: state
 
+    val today = remember(state.consumptions) { LocalDate.now() }
+    val todayRecordCount = remember(state.consumptions, state.dataLoaded, today) {
+        if (!state.dataLoaded) null
+        else state.consumptions.count { recordDay(it.occurredAt) == today }
+    }
+    val groupedConsumptions = remember(state.consumptions) {
+        state.consumptions.groupBy { recordDay(it.occurredAt) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -240,13 +258,14 @@ fun ConsumeScreen(
     ) {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "today-card") {
                 TodayConsumptionCard(
                     grams = state.todayGrams.takeIf { state.dataLoaded },
-                    costCents = state.todayCostCents.takeIf { state.dataLoaded }
+                    costCents = state.todayCostCents.takeIf { state.dataLoaded },
+                    todayCount = todayRecordCount
                 )
             }
 
@@ -255,8 +274,8 @@ fun ConsumeScreen(
                     onClick = viewModel::openAdd,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
@@ -270,7 +289,9 @@ fun ConsumeScreen(
 
             item(key = "records-header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, start = 2.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -282,7 +303,7 @@ fun ConsumeScreen(
                     if (state.dataLoaded) {
                         Text(
                             text = "共 ${state.totalConsumeCount} 条",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tnum(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -301,12 +322,23 @@ fun ConsumeScreen(
                     )
                 }
             } else {
-                items(state.consumptions, key = { it.id }) { record ->
-                    ConsumptionRow(
-                        record = record,
-                        onAdjust = { viewModel.openAdjust(record.id) },
-                        onDelete = { viewModel.openDelete(record.id) }
-                    )
+                groupedConsumptions.forEach { (day, records) ->
+                    item(key = "day-$day") {
+                        Text(
+                            text = formatConsumeDayHeader(day, today),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                        )
+                    }
+                    items(records, key = { it.id }) { record ->
+                        ConsumptionRow(
+                            record = record,
+                            onAdjust = { viewModel.openAdjust(record.id) },
+                            onDelete = { viewModel.openDelete(record.id) }
+                        )
+                    }
                 }
                 item(key = "records-footer") {
                     if (state.hasMoreConsumptions) {
@@ -418,24 +450,20 @@ private fun ConsumptionRow(
     onAdjust: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .then(if (record.editable) Modifier.clickable(onClick = onAdjust) else Modifier),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    var menuExpanded by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    WorkshopCard(
+        cornerRadius = 16.dp,
+        onClick = if (record.editable) onAdjust else null
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
+                .padding(start = 14.dp, top = 11.dp, bottom = 11.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${record.brandName} · ${record.typeName}",
@@ -444,17 +472,18 @@ private fun ConsumptionRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = record.materialLine(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatConsumeTime(record.occurredAt)} · 余 ${record.remainingAfter} g",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "${formatConsumeHourMinute(record.occurredAt)} · 余 ${record.remainingAfter} g",
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -463,49 +492,90 @@ private fun ConsumptionRow(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "${record.grams} g",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.tnum(),
                     fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                     maxLines = 1
                 )
-                if (record.editable) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = "调整",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
-                    }
-                } else {
+                if (!record.editable) {
                     Text(
                         text = record.uneditableReason ?: "不可调整",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                } else {
+                    Text(
+                        text = "点按调整",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.primary.copy(alpha = 0.85f),
                         maxLines = 1
                     )
                 }
             }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "删除这条消耗记录",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "更多操作",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    if (record.editable) {
+                        DropdownMenuItem(
+                            text = { Text("调整数量") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onAdjust()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("删除记录", color = scheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = scheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
+                }
             }
         }
     }
+}
+
+private val CONSUME_HM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val CONSUME_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+private val CONSUME_FULL_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+
+private fun recordDay(millis: Long): LocalDate =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+private fun formatConsumeHourMinute(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(CONSUME_HM_FORMATTER)
+
+private fun formatConsumeDayHeader(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> "今天"
+    today.minusDays(1) -> "昨天"
+    else -> if (day.year == today.year) day.format(CONSUME_DAY_FORMATTER) else day.format(CONSUME_FULL_DAY_FORMATTER)
 }
 
 private fun ConsumptionRecord.materialLine(): String = listOfNotNull(

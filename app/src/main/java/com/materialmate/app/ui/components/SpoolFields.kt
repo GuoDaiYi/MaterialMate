@@ -57,6 +57,7 @@ fun SpoolPickerField(
             readOnly = true,
             singleLine = true,
             label = { Text(label) },
+            shape = RoundedCornerShape(12.dp),
             trailingIcon = if (onClick != null) ({
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
             }) else null,

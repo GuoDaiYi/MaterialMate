@@ -71,6 +71,9 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.RequiredReasonField
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.components.detachabilityLabel
+import com.materialmate.app.ui.theme.WorkshopInsetBlock
+import com.materialmate.app.ui.theme.WorkshopSearchField
+import com.materialmate.app.ui.theme.tnum
 
 /**
  * Spool tab. v5.1: bounded state — only the loaded keyset pages are held in
@@ -91,43 +94,62 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "料盘库存",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "空闲 $available · 已绑定 $bound · 已用尽 $exhausted",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WorkshopInsetBlock(
+                        cornerRadius = 14.dp,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "空闲 $available",
+                                style = MaterialTheme.typography.labelMedium.tnum(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "已绑定 $bound",
+                                style = MaterialTheme.typography.labelMedium.tnum(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "已用尽 $exhausted",
+                                style = MaterialTheme.typography.labelMedium.tnum(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { adding = true },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("新增料盘", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                Button(
-                    onClick = { adding = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("新增料盘")
-                }
+                WorkshopSearchField(
+                    value = tab.query,
+                    onValueChange = viewModel::onSpoolQueryChange,
+                    placeholder = "搜索盘号 / 种类 / 状态 / 耗材单号"
+                )
             }
-            OutlinedTextField(
-                value = tab.query,
-                onValueChange = viewModel::onSpoolQueryChange,
-                placeholder = { Text("盘号 / 种类 / 状态 / 耗材单号") },
-                singleLine = true,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
         item {
             Row(

@@ -9,7 +9,6 @@ import com.materialmate.app.domain.ColorStock
 import com.materialmate.app.domain.ColorStockDetail
 import com.materialmate.app.domain.ColorStockRoll
 import com.materialmate.app.domain.ColorStockSpec
-import com.materialmate.app.domain.ColorUsage
 import com.materialmate.app.domain.ConsumptionKind
 import com.materialmate.app.domain.ConsumptionOverview
 import com.materialmate.app.domain.DataBucket
@@ -133,10 +132,8 @@ class StatsRepository(private val dao: StatsDao) {
     }
 
     /**
-     * v5.2 方案 B「消耗总览」的派生指标，全部来自有界聚合查询：
-     * 上期总量取上一等长窗口的 `usage_daily` 合计；颜色用量按窗口内的 `consumption_log`
-     * 分组（最多十几行）。不读取逐笔流水，也不把全库库存 / 流水载入内存。
-     * （「最先见底」估算卡片已按用户 2026-12-18 的审核意见删除，颜色库存仍用于首卡颜色库存。）
+     * 「消耗总览」的派生指标，全部来自有界聚合查询：
+     * 上期总量取上一等长窗口的 `usage_daily` 合计。不读取逐笔流水，也不把全库库存 / 流水载入内存。
      */
     private suspend fun buildOverview(
         range: StatsRange,
@@ -153,23 +150,10 @@ class StatsRepository(private val dao: StatsDao) {
         }
         val comparison = usageComparison(totalGrams, previousGrams)
 
-        val usageRows = dao.colorUsageRows(start.toString(), end.toString())
-        val labels = dao.colorLabelHexes().associate { it.name to it.hex }
-        val percents = allocatePercents(usageRows.map { it.grams })
-        val colorUsages = usageRows.mapIndexed { index, row ->
-            ColorUsage(
-                name = row.colorName.trim().ifBlank { "未标注颜色" },
-                grams = row.grams,
-                sharePercent = percents[index],
-                hexes = resolveColorHexes(row.colorName, labels)
-            )
-        }
-
         return ConsumptionOverview(
             averageDailyGrams = totalGrams / windowDays,
             averageDailyCostCents = totalCostCents / windowDays,
-            comparison = comparison,
-            colorUsages = colorUsages
+            comparison = comparison
         )
     }
 
@@ -454,28 +438,4 @@ class StatsRepository(private val dao: StatsDao) {
             .forEach { percents[it] += 1 }
         return percents
     }
-}
-
-private val HEX_COLOR_NAME = Regex("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
-
-/**
- * 把消耗流水里的颜色快照名称解析成真实线材色 HEX 列表（v5.2 方案 B「用在哪」）。
- *
- * - 单色字典名（如「黑」）→ 对应 HEX；
- * - 多色（如「红/金」）→ 按 `/` 拆分后逐个解析，顺序与名称一致；
- * - 自定义色的名称本身就是 HEX（如 `#8E24AA` 或 `#8E24AA/#D4AF37`）→ 直接使用；
- * - 任何一段无法解析（例如历史被改名 / 删除的字典色）→ 返回空列表，界面用中性色兜底，
- *   不拿半个颜色冒充多色。
- *
- * @param labels 颜色字典的 名称 → HEX 映射；大小写与首尾空白在函数内归一化。
- */
-internal fun resolveColorHexes(colorName: String, labels: Map<String, String>): List<String> {
-    val parts = colorName.split('/').map { it.trim() }.filter { it.isNotEmpty() }
-    if (parts.isEmpty()) return emptyList()
-    val normalized = labels.entries.associate { it.key.trim().lowercase() to it.value.trim() }
-    val resolved = parts.map { part ->
-        if (HEX_COLOR_NAME.matches(part)) part.uppercase() else normalized[part.lowercase()]
-    }
-    if (resolved.any { it.isNullOrBlank() }) return emptyList()
-    return resolved.filterNotNull().map { it.trim().uppercase() }
 }

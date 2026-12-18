@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package com.materialmate.app.ui.stats
 
 import androidx.lifecycle.ViewModel
@@ -16,6 +18,7 @@ import com.materialmate.app.domain.SpecPrice
 import com.materialmate.app.domain.StatsRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -111,12 +114,13 @@ class StatsViewModel(
 
     val state: StateFlow<StatsUiState> = combine(
         statsHome,
+        trendRange,
         selection,
         message
-    ) { load, selected, currentMessage ->
+    ) { load, requestedRange, selected, currentMessage ->
         when (load) {
             is StatsLoad.Failed -> StatsUiState(
-                trendRange = trendRange.value,
+                trendRange = requestedRange,
                 trendMetric = selected.metric,
                 message = currentMessage,
                 error = load.message
@@ -128,7 +132,7 @@ class StatsViewModel(
                     index in trend.buckets.indices
                 }
                 StatsUiState(
-                    trendRange = trendRange.value,
+                    trendRange = trend.range,
                     trendMetric = selected.metric,
                     trend = trend,
                     message = currentMessage,

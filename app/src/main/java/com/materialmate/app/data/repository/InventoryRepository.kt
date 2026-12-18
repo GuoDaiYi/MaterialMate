@@ -1,5 +1,6 @@
 package com.materialmate.app.data.repository
 
+import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import com.materialmate.app.data.local.AppDatabase
 import com.materialmate.app.data.local.dao.ConsumptionLogDao
@@ -119,7 +120,8 @@ class InventoryRepository(
     private val spoolRepository: SpoolRepository
 ) {
 
-    val items: Flow<List<InventoryItemEntity>> = inventoryDao.observeAll()
+    @VisibleForTesting
+    internal val items: Flow<List<InventoryItemEntity>> = inventoryDao.observeAll()
 
     /** Schema v15: resolves brand / type / subtype names to dictionary ids inside write transactions. */
     private val identityResolver = DictionaryIdentityResolver(database.dictionaryDao())

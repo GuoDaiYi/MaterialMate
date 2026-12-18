@@ -4,7 +4,6 @@ import android.content.Context
 import com.materialmate.app.data.backup.BackupManager
 import com.materialmate.app.data.local.AppDatabase
 import com.materialmate.app.data.repository.ConsumeQueryRepository
-import com.materialmate.app.data.repository.ConsumptionRepository
 import com.materialmate.app.data.repository.DictionaryRepository
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.InboundQueryRepository
@@ -22,8 +21,6 @@ class AppContainer(context: Context) {
     val settingsRepository: SettingsRepository = SettingsRepository(context)
 
     val spoolRepository = SpoolRepository(database)
-
-    val consumptionRepository = ConsumptionRepository(database.consumptionLogDao())
 
     val statsRepository = StatsRepository(database.statsDao())
 

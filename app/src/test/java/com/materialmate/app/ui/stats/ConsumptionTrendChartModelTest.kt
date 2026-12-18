@@ -104,4 +104,20 @@ class ConsumptionTrendChartModelTest {
         assertNull(model.average)
         assertEquals("刻度最大值仅供内部几何使用，不参与绘制", 1.0, model.scaleMax, 0.0)
     }
+
+    @Test
+    fun trendChartTitleMatchesAxisUnitForGramsKilogramsAndCost() {
+        assertEquals(
+            "近 7 天每日消耗（g）",
+            trendChartTitle(StatsRange.LAST_7_DAYS, bucketDaily = true, metric = TrendMetric.USAGE, useKg = false)
+        )
+        assertEquals(
+            "近 30 天每日消耗（kg）",
+            trendChartTitle(StatsRange.LAST_30_DAYS, bucketDaily = true, metric = TrendMetric.USAGE, useKg = true)
+        )
+        assertEquals(
+            "近 3 个月每月消耗（元）",
+            trendChartTitle(StatsRange.LAST_3_MONTHS, bucketDaily = false, metric = TrendMetric.COST, useKg = true)
+        )
+    }
 }

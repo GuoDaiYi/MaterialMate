@@ -19,10 +19,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * v5.2 方案 B「消耗总览」真实 SQL / 触发器回归（生产 callback 的 in-memory Room）：
- * 验证 `colorUsageRows` 的分组与同口径过滤、上期对比与按色用量占比，
- * 以及这些聚合在真实 Room 生成代码上可执行。
- * （「最先见底」估算已按用户 2026-12-18 的审核意见删除，相关断言同步移除。）
+ * 「消耗总览」真实 SQL / 触发器回归（生产 callback 的 in-memory Room）：
+ * 验证上期对比与日均聚合在真实 Room 生成代码上可执行。
  */
 @RunWith(AndroidJUnit4::class)
 class ConsumptionOverviewRepositoryTest {
@@ -90,7 +88,7 @@ class ConsumptionOverviewRepositoryTest {
     }
 
     @Test
-    fun overviewReadsRealSqlAggregatesForComparisonAndColorShares() = runBlocking {
+    fun overviewReadsRealSqlAggregatesForComparisonAndDailyAverage() = runBlocking {
         val black = addRoll("黑", "BK", "#1E1E1E", priceCents = 2500)
         val white = addRoll("白", "WH", "#FFFFFF", priceCents = 3000)
 
@@ -114,16 +112,5 @@ class ConsumptionOverviewRepositoryTest {
         assertEquals(150, overview.comparison?.changePercent) // (150 − 60) ÷ 60 = +150%
         assertEquals(21L, overview.averageDailyGrams) // 150 ÷ 7
         assertEquals(57L, overview.averageDailyCostCents) // 400 ÷ 7
-
-        // 「用在哪」与 usage_daily 同口径：当前窗口颜色分组之和 = 窗口总用量。
-        assertEquals(150L, overview.colorUsages.sumOf { it.grams })
-        assertEquals(listOf("黑", "白"), overview.colorUsages.map { it.name })
-        assertEquals(listOf(100L, 50L), overview.colorUsages.map { it.grams })
-        assertEquals(listOf(67, 33), overview.colorUsages.map { it.sharePercent })
-        assertEquals(100, overview.colorUsages.sumOf { it.sharePercent })
-        overview.colorUsages.forEach { usage ->
-            assertEquals("字典色应解析成单色 HEX", 1, usage.hexes.size)
-            assertTrue(usage.hexes.single().startsWith("#"))
-        }
     }
 }

@@ -288,6 +288,7 @@ internal fun ConsumptionTrendChart(
             mutedColor = mutedColor,
             barColor = barColor,
             primary = scheme.primary,
+            surfaceColor = scheme.surface,
             selectedIndex = selectedIndex,
             emptyText = "暂无消耗"
         )
@@ -366,6 +367,7 @@ private fun DrawScope.drawTrendMorph(
     mutedColor: Color,
     barColor: Color,
     primary: Color,
+    surfaceColor: Color,
     selectedIndex: Int?,
     emptyText: String
 ) {
@@ -429,11 +431,11 @@ private fun DrawScope.drawTrendMorph(
     val toAverageY = to.average?.let { avg -> averageY(avg, to, toLayout) }
     when {
         fromAverageY != null && toAverageY != null ->
-            drawAverageAtY(fromAverageY + (toAverageY - fromAverageY) * p, toLayout, measurer, axisStyle, mutedColor, 1f)
+            drawAverageAtY(fromAverageY + (toAverageY - fromAverageY) * p, toLayout, measurer, axisStyle, mutedColor, surfaceColor, 1f)
         fromAverageY != null && p < 1f ->
-            drawAverageAtY(fromAverageY, toLayout, measurer, axisStyle, mutedColor, 1f - p)
+            drawAverageAtY(fromAverageY, toLayout, measurer, axisStyle, mutedColor, surfaceColor, 1f - p)
         toAverageY != null && p > 0f ->
-            drawAverageAtY(toAverageY, toLayout, measurer, axisStyle, mutedColor, p)
+            drawAverageAtY(toAverageY, toLayout, measurer, axisStyle, mutedColor, surfaceColor, p)
     }
 
     // 空态：有 → 全 0 时旧柱收缩淡出、空态文字淡入；全 0 → 有数据时相反。
@@ -554,13 +556,17 @@ private fun DrawScope.averageY(
     return layout.plotBottom - ((average - model.scaleMin) / span).toFloat() * plotHeight
 }
 
-/** 在给定的 y（像素）画平均虚线 + 「平均」标签；morph 双帧都有平均线时传插值后的 y。 */
+/**
+ * 在给定的 y（像素）画平均虚线 + 带浅底胶囊衬底的「平均」标签；
+ * 衬底保证标签即使经过高柱条也不会与柱体文字打架。
+ */
 private fun DrawScope.drawAverageAtY(
     y: Float,
     layout: TrendPlotLayout,
     measurer: TextMeasurer,
     axisStyle: TextStyle,
     mutedColor: Color,
+    surfaceColor: Color,
     alpha: Float
 ) {
     if (alpha <= 0f) return
@@ -572,12 +578,21 @@ private fun DrawScope.drawAverageAtY(
         pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
     )
     val text = measurer.measure("平均", axisStyle.copy(color = axisStyle.color.copy(alpha = alpha)))
+    val padH = 4.dp.toPx()
+    val padV = 1.5.dp.toPx()
+    val pillW = text.size.width + padH * 2f
+    val pillH = text.size.height + padV * 2f
+    val pillX = (layout.plotRight - pillW).coerceAtLeast(layout.plotLeft)
+    val pillY = (y - pillH - 2.dp.toPx()).coerceAtLeast(layout.plotTop)
+    drawRoundRect(
+        color = surfaceColor.copy(alpha = 0.92f * alpha),
+        topLeft = Offset(pillX, pillY),
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+    )
     drawText(
         textLayoutResult = text,
-        topLeft = Offset(
-            x = layout.plotRight - text.size.width,
-            y = y - text.size.height - 1.dp.toPx()
-        )
+        topLeft = Offset(x = pillX + padH, y = pillY + padV)
     )
 }
 

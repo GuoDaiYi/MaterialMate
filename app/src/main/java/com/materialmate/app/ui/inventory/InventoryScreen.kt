@@ -1,5 +1,6 @@
 package com.materialmate.app.ui.inventory
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -27,9 +29,11 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -60,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +92,11 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
+import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.WorkshopInsetBlock
+import com.materialmate.app.ui.theme.WorkshopSearchField
+import com.materialmate.app.ui.theme.WorkshopSegmentedControl
+import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
@@ -114,13 +124,15 @@ fun InventoryScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(selected = !showSpools, onClick = { showSpools = false }, label = { Text("耗材") })
-            FilterChip(selected = showSpools, onClick = { showSpools = true }, label = { Text("料盘") })
-        }
+        WorkshopSegmentedControl(
+            options = listOf(false, true),
+            selected = showSpools,
+            label = { if (it) "料盘" else "耗材" },
+            onSelect = { showSpools = it },
+            trackHeight = 36.dp,
+            touchHeight = 44.dp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
         tabs.SaveableStateProvider(showSpools) {
             if (showSpools) SpoolStock(state, viewModel)
             else MaterialStock(state, viewModel)
@@ -158,50 +170,26 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
     val searching = state.query.isNotBlank()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 0.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
             item {
                 Box(
-                    modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
                     InventoryStatsBar(state.stats)
                 }
             }
 
             item {
-                OutlinedTextField(
+                WorkshopSearchField(
                     value = searchInput,
                     onValueChange = {
                         searchInput = it.take(50)
                         viewModel.onQueryChange(searchInput)
                     },
-                    label = { Text("搜索") },
-                    placeholder = {
-                        Text(
-                            text = "品牌 / 颜色 / 单号 / 料盘",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
-                    leadingIcon = {
-                        Icon(Icons.Outlined.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (searchInput.isNotEmpty()) {
-                            IconButton(onClick = {
-                                searchInput = ""
-                                viewModel.onQueryChange(searchInput)
-                            }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                    placeholder = "搜索品牌 / 颜色 / 单号 / 料盘",
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
 
@@ -215,7 +203,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     Text(
                         text = "${state.totalGroups} 组 · ${state.totalRolls} 卷" +
                             if (state.groups.size < state.totalGroups) " · 已显示 ${state.groups.size} 组" else "",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.tnum(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
@@ -506,15 +494,11 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
 
 @Composable
 private fun InventoryStatsBar(stats: InventoryStats) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
+    WorkshopInsetBlock(cornerRadius = 16.dp) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SummaryCell(
@@ -556,8 +540,8 @@ private fun SummaryCell(
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall.tnum(),
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -573,8 +557,8 @@ private fun SummaryCell(
 private fun SummaryDivider() {
     Box(
         modifier = Modifier
-            .height(24.dp)
-            .width(1.dp)
+            .height(22.dp)
+            .width(0.5.dp)
             .background(MaterialTheme.colorScheme.outlineVariant)
     )
 }
@@ -590,107 +574,154 @@ private fun InventoryGroupHeader(
     onDeleteGroup: (InventoryGroup) -> Unit
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
-    // 分组头改为通栏：左右顶到屏幕边缘，吸顶时顶部也贴边；底部保留 16dp 圆角
-    val headerShape = RoundedCornerShape(
-        topStart = 0.dp,
-        topEnd = 0.dp,
-        bottomStart = 16.dp,
-        bottomEnd = 16.dp
-    )
-    Surface(
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    // 折叠态为干净圆角工坊卡片；展开吸顶时底部圆角 + 轻色差背景，清晰承托滚动单卷。
+    val headerShape = if (expanded) {
+        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+    } else {
+        RoundedCornerShape(18.dp)
+    }
+    val containerColor = if (expanded) {
+        if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+    } else {
+        scheme.surface
+    }
+    val borderColor = if (isDark) {
+        scheme.outlineVariant.copy(alpha = 0.85f)
+    } else {
+        scheme.outlineVariant.copy(alpha = 0.6f)
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 12.dp,
-                shape = headerShape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.42f),
-                spotColor = Color.Black.copy(alpha = 0.42f)
-            )
-            .clip(headerShape)
-            .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle)),
-        shape = headerShape,
-        // 分组头是「块级」信息：灰底无描边，与下方白色单卷卡形成层级差
-        color = MaterialTheme.colorScheme.surfaceVariant
+            .then(if (expanded) Modifier else Modifier.padding(horizontal = 16.dp))
     ) {
-        Row(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 7.dp, end = 6.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .clip(headerShape)
+                .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle)),
+            shape = headerShape,
+            color = containerColor,
+            shadowElevation = when {
+                isDark -> 0.dp
+                expanded -> 2.dp
+                else -> 1.dp
+            },
+            border = BorderStroke(0.5.dp, borderColor)
         ) {
-            SpoolGauge(
-                hexes = group.colorHexes,
-                percent = percent,
-                size = 44.dp,
-                // 同一组色的卷在料盘上的圈层次序可以不同，用分组键做稳定种子
-                paintSeed = group.storageKey.hashCode()
-            )
-            Spacer(Modifier.width(9.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorDots(hexes = group.colorHexes, size = 11.dp)
-                    Spacer(Modifier.width(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SpoolGauge(
+                        hexes = group.colorHexes,
+                        percent = percent,
+                        size = 42.dp,
+                        paintSeed = group.storageKey.hashCode()
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ColorDots(hexes = group.colorHexes, size = 10.dp)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "${group.brandName} · ${group.typeName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        // 大标题只保留品牌与种类，子项移到副标题，避免组合名过长
-                        text = "${group.brandName} · ${group.typeName}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        text = listOfNotNull(
+                            group.colorName,
+                            group.subtypeName.ifBlank { null },
+                            "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = listOfNotNull(
-                        group.colorName,
-                        group.subtypeName.ifBlank { null },
-                        "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
-                    ).joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${group.remainingGrams} g",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
-                Text(
-                    text = "${group.rollCount} 卷 · $percent%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            // 整组删除：品牌 + 种类 + 子项 + 颜色 + 单卷重量相同的一批耗材一次删掉
-            IconButton(
-                onClick = { onDeleteGroup(group) },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "删除该组耗材",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            if (onToggle != null) {
-                IconButton(
-                    onClick = onToggle,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = if (expanded) "收起" else "展开",
-                        modifier = Modifier.size(21.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Spacer(Modifier.width(6.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${group.remainingGrams} g",
+                        style = MaterialTheme.typography.titleSmall.tnum(),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        maxLines = 1
                     )
+                    Text(
+                        text = "${group.rollCount} 卷 · $percent%",
+                        style = MaterialTheme.typography.labelSmall.tnum(),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                if (onToggle != null) {
+                    IconButton(
+                        onClick = onToggle,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (expanded) "收起" else "展开",
+                            modifier = Modifier.size(20.dp),
+                            tint = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+                // 整组删除收进更多菜单，避免与展开箭头紧邻导致误触 99 卷整组删除
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "分组更多操作",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("删除整组", color = scheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = scheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteGroup(group)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -707,44 +738,35 @@ private fun RollCard(
 ) {
     val percent = Formatters.remainingPercent(item.remainingGrams, item.unitWeightGrams)
     val status = MaterialStatus.fromStorage(item.status)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            // 点击整张单卷卡打开详情：完整单号与各项维护操作都在抽屉里
-            .clickable { onOpenDetails(item) },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
+    WorkshopCard(
+        cornerRadius = 15.dp,
+        onClick = { onOpenDetails(item) }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             ) {
                 Text(
                     text = shortRollNumber(item.ticketNo),
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.titleSmall.tnum(),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusChip(status = status, onClick = { onChangeStatus(item) })
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "${item.remainingGrams} g",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.tnum(),
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1

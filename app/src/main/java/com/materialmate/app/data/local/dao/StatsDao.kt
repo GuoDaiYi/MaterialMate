@@ -30,22 +30,6 @@ data class ColorAggregateRow(
     val grams: Long
 )
 
-/**
- * 当前窗口内按消耗流水的 `colorName` 快照聚合的用量（v5.2 方案 B「用在哪」）。
- * 过滤条件与 `usage_daily` 完全一致：`CONSUME` / 调低的 `ADJUST`、`gramsDelta < 0`，
- * 并按业务日期范围选取。结果是有界的颜色分组行，不携带逐笔流水。
- */
-data class ColorUsageRow(
-    val colorName: String,
-    val grams: Long
-)
-
-/** 颜色字典的窄投影，用于把历史流水里的颜色名解析成真实线材色 HEX。 */
-data class ColorLabelHexRow(
-    val name: String,
-    val hex: String
-)
-
 /** Narrow projection for an on-demand bucket detail; no purchase/detail blobs loaded. */
 data class BucketUsageRow(
     val id: Long,
@@ -83,26 +67,6 @@ interface StatsDao {
             "WHERE businessDate BETWEEN :startDate AND :endDate ORDER BY businessDate ASC"
     )
     suspend fun dailyUsage(startDate: String, endDate: String): List<DailyUsageRow>
-
-    /**
-     * 窗口内按颜色快照聚合的用量，用量降序 → 名称升序。
-     * 与 [dailyUsage] 同口径（`CONSUME` 与调低的 `ADJUST`），因此各组之和等于窗口总用量。
-     */
-    @Query(
-        """
-        SELECT l.colorName AS colorName, SUM(-l.gramsDelta) AS grams
-        FROM consumption_log l
-        WHERE l.businessDate BETWEEN :startDate AND :endDate
-          AND l.kind IN ('CONSUME', 'ADJUST') AND l.gramsDelta < 0
-        GROUP BY l.colorName
-        ORDER BY grams DESC, l.colorName ASC
-        """
-    )
-    suspend fun colorUsageRows(startDate: String, endDate: String): List<ColorUsageRow>
-
-    /** 颜色字典的名称 → HEX 窄投影（只有十几行，用于颜色用量图例的真实线材色）。 */
-    @Query("SELECT name, hex FROM color_label")
-    suspend fun colorLabelHexes(): List<ColorLabelHexRow>
 
     /**
      * All purchases with brand / type / subtype names resolved through the

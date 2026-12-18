@@ -2,8 +2,6 @@ package com.materialmate.app.data.repository
 
 import com.materialmate.app.data.local.dao.BucketUsageRow
 import com.materialmate.app.data.local.dao.ColorAggregateRow
-import com.materialmate.app.data.local.dao.ColorLabelHexRow
-import com.materialmate.app.data.local.dao.ColorUsageRow
 import com.materialmate.app.data.local.dao.DailyUsageRow
 import com.materialmate.app.data.local.dao.StatsDao
 import com.materialmate.app.data.local.entity.InventoryItemEntity
@@ -33,8 +31,6 @@ class StatsRepositoryTest {
         var colorItems: List<InventoryItemEntity> = emptyList()
         var bucketRows: List<BucketUsageRow> = emptyList()
         var earliest: String? = null
-        var colorUsage: List<DayColorUsage> = emptyList()
-        var labelHexes: List<ColorLabelHexRow> = emptyList()
 
         override fun observeRevision(): Flow<Long> = flowOf(1L)
         override suspend fun currentRevision(): Long = 1L
@@ -50,15 +46,7 @@ class StatsRepositoryTest {
         }
         override suspend fun bucketUsageRows(startDate: String, endDate: String) = bucketRows
         override suspend fun earliestActivityDate() = earliest
-        override suspend fun colorUsageRows(startDate: String, endDate: String): List<ColorUsageRow> =
-            colorUsage.filter { it.date in startDate..endDate }
-                .groupBy { it.colorName }
-                .map { (name, rows) -> ColorUsageRow(name, rows.sumOf { it.grams }) }
-                .sortedWith(compareByDescending<ColorUsageRow> { it.grams }.thenBy { it.colorName })
-        override suspend fun colorLabelHexes(): List<ColorLabelHexRow> = labelHexes
     }
-
-    private data class DayColorUsage(val date: String, val colorName: String, val grams: Long)
 
     private fun item(
         id: String,
@@ -236,7 +224,7 @@ class StatsRepositoryTest {
     }
 
     @Test
-    fun overviewComparesPreviousWindowAndAggregatesDailyAverageAndColorUsage() = runBlocking {
+    fun overviewComparesPreviousWindowAndAggregatesDailyAverage() = runBlocking {
         val dao = FakeDao().apply {
             daily = listOf(
                 DailyUsageRow("2026-12-10", 100, 650),
@@ -244,14 +232,6 @@ class StatsRepositoryTest {
                 DailyUsageRow("2026-12-03", 40, 260),
                 DailyUsageRow("2026-12-09", 70, 410)
             )
-            colorUsage = listOf(
-                DayColorUsage("2026-12-10", "红", 90),
-                DayColorUsage("2026-12-16", "白", 60),
-                // 以下两行分别落在上一窗口 / 更早：只验「用在哪」按当前窗口过滤，v5.2 后续已无续航估算。
-                DayColorUsage("2026-12-08", "红", 500),
-                DayColorUsage("2026-11-01", "黑", 999)
-            )
-            labelHexes = listOf(ColorLabelHexRow("红", "#e53935"), ColorLabelHexRow("白", "#FFFFFF"))
         }
         val home = StatsRepository(dao).loadHome(StatsRange.LAST_7_DAYS, today)
         assertEquals(150L, home.trend.totalUsageGrams)
@@ -262,15 +242,6 @@ class StatsRepositoryTest {
         assertEquals(36, overview.comparison?.changePercent)
         assertEquals(21L, overview.averageDailyGrams) // 150 / 7 天，向下取整
         assertEquals(138L, overview.averageDailyCostCents) // 970 / 7 天，向下取整
-
-        // 「用在哪」只取当前窗口 12/10–12/16，不含上期与窗口外的颜色：红 90 + 白 60。
-        assertEquals(listOf("红", "白"), overview.colorUsages.map { it.name })
-        assertEquals(listOf(90L, 60L), overview.colorUsages.map { it.grams })
-        assertEquals(listOf(60, 40), overview.colorUsages.map { it.sharePercent })
-        assertEquals(listOf("#E53935"), overview.colorUsages.first().hexes)
-        assertEquals(listOf("#FFFFFF"), overview.colorUsages.last().hexes)
-        assertEquals(100, overview.colorUsages.sumOf { it.sharePercent })
-        assertEquals(home.trend.totalUsageGrams, overview.colorUsages.sumOf { it.grams })
     }
 
     @Test
@@ -292,17 +263,5 @@ class StatsRepositoryTest {
         // 10/01–12/16 共 77 个自然日（不是 90 天）：300 g / 300 分按实际天数取整。
         assertEquals(3L, overview.averageDailyGrams)
         assertEquals(3L, overview.averageDailyCostCents)
-        assertTrue(overview.colorUsages.isEmpty())
-    }
-
-    @Test
-    fun colorNameHexesResolveDictionaryNamesMultiColourAndCustomHex() {
-        val labels = mapOf("红" to "#e53935", " 金 " to " #d4af37 ")
-        assertEquals(listOf("#E53935"), resolveColorHexes("红", labels))
-        assertEquals(listOf("#E53935", "#D4AF37"), resolveColorHexes("红/金", labels))
-        assertEquals(listOf("#8E24AA", "#D4AF37"), resolveColorHexes("#8E24AA/#D4AF37", emptyMap()))
-        assertTrue(resolveColorHexes("未知色", labels).isEmpty())
-        assertTrue("多色里有一段无法解析时整组回退为空", resolveColorHexes("红/未知色", labels).isEmpty())
-        assertTrue(resolveColorHexes("   ", labels).isEmpty())
     }
 }

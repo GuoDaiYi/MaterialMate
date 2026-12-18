@@ -1,10 +1,13 @@
 package com.materialmate.app.ui.inbound
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,13 +17,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
@@ -50,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +76,8 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
+import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,12 +119,15 @@ fun InboundScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
+        modifier = Modifier.fillMaxSize()
     ) {
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 2.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PreviewCard(
                 brandName = state.selectedBrand?.name,
@@ -124,118 +136,117 @@ fun InboundScreen(
                 unitWeightGrams = state.selectedWeightGrams
             )
 
-            SectionLabel("耗材信息")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PickerField(
-                    label = "耗材品牌",
-                    options = state.dictionaries.brands,
-                    selectedText = state.selectedBrand?.name,
-                    optionText = { it.name },
-                    onSelect = { viewModel.onBrandSelected(it.id) },
-                    modifier = Modifier.weight(1f)
-                )
-                ColorField(
-                    spec = state.colorSpec,
-                    onClick = { showColorPicker = true },
-                    modifier = Modifier.weight(1f)
-                )
+            WorkshopCard(cornerRadius = 18.dp) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PickerField(
+                            label = "耗材品牌",
+                            options = state.dictionaries.brands,
+                            selectedText = state.selectedBrand?.name,
+                            optionText = { it.name },
+                            onSelect = { viewModel.onBrandSelected(it.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ColorField(
+                            spec = state.colorSpec,
+                            onClick = { showColorPicker = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PickerField(
+                            label = "耗材种类",
+                            options = state.dictionaries.types,
+                            selectedText = state.selectedType?.name,
+                            optionText = { it.name },
+                            onSelect = { viewModel.onTypeSelected(it.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PickerField(
+                            label = "耗材子项",
+                            options = state.dictionaries.subtypes,
+                            selectedText = state.selectedSubtype?.name,
+                            optionText = { it.name },
+                            onSelect = { viewModel.onSubtypeSelected(it.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PickerField(
-                    label = "耗材种类",
-                    options = state.dictionaries.types,
-                    selectedText = state.selectedType?.name,
-                    optionText = { it.name },
-                    onSelect = { viewModel.onTypeSelected(it.id) },
-                    modifier = Modifier.weight(1f)
-                )
-                PickerField(
-                    label = "耗材子项",
-                    options = state.dictionaries.subtypes,
-                    selectedText = state.selectedSubtype?.name,
-                    optionText = { it.name },
-                    onSelect = { viewModel.onSubtypeSelected(it.id) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
 
-            SectionLabel("数量与价格")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                WeightField(
-                    weights = state.dictionaries.weights,
-                    selectedGrams = state.selectedWeightGrams,
-                    onSelect = { viewModel.onWeightSelected(it.id) },
-                    onCustomClick = { showCustomWeight = true },
-                    modifier = Modifier.weight(1f)
-                )
-                RollsField(
-                    value = state.rollsInput,
-                    rolls = state.effectiveRolls,
-                    isError = state.rollsError != null,
-                    onValueChange = viewModel::onRollsChange,
-                    onDecrease = { viewModel.onRollsStep(-1) },
-                    onIncrease = { viewModel.onRollsStep(1) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PriceField(
-                    label = "单卷价",
-                    value = state.unitPriceInput,
-                    isError = state.unitPriceError,
-                    onValueChange = viewModel::onUnitPriceChange,
-                    modifier = Modifier.weight(1f)
-                )
-                PriceField(
-                    label = "总价",
-                    value = state.totalPriceInput,
-                    isError = state.totalPriceError,
-                    onValueChange = viewModel::onTotalPriceChange,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val count = state.spoolAssignments.count { it != SpoolAssignment.None }
-                SpoolPickerField(
-                    value = if (count == 0) "无料盘" else "已选 $count 个",
-                    onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
-                        {
-                            focusManager.clearFocus(force = true)
-                            keyboardController?.hide()
-                            viewModel.onSpoolPickerOpened()
-                            showSpoolPicker = true
-                        }
-                    } else null,
-                    modifier = Modifier.weight(1f),
-                    label = "选择料盘"
-                )
-                OutlinedTextField(
-                    value = state.note,
-                    onValueChange = viewModel::onNoteChange,
-                    label = { Text("备注") },
-                    placeholder = { Text("可选") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
+            WorkshopCard(cornerRadius = 18.dp) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WeightQuickSelector(
+                        weights = state.dictionaries.weights,
+                        selectedWeightId = state.selectedWeightId,
+                        customWeightGrams = state.customWeightGrams,
+                        onSelectPreset = { viewModel.onWeightSelected(it.id) },
+                        onCustomClick = { showCustomWeight = true }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RollsField(
+                            value = state.rollsInput,
+                            rolls = state.effectiveRolls,
+                            isError = state.rollsError != null,
+                            onValueChange = viewModel::onRollsChange,
+                            onDecrease = { viewModel.onRollsStep(-1) },
+                            onIncrease = { viewModel.onRollsStep(1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        val count = state.spoolAssignments.count { it != SpoolAssignment.None }
+                        SpoolPickerField(
+                            value = if (count == 0) "无料盘" else "已选 $count 个",
+                            onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
+                                {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    viewModel.onSpoolPickerOpened()
+                                    showSpoolPicker = true
+                                }
+                            } else null,
+                            modifier = Modifier.weight(1f),
+                            label = "选择料盘"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PriceField(
+                            label = "单卷价",
+                            value = state.unitPriceInput,
+                            isError = state.unitPriceError,
+                            onValueChange = viewModel::onUnitPriceChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PriceField(
+                            label = "总价",
+                            value = state.totalPriceInput,
+                            isError = state.totalPriceError,
+                            onValueChange = viewModel::onTotalPriceChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    CompactNoteField(
+                        value = state.note,
+                        onValueChange = viewModel::onNoteChange
+                    )
+                }
             }
         }
 
@@ -366,45 +377,42 @@ private fun PreviewCard(
     colorSpec: ColorSpec?,
     unitWeightGrams: Int?
 ) {
-    // 与全应用卡片保持一致：白底 + 描边，不使用高饱和大色块，避免在表单顶部形成突兀色带
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 12.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
+    val scheme = MaterialTheme.colorScheme
+    WorkshopCard(cornerRadius = 18.dp) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SpoolGauge(
-                // 未选颜色时用中性占位色，不引入硬编码色值
-                hexes = colorSpec?.hexes ?: emptyList(),
-                percent = 100,
-                size = 56.dp
-            )
-            Spacer(Modifier.width(14.dp))
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                SpoolGauge(
+                    hexes = colorSpec?.hexes ?: emptyList(),
+                    percent = 100,
+                    size = 44.dp
+                )
+            }
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = listOfNotNull(brandName, typeName)
                         .joinToString(" · ")
                         .ifBlank { "待选择耗材品牌与种类" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (colorSpec != null) {
-                        ColorDots(hexes = colorSpec.hexes, size = 12.dp)
-                        Spacer(Modifier.width(6.dp))
+                        ColorDots(hexes = colorSpec.hexes, size = 11.dp)
+                        Spacer(Modifier.width(5.dp))
                     }
                     Text(
                         text = buildString {
@@ -415,35 +423,153 @@ private fun PreviewCard(
                                 append(" kg")
                             }
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall.tnum(),
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = "待入库",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSecondaryContainer,
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .background(scheme.secondaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 单卷重量快捷胶囊：与标签同行排布，动态遍历重量字典 + 「自定义」胶囊，一键点选免开下拉。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeightQuickSelector(
+    weights: List<WeightPresetEntity>,
+    selectedWeightId: Long?,
+    customWeightGrams: Int?,
+    onSelectPreset: (WeightPresetEntity) -> Unit,
+    onCustomClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "单卷",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            weights.forEach { preset ->
+                val isSelected = customWeightGrams == null && preset.id == selectedWeightId
+                WeightPill(
+                    label = Formatters.gramsToKgWithUnit(preset.grams),
+                    selected = isSelected,
+                    onClick = { onSelectPreset(preset) }
+                )
+            }
+            val customSelected = customWeightGrams != null
+            WeightPill(
+                label = if (customSelected) {
+                    Formatters.gramsToKgWithUnit(customWeightGrams!!)
+                } else {
+                    "自定义…"
+                },
+                selected = customSelected,
+                onClick = onCustomClick
             )
         }
     }
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-    )
+private fun WeightPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
+        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)) else null
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.tnum(),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun CompactNoteField(
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.surfaceContainer
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.EditNote,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = "备注（可选，如采购批次或来源）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -463,7 +589,8 @@ private fun RollsField(
         singleLine = true,
         isError = isError,
         // 夹在加减按钮之间的卷数数字居中显示
-        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
+        textStyle = LocalTextStyle.current.tnum().copy(textAlign = TextAlign.Center),
+        shape = RoundedCornerShape(12.dp),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         leadingIcon = {
             IconButton(
@@ -510,6 +637,8 @@ private fun PriceField(
         prefix = { Text("¥", style = MaterialTheme.typography.bodyMedium) },
         singleLine = true,
         isError = isError,
+        shape = RoundedCornerShape(12.dp),
+        textStyle = LocalTextStyle.current.tnum(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier
     )
@@ -522,51 +651,56 @@ private fun InboundSummaryBar(
     totalPriceCents: Long,
     onConfirm: () -> Unit
 ) {
-    // 结算条属于「块级」信息（与统计卡、分组标题同级）：灰底、无描边
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.7f)
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = scheme.surface
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = Formatters.centsToYuanWithSymbol(totalPriceCents),
+                            style = MaterialTheme.typography.titleLarge.tnum(),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "预计总价",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
                     Text(
-                        text = "共 $rolls 卷",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = Formatters.gramsToKgWithUnit(totalWeightGrams),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        text = "共 $rolls 卷 · ${Formatters.gramsToKgWithUnit(totalWeightGrams)}",
+                        style = MaterialTheme.typography.labelMedium.tnum(),
+                        color = scheme.onSurfaceVariant
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "预计总价 " + Formatters.centsToYuanWithSymbol(totalPriceCents),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Button(
-                onClick = onConfirm,
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Text("确认入库", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(12.dp))
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(),
+                    modifier = Modifier.height(46.dp)
+                ) {
+                    Text(
+                        text = "确认入库",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
             }
         }
     }
@@ -604,6 +738,7 @@ private fun <T> PickerField(
             textStyle = LocalTextStyle.current.copy(
                 textAlign = TextAlign.Start
             ),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                 .fillMaxWidth()
@@ -622,66 +757,6 @@ private fun <T> PickerField(
                     }
                 )
             }
-        }
-    }
-}
-
-/**
- * 单卷重量下拉：字典预设 + 末尾「自定义…」入口。
- * 自定义重量只在本次入库草稿内生效，不会写进单卷重量字典。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WeightField(
-    weights: List<WeightPresetEntity>,
-    selectedGrams: Int?,
-    onSelect: (WeightPresetEntity) -> Unit,
-    onCustomClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        modifier = modifier
-    ) {
-        OutlinedTextField(
-            value = selectedGrams?.let { Formatters.gramsToKgWithUnit(it) } ?: "",
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text("单卷重量") },
-            trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-            },
-            // 与同为数字的「卷数」保持一致，重量文字居中显示
-            textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
-            modifier = Modifier
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                .fillMaxWidth()
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
-        ) {
-            weights.forEach { preset ->
-                DropdownMenuItem(
-                    text = { Text(Formatters.gramsToKgWithUnit(preset.grams)) },
-                    onClick = {
-                        onSelect(preset)
-                        expanded = false
-                    }
-                )
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("自定义…") },
-                onClick = {
-                    expanded = false
-                    onCustomClick()
-                }
-            )
         }
     }
 }
@@ -751,6 +826,7 @@ private fun ColorField(
             trailingIcon = {
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = "选择颜色")
             },
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
         Box(
