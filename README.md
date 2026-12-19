@@ -49,7 +49,7 @@
 | **持久化与存储** | Room (Schema v16, KSP, 导出 Schema JSON) · Jetpack DataStore Preferences |
 | **性能与一致性** | SQLite 触发器维护 `usage_daily` / `data_revision` · Keyset 有界分页 · 乐观锁 `version` · 追加式 `stock_event` 账本 |
 | **本地加密备份** | PBKDF2-HMAC-SHA256 (120,000 轮) + AES-256-GCM (Header AAD) + SAF 文档选择器 |
-| **质量保障** | 208 项 JVM 单元测试 · 80 项 Android 仪器测试（含迁移 / 账本 / 备份 / UI 冒烟） · Android Lint 0 告警 · R8 混淆与资源收缩 |
+| **质量保障** | 200+ JVM 单元测试 · 80+ Android 仪器测试（含迁移 / 账本 / 备份 / UI 冒烟） · Android Lint 0 告警 · R8 混淆与资源收缩 |
 
 ### 目录结构
 
@@ -91,6 +91,8 @@ app/src/main/java/com/materialmate/app/
 git clone https://github.com/GuoDaiYi/MaterialMate.git
 cd MaterialMate
 
+# macOS / Linux（Windows PowerShell 请将 ./gradlew 替换为 .\gradlew.bat）
+
 # 构建 Debug APK（产物：app/build/outputs/apk/debug/app-debug.apk）
 ./gradlew assembleDebug
 
@@ -104,7 +106,9 @@ cd MaterialMate
 ./gradlew connectedDebugAndroidTest
 ```
 
-> Release 签名凭证不随仓库保存；如需本地签名构建，请在终端导出环境变量 `MATERIALMATE_RELEASE_STORE_FILE`、`MATERIALMATE_RELEASE_STORE_PASSWORD`、`MATERIALMATE_RELEASE_KEY_ALIAS` 与 `MATERIALMATE_RELEASE_KEY_PASSWORD`。
+> **提示**：
+> - `gradle/wrapper/gradle-wrapper.properties` 默认使用腾讯云镜像加速国内拉取 Gradle 8.9；海外环境或 GitHub Actions 可将其改为官方源 `https://services.gradle.org/distributions/gradle-8.9-bin.zip`。
+> - Release 签名凭证不随仓库保存；如需本地签名构建，请在终端导出环境变量 `MATERIALMATE_RELEASE_STORE_FILE`、`MATERIALMATE_RELEASE_STORE_PASSWORD`、`MATERIALMATE_RELEASE_KEY_ALIAS` 与 `MATERIALMATE_RELEASE_KEY_PASSWORD`。
 
 ---
 

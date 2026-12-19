@@ -15,36 +15,42 @@ captures/
 *.jks
 *.p12
 *.pem
+*.pk8
+*.der
+*.cer
+key.properties
 keystore.properties
 signing.properties
 secrets.properties
+google-services.json
 *.token
 .env
 .env.*
 # 加密备份文件（用户数据，禁止入库）
 *.mmbak
 
-# 本地环境与缓存
+# 本地环境、编辑器与缓存
 .venv/
 venv/
 __pycache__/
 node_modules/
+.vscode/
 .screenshots/
 .DS_Store
 Thumbs.db
+desktop.ini
+*.tmp
+*.swp
+*.swo
+*.orig
 
-# IDE 插件临时产物
+# IDE / 本地工具临时产物
 .trae-html-share-packages/
-
-# Kotlin 编译守护进程缓存（含会话与错误日志）
 .kotlin/
-
-# 本地 AI 工作记忆（内部笔记，禁止上传）
 .workbuddy/
 
-# 日志
+# 日志与本地性能采集产物（禁止上传）
 *.log
-# 本地性能、内存与日志采集产物（禁止上传）
 *.pftrace
 *.hprof
 gfxinfo*.txt
@@ -56,9 +62,8 @@ logcat*.txt
 /AI_README.md
 
 # 本地电脑端预览（禁止上传）
-# 含：Android 模拟器 AVD 数据、运行脚本、预览文档、历史 HTML 稿
+# 含：Android 模拟器 AVD 数据、调试签名与运行脚本
 /preview/
 
 # 本地技术评估与审计产物（禁止上传）
-# 含：重设计报告、逐文件审计笔记、容量基准脚本及原始结果
 /local-review/
