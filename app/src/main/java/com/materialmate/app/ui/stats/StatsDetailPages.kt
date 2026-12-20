@@ -507,7 +507,7 @@ private fun ColorDetailHero(detail: ColorStockDetail, displayColor: Color) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = Formatters.gramsToKgWithUnit(detail.remainingGrams),
+                    text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(detail.remainingGrams),
                     style = MaterialTheme.typography.headlineSmall.tnum(),
                     fontWeight = FontWeight.Bold
                 )
@@ -566,7 +566,7 @@ private fun ColorDetailSpecs(detail: ColorStockDetail, displayColor: Color) {
                             maxLines = 1
                         )
                         Text(
-                            text = Formatters.gramsToKgWithUnit(spec.remainingGrams),
+                            text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(spec.remainingGrams),
                             style = MaterialTheme.typography.labelSmall.tnum(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1

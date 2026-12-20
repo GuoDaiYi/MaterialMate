@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -56,8 +58,9 @@ import kotlin.math.roundToInt
  * 「消耗总览」：数据页的消耗趋势卡
  *
  * 自上而下：标题 → 5 个时间分段（7 天 / 30 天 / 3 个月 / 6 个月 / 1 年，默认 30 天）→
- * 主数字（折合金额、日均、较前 N 天变化）→ 图表（用量 / 金额切换；窗口切换由
- * ConsumptionTrendChart 在同一画布上做柱条级 morph）→ 点柱提示。
+ * 主数字（折合金额、日均、较前 N 天变化；窗口变化沿用 300ms 纵向滚轮）→
+ * 下方图表区（标题 + 用量 / 金额切换 + 柱图 + 提示；窗口 / 口径变化独立做 300ms
+ * 常规横向滑动）→ 点柱提示。
  * 全部数据来自 StatsRepository.loadHome 的有界聚合，不读原始流水。
  * ══════════════════════════════════════════════════════════════════════════ */
 
@@ -91,7 +94,8 @@ internal fun ConsumptionOverviewCard(
             }
             TrendRangeSelector(range = range, onRangeChange = onRangeChange)
 
-            // 主数字、折合金额、日均与上期变化作为一组纵向滚轮，范围变化时同进同出。
+            // 上方数值区保留 v5.2 的原动画：仅时间窗口变化时整组数字纵向滚轮；
+            // 口径切换不重播，同窗口数据刷新通过 contentKey = range 不重播。
             AnimatedContent(
                 targetState = trend,
                 transitionSpec = { trendOverviewTotalTransition() },
@@ -102,45 +106,64 @@ internal fun ConsumptionOverviewCard(
                 TrendHero(trend = animatedTrend)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = trendChartTitle(
-                        range = trend.range,
-                        bucketDaily = trend.bucketDaily,
-                        metric = metric,
-                        useKg = metric == TrendMetric.USAGE && trend.totalUsageGrams >= 1000
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(4.dp))
-                TrendMetricToggle(metric = metric, onMetricChange = onMetricChange)
-            }
+            // 只有下方图表区是一页：时间窗口或口径变化时横向滑入 / 滑出，
+            // 方向跟随分段顺序（左→右为前进，右→左为返回）；上方数值区不参与横移。
+            AnimatedContent(
+                targetState = TrendChartPage(trend = trend, metric = metric),
+                transitionSpec = { trendChartPageTransition() },
+                contentKey = { it.trend.range to it.metric },
+                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                label = "trendOverviewChart"
+            ) { page ->
+                val pageTrend = page.trend
+                val pageMetric = page.metric
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = trendChartTitle(
+                                range = pageTrend.range,
+                                bucketDaily = pageTrend.bucketDaily,
+                                metric = pageMetric,
+                                useKg = pageMetric == TrendMetric.USAGE && pageTrend.totalUsageGrams >= 1000
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        TrendMetricToggle(metric = pageMetric, onMetricChange = onMetricChange)
+                    }
 
-            // 窗口 / 口径切换：同一块 Canvas 内逐根柱条 morph（不再整图横移）。
-            ConsumptionTrendChart(
-                trend = trend,
-                metric = metric,
-                palette = palette,
-                selectedIndex = selectedIndex,
-                onSelectBucket = onSelectBucket,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = if (trend.bucketDaily) "点按柱条查看当日消耗明细" else "点按柱条查看当月消耗明细",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+                    ConsumptionTrendChart(
+                        trend = pageTrend,
+                        metric = pageMetric,
+                        palette = palette,
+                        selectedIndex = selectedIndex,
+                        onSelectBucket = onSelectBucket,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = if (pageTrend.bucketDaily) "点按柱条查看当日消耗明细" else "点按柱条查看当月消耗明细",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
+
+/** 消耗总览下方图表区的一页：某个时间窗口下的展示数据 + 当前柱图口径。 */
+private data class TrendChartPage(
+    val trend: DataStats,
+    val metric: TrendMetric
+)
 
 /**
  * 时间窗口：7 天 / 30 天 / 3 个月 / 6 个月 / 1 年一体化滑动分段器（热区 48dp）。
@@ -356,8 +379,42 @@ internal fun costTotalText(cents: Double): String {
 }
 
 /**
- * 主数字区的无缝纵向滚轮（v5.2）：范围变大时新内容自下而上滚入、旧内容向上滚出；变小相反。
- * 同一范围内数据刷新不触发（AnimatedContent contentKey = range）。
+ * 下方图表区的滑动方向：先按时间分段在分段器中的位置判断，只有口径变化时再按
+ * 「用量 → 金额」判断。返回 +1 表示新图从右侧滑入、旧图向左退出；-1 表示反向。
+ */
+internal fun trendChartSlideDirection(
+    fromRange: StatsRange,
+    fromMetric: TrendMetric,
+    toRange: StatsRange,
+    toMetric: TrendMetric
+): Int {
+    if (fromRange != toRange) return if (toRange.ordinal > fromRange.ordinal) 1 else -1
+    if (fromMetric != toMetric) return if (toMetric.ordinal > fromMetric.ordinal) 1 else -1
+    return 1
+}
+
+/** 消耗总览下方图表区的常规横向滑动：首尾相接、无变形 / 缩放 / 整段淡出。 */
+private fun AnimatedContentTransitionScope<TrendChartPage>.trendChartPageTransition(): ContentTransform {
+    val forward = trendChartSlideDirection(
+        fromRange = initialState.trend.range,
+        fromMetric = initialState.metric,
+        toRange = targetState.trend.range,
+        toMetric = targetState.metric
+    ) > 0
+    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
+    return if (forward) {
+        slideInHorizontally(animationSpec = slide) { width -> width } togetherWith
+            slideOutHorizontally(animationSpec = slide) { width -> -width }
+    } else {
+        slideInHorizontally(animationSpec = slide) { width -> -width } togetherWith
+        slideOutHorizontally(animationSpec = slide) { width -> width }
+    }
+}
+
+/**
+ * 上方数值区的原动画（v5.2）：范围变大时新内容自下而上滚入、旧内容向上滚出；
+ * 范围变小时方向相反。300ms FastOutSlowInEasing，contentKey = range 使同窗口刷新与
+ * 口径切换都不重播。
  */
 private fun AnimatedContentTransitionScope<DataStats>.trendOverviewTotalTransition(): ContentTransform {
     val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -50,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,12 +59,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.materialmate.app.data.local.entity.WeightPresetEntity
@@ -79,6 +84,7 @@ import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.map
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,134 +124,171 @@ fun InboundScreen(
             }
     }
 
+    val density = LocalDensity.current
+    // 先按内容自然高度排版；只有存在富余高度时，才把它均摊到卡片内边距与行距，
+    // 让最下面的表单卡片填满至结算条上方。底部固定留 8dp 呼吸间距（计入自然高度），
+    // 卡片会相应略缩、不触碰分隔线；大字体内容超出视口时额外空间为 0，继续保留纵向滚动。
+    var appliedExtraPx by remember { mutableIntStateOf(0) }
+    val extraAllocation = allocateInboundExtra(appliedExtraPx)
+    val previewExtra = with(density) { extraAllocation.previewPx.toDp() }
+    val infoExtra = with(density) { extraAllocation.infoPx.toDp() }
+    val priceExtra = with(density) { extraAllocation.pricePx.toDp() }
+    // 表单卡片把 40% 额外高度化为上下留白、60% 化为字段行距：卡片确实变高，而不是只拉开卡片间距。
+    val infoPadding = infoExtra * 0.4f / 2
+    val infoRowGap = infoExtra * 0.6f
+    val pricePadding = priceExtra * 0.4f / 2
+    val priceRowGap = priceExtra * 0.6f / 3
+
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = 2.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .fillMaxWidth()
         ) {
-            PreviewCard(
-                brandName = state.selectedBrand?.name,
-                typeName = state.typeLabel,
-                colorSpec = state.colorSpec,
-                unitWeightGrams = state.selectedWeightGrams
-            )
-
-            WorkshopCard(cornerRadius = 18.dp) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PickerField(
-                            label = "耗材品牌",
-                            options = state.dictionaries.brands,
-                            selectedText = state.selectedBrand?.name,
-                            optionText = { it.name },
-                            onSelect = { viewModel.onBrandSelected(it.id) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColorField(
-                            spec = state.colorSpec,
-                            onClick = { showColorPicker = true },
-                            modifier = Modifier.weight(1f)
-                        )
+            val viewportHeightPx = constraints.maxHeight
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .onSizeChanged { coordinates ->
+                        val naturalHeightPx = (coordinates.height - appliedExtraPx).coerceAtLeast(0)
+                        val desiredExtraPx = (viewportHeightPx - naturalHeightPx).coerceAtLeast(0)
+                        // 2px 容差吸收 Dp → px 取整，避免在 0/1px 之间来回重组。
+                        if (abs(desiredExtraPx - appliedExtraPx) > 2) {
+                            appliedExtraPx = desiredExtraPx
+                        }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 2.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PreviewCard(
+                    brandName = state.selectedBrand?.name,
+                    typeName = state.typeLabel,
+                    colorSpec = state.colorSpec,
+                    unitWeightGrams = state.selectedWeightGrams,
+                    extraHeight = previewExtra
+                )
+
+                WorkshopCard(cornerRadius = 18.dp) {
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = 12.dp,
+                            vertical = 10.dp + infoPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp + infoRowGap)
                     ) {
-                        PickerField(
-                            label = "耗材种类",
-                            options = state.dictionaries.types,
-                            selectedText = state.selectedType?.name,
-                            optionText = { it.name },
-                            onSelect = { viewModel.onTypeSelected(it.id) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        PickerField(
-                            label = "耗材子项",
-                            options = state.dictionaries.subtypes,
-                            selectedText = state.selectedSubtype?.name,
-                            optionText = { it.name },
-                            onSelect = { viewModel.onSubtypeSelected(it.id) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PickerField(
+                                label = "耗材品牌",
+                                options = state.dictionaries.brands,
+                                selectedText = state.selectedBrand?.name,
+                                optionText = { it.name },
+                                onSelect = { viewModel.onBrandSelected(it.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ColorField(
+                                spec = state.colorSpec,
+                                onClick = { showColorPicker = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PickerField(
+                                label = "耗材种类",
+                                options = state.dictionaries.types,
+                                selectedText = state.selectedType?.name,
+                                optionText = { it.name },
+                                onSelect = { viewModel.onTypeSelected(it.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PickerField(
+                                label = "耗材子项",
+                                options = state.dictionaries.subtypes,
+                                selectedText = state.selectedSubtype?.name,
+                                optionText = { it.name },
+                                onSelect = { viewModel.onSubtypeSelected(it.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
-            }
 
-            WorkshopCard(cornerRadius = 18.dp) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    WeightQuickSelector(
-                        weights = state.dictionaries.weights,
-                        selectedWeightId = state.selectedWeightId,
-                        customWeightGrams = state.customWeightGrams,
-                        onSelectPreset = { viewModel.onWeightSelected(it.id) },
-                        onCustomClick = { showCustomWeight = true }
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                WorkshopCard(cornerRadius = 18.dp) {
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = 12.dp,
+                            vertical = 10.dp + pricePadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp + priceRowGap)
                     ) {
-                        RollsField(
-                            value = state.rollsInput,
-                            rolls = state.effectiveRolls,
-                            isError = state.rollsError != null,
-                            onValueChange = viewModel::onRollsChange,
-                            onDecrease = { viewModel.onRollsStep(-1) },
-                            onIncrease = { viewModel.onRollsStep(1) },
-                            modifier = Modifier.weight(1f)
+                        WeightQuickSelector(
+                            weights = state.dictionaries.weights,
+                            selectedWeightId = state.selectedWeightId,
+                            customWeightGrams = state.customWeightGrams,
+                            onSelectPreset = { viewModel.onWeightSelected(it.id) },
+                            onCustomClick = { showCustomWeight = true }
                         )
-                        val count = state.spoolAssignments.count { it != SpoolAssignment.None }
-                        SpoolPickerField(
-                            value = if (count == 0) "无料盘" else "已选 $count 个",
-                            onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
-                                {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    viewModel.onSpoolPickerOpened()
-                                    showSpoolPicker = true
-                                }
-                            } else null,
-                            modifier = Modifier.weight(1f),
-                            label = "选择料盘"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RollsField(
+                                value = state.rollsInput,
+                                rolls = state.effectiveRolls,
+                                isError = state.rollsError != null,
+                                onValueChange = viewModel::onRollsChange,
+                                onDecrease = { viewModel.onRollsStep(-1) },
+                                onIncrease = { viewModel.onRollsStep(1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            val count = state.spoolAssignments.count { it != SpoolAssignment.None }
+                            SpoolPickerField(
+                                value = if (count == 0) "无料盘" else "已选 $count 个",
+                                onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
+                                    {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        viewModel.onSpoolPickerOpened()
+                                        showSpoolPicker = true
+                                    }
+                                } else null,
+                                modifier = Modifier.weight(1f),
+                                label = "选择料盘"
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PriceField(
+                                label = "单卷价",
+                                value = state.unitPriceInput,
+                                isError = state.unitPriceError,
+                                onValueChange = viewModel::onUnitPriceChange,
+                                modifier = Modifier.weight(1f)
+                            )
+                            PriceField(
+                                label = "总价",
+                                value = state.totalPriceInput,
+                                isError = state.totalPriceError,
+                                onValueChange = viewModel::onTotalPriceChange,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        CompactNoteField(
+                            value = state.note,
+                            onValueChange = viewModel::onNoteChange
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PriceField(
-                            label = "单卷价",
-                            value = state.unitPriceInput,
-                            isError = state.unitPriceError,
-                            onValueChange = viewModel::onUnitPriceChange,
-                            modifier = Modifier.weight(1f)
-                        )
-                        PriceField(
-                            label = "总价",
-                            value = state.totalPriceInput,
-                            isError = state.totalPriceError,
-                            onValueChange = viewModel::onTotalPriceChange,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    CompactNoteField(
-                        value = state.note,
-                        onValueChange = viewModel::onNoteChange
-                    )
                 }
             }
         }
@@ -375,12 +418,13 @@ private fun PreviewCard(
     brandName: String?,
     typeName: String?,
     colorSpec: ColorSpec?,
-    unitWeightGrams: Int?
+    unitWeightGrams: Int?,
+    extraHeight: Dp = 0.dp
 ) {
     val scheme = MaterialTheme.colorScheme
     WorkshopCard(cornerRadius = 18.dp) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp + extraHeight / 2),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -443,6 +487,30 @@ private fun PreviewCard(
             )
         }
     }
+}
+
+/** 入库页三张卡片各自分得的富余高度（px）；三份之和严格等于总富余高度。 */
+internal data class InboundExtraAllocation(
+    val previewPx: Int,
+    val infoPx: Int,
+    val pricePx: Int
+) {
+    val totalPx: Int get() = previewPx + infoPx + pricePx
+}
+
+/**
+ * 把视口富余高度按 14% / 34% / 52% 分给「待入库摘要卡 / 耗材信息卡 / 重量价格卡」。
+ * 纯整数运算并让最后一份吃余数，确保三份相加不回丢像素；无富余或内容超屏时返回全 0。
+ */
+internal fun allocateInboundExtra(totalPx: Int): InboundExtraAllocation {
+    if (totalPx <= 0) return InboundExtraAllocation(0, 0, 0)
+    val preview = totalPx * 14 / 100
+    val info = totalPx * 34 / 100
+    return InboundExtraAllocation(
+        previewPx = preview,
+        infoPx = info,
+        pricePx = totalPx - preview - info
+    )
 }
 
 /**

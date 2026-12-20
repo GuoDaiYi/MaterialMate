@@ -346,7 +346,7 @@ private fun ColorStockColumn(
             .clickable(onClick = onClick)
             .semantics {
                 contentDescription =
-                    "${stock.name}色，${stock.rolls} 卷，剩余 ${Formatters.gramsToKgWithUnit(stock.remainingGrams)}，点击查看颜色库存详情"
+                    "${stock.name}色，${stock.rolls} 卷，剩余 ${Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams)}，点击查看颜色库存详情"
             }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -398,7 +398,7 @@ private fun ColorStockColumn(
             maxLines = 1
         )
         Text(
-            text = Formatters.gramsToKgWithUnit(stock.remainingGrams),
+            text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams),
             style = MaterialTheme.typography.labelSmall.tnum(),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
