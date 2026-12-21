@@ -31,13 +31,25 @@ class StatsRepositoryTest {
         var colorItems: List<InventoryItemEntity> = emptyList()
         var bucketRows: List<BucketUsageRow> = emptyList()
         var earliest: String? = null
+        var revision: Long = 1L
+        var dailyCalls = 0
+        var purchaseCalls = 0
+        var colorCalls = 0
 
-        override fun observeRevision(): Flow<Long> = flowOf(1L)
-        override suspend fun currentRevision(): Long = 1L
-        override suspend fun dailyUsage(startDate: String, endDate: String) =
-            daily.filter { it.businessDate in startDate..endDate }
-        override suspend fun allPurchases() = purchases
-        override suspend fun colorAggregates() = colors
+        override fun observeRevision(): Flow<Long> = flowOf(revision)
+        override suspend fun currentRevision(): Long = revision
+        override suspend fun dailyUsage(startDate: String, endDate: String): List<DailyUsageRow> {
+            dailyCalls++
+            return daily.filter { it.businessDate in startDate..endDate }
+        }
+        override suspend fun allPurchases(): List<PurchaseRecordEntity> {
+            purchaseCalls++
+            return purchases
+        }
+        override suspend fun colorAggregates(): List<ColorAggregateRow> {
+            colorCalls++
+            return colors
+        }
         // Emulate the normalised DAO contract: only rolls with exactly one
         // colour component whose name equals the requested colour.
         override suspend fun inStockByColor(name: String) = colorItems.filter { item ->
@@ -221,6 +233,58 @@ class StatsRepositoryTest {
         assertEquals(7000L, pla.latestCentsPerKg)
         assertEquals(6000L, pla.firstCentsPerKg)
         assertEquals(6333L, pla.averageCentsPerKg)
+    }
+
+    @Test
+    fun rangeSwitchReusesPricesAndColorStocksUntilRevisionChanges() = runBlocking {
+        val dao = FakeDao().apply {
+            daily = listOf(
+                DailyUsageRow("2026-12-10", 100, 650),
+                DailyUsageRow("2026-12-16", 50, 320)
+            )
+            colors = listOf(
+                ColorAggregateRow("红", "#E53935", componentCount = 1, rolls = 1, grams = 500)
+            )
+            purchases = listOf(
+                PurchaseRecordEntity(
+                    id = "p1", inboundDate = "2026-12-01", recordedAt = 1L,
+                    brandName = "拓竹", typeName = "PLA", subtypeName = "Basic", colorName = "红",
+                    unitWeightGrams = 1000, rolls = 1, amountCents = 6000
+                )
+            )
+        }
+        val repository = StatsRepository(dao)
+        val week = repository.loadHome(StatsRange.LAST_7_DAYS, today)
+        assertEquals(1, dao.purchaseCalls)
+        assertEquals(1, dao.colorCalls)
+        // Current window + previous equal-length window; today's row is reused
+        // from the window query instead of issuing a third daily query.
+        assertEquals(2, dao.dailyCalls)
+
+        val month = repository.loadHome(StatsRange.LAST_30_DAYS, today)
+        assertEquals(30, month.trend.buckets.size)
+        assertEquals(1, dao.purchaseCalls)
+        assertEquals(1, dao.colorCalls)
+        assertEquals(week.trend.priceSpecs, month.trend.priceSpecs)
+        assertEquals(week.trend.colorStocks, month.trend.colorStocks)
+        assertEquals(4, dao.dailyCalls)
+
+        // A new revision invalidates the cache and picks up fresh purchases/stock.
+        dao.revision = 2L
+        dao.colors = listOf(
+            ColorAggregateRow("红", "#E53935", componentCount = 1, rolls = 1, grams = 500),
+            ColorAggregateRow("白", "#FFFFFF", componentCount = 1, rolls = 1, grams = 200)
+        )
+        dao.purchases = dao.purchases + PurchaseRecordEntity(
+            id = "p2", inboundDate = "2026-12-12", recordedAt = 2L,
+            brandName = "拓竹", typeName = "PLA", subtypeName = "Basic", colorName = "红",
+            unitWeightGrams = 1000, rolls = 1, amountCents = 7000
+        )
+        val refreshed = repository.loadHome(StatsRange.LAST_7_DAYS, today)
+        assertEquals(2, dao.purchaseCalls)
+        assertEquals(2, dao.colorCalls)
+        assertEquals(listOf("红", "白"), refreshed.trend.colorStocks.map { it.name })
+        assertEquals(7000L, refreshed.trend.priceSpecs.single().latestCentsPerKg)
     }
 
     @Test

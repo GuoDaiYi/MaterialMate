@@ -24,6 +24,10 @@ interface StockEventDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(event: StockEventEntity): Long
 
+    /** Appends a batch of events in one prepared statement / round-trip, preserving list order. */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(events: List<StockEventEntity>): List<Long>
+
     /** Live per-roll history, oldest first (id is the insertion order). */
     @Query("SELECT * FROM stock_event WHERE itemId = :itemId ORDER BY id ASC")
     fun observeForItem(itemId: String): Flow<List<StockEventEntity>>

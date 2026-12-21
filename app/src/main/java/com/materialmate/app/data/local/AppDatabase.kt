@@ -199,8 +199,35 @@ internal object RevisionSchema {
         "CAST(ROUND((-${row}.gramsDelta) * 1.0 * ${row}.unitPriceCents / " +
             "(CASE WHEN ${row}.unitWeightGrams <= 0 THEN 1 ELSE ${row}.unitWeightGrams END)) AS INTEGER)"
 
+    private val dailyTriggerNames = listOf(
+        "trg_usage_daily_ai",
+        "trg_usage_daily_ad",
+        "trg_usage_daily_au"
+    )
+
+    private val expectedTriggerNames: List<String> = bumpedTables.flatMap { table ->
+        listOf("ai", "au", "ad").map { suffix -> "trg_revision_${table}_$suffix" }
+    } + dailyTriggerNames + StockEventSchema.GUARD_TRIGGERS
+
+    /**
+     * One sqlite_master lookup replaces ~29 `CREATE TRIGGER IF NOT EXISTS`
+     * statements on every app open once the schema is up to date. If any
+     * trigger is missing (legacy/development DB) all of them are re-ensured
+     * exactly as before.
+     */
+    private fun hasAllTriggers(db: SupportSQLiteDatabase): Boolean {
+        val placeholders = expectedTriggerNames.joinToString(",") { "?" }
+        db.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ($placeholders)",
+            expectedTriggerNames.toTypedArray()
+        ).use { cursor ->
+            return cursor.moveToFirst() && cursor.getInt(0) == expectedTriggerNames.size
+        }
+    }
+
     fun ensure(db: SupportSQLiteDatabase) {
         db.execSQL("INSERT OR IGNORE INTO `data_revision` (`id`, `revision`) VALUES (1, 0)")
+        if (hasAllTriggers(db)) return
         for (table in bumpedTables) {
             for ((suffix, event) in listOf("ai" to "INSERT", "au" to "UPDATE", "ad" to "DELETE")) {
                 val trigger = "trg_revision_${table}_$suffix"

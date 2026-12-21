@@ -62,11 +62,21 @@ internal fun shortRollNumber(ticketNo: String): String {
 }
 
 /** 卡片只显示月/日，完整日期放在单卷详情里。 */
-internal fun shortInboundDate(value: String): String =
-    runCatching {
+internal fun shortInboundDate(value: String): String {
+    // 入库日期固定存为 yyyy-MM-dd；滚动时每张卡都会调用，优先走无分配的切片快路径，
+    // 避免每次解析 LocalDate 与 String.format。
+    if (value.length == 10 && value[4] == '-' && value[7] == '-') {
+        val month = value.substring(5, 7)
+        val day = value.substring(8, 10)
+        if (month.all { it.isDigit() } && day.all { it.isDigit() }) {
+            return "$month/$day"
+        }
+    }
+    return runCatching {
         val date = LocalDate.parse(value)
         "%02d/%02d".format(date.monthValue, date.dayOfMonth)
     }.getOrDefault(value)
+}
 
 /** 单卷卡右侧的料盘胶囊：已绑定显示盘号，未绑定显示「绑定料盘」。 */
 @Composable

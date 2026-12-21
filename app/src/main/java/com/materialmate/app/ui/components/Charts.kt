@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -271,29 +272,29 @@ fun MultiLineChart(
     val axisStyle = MaterialTheme.typography.labelSmall.copy(color = scheme.onSurfaceVariant)
     val gridColor = scheme.outlineVariant
 
-    val allValues = series.flatMap { entry -> entry.values.filterNotNull() }
-    val rawMin = (allValues.minOrNull() ?: 0.0).let { if (includeZero) minOf(0.0, it) else it }
-    val rawMax = allValues.maxOrNull() ?: 0.0
-    val padding = if (rawMax > rawMin) (rawMax - rawMin) * 0.12 else 1.0
-    val scale = niceScale(
-        // includeZero 的图表（库存走势）纵轴从 0 起，不能在 0 以下留出负刻度
-        min = if (includeZero) 0.0 else if (rawMax > rawMin) rawMin - padding else rawMin * 0.9,
-        max = if (rawMax > rawMin) rawMax + padding else rawMax * 1.1 + 1.0,
-        targetTicks = 3
-    )
-    val ticks = scale.ticks()
-    val axisWidth = ticks.maxOf { measurer.measure(axisText(it), axisStyle).size.width }
-    val selection = Modifier.chartSelection(labels.size, axisWidth, 6.dp, onSelect)
+    val data = remember(labels, series, includeZero) { buildLineChartData(labels, series, includeZero) }
+    val text = remember(data, labels, axisStyle, axisText, measurer, emptyText) {
+        measureLineChartText(data, labels, axisText, measurer, axisStyle, emptyText)
+    }
+    val selection = Modifier.chartSelection(labels.size, text.axisWidth, 6.dp, onSelect)
 
     Canvas(modifier = modifier.fillMaxWidth().height(height).then(selection)) {
-        if (labels.isEmpty() || allValues.isEmpty()) {
-            drawEmptyText(measurer, emptyText, axisStyle)
+        if (labels.isEmpty() || !data.hasValues) {
+            text.emptyLayout?.let { layout ->
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = Offset(
+                        x = (size.width - layout.size.width) / 2f,
+                        y = (size.height - layout.size.height) / 2f
+                    )
+                )
+            }
             return@Canvas
         }
 
-        val yLabelWidth = axisWidth
+        val yLabelWidth = text.axisWidth
         val labelGap = 6.dp.toPx()
-        val axisLabelHeight = measurer.measure("0", axisStyle).size.height
+        val axisLabelHeight = text.axisLabelHeight
 
         val plotLeft = yLabelWidth + labelGap
         val plotRight = size.width - 6.dp.toPx()
@@ -305,15 +306,15 @@ fun MultiLineChart(
             drawRect(scheme.primary.copy(alpha = 0.12f), Offset(plotLeft + selectedIndex * slot, plotTop), Size(slot, plotHeight))
         }
 
-        ticks.forEach { value ->
-            val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
+        data.ticks.forEachIndexed { index, value ->
+            val y = plotBottom - ((value - data.scale.min) / data.scale.span).toFloat() * plotHeight
             drawLine(
                 color = gridColor,
                 start = Offset(plotLeft, y),
                 end = Offset(plotRight, y),
                 strokeWidth = 1.dp.toPx()
             )
-            val layout = measurer.measure(axisText(value), axisStyle)
+            val layout = text.tickLayouts[index]
             drawText(
                 textLayoutResult = layout,
                 topLeft = Offset(
@@ -323,8 +324,6 @@ fun MultiLineChart(
             )
         }
 
-        val labelEvery = ceil(labels.size / 6.0).toInt().coerceAtLeast(1)
-
         series.forEach { entry ->
             // 有点的月份才画点；相邻两点之间直接连线，跨过没有采购的月份时也保持连续
             val path = Path()
@@ -332,7 +331,7 @@ fun MultiLineChart(
             entry.values.forEachIndexed { index, value ->
                 if (value == null) return@forEachIndexed
                 val x = plotLeft + slot * (index + 0.5f)
-                val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
+                val y = plotBottom - ((value - data.scale.min) / data.scale.span).toFloat() * plotHeight
                 if (started) {
                     path.lineTo(x, y)
                 } else {
@@ -359,7 +358,7 @@ fun MultiLineChart(
                 entry.values.forEachIndexed { index, value ->
                     if (value == null) return@forEachIndexed
                     val x = plotLeft + slot * (index + 0.5f)
-                    val y = plotBottom - ((value - scale.min) / scale.span).toFloat() * plotHeight
+                    val y = plotBottom - ((value - data.scale.min) / data.scale.span).toFloat() * plotHeight
                     drawCircle(color = entry.color, radius = 3.dp.toPx(), center = Offset(x, y))
                     drawCircle(
                         color = scheme.surface,
@@ -370,9 +369,7 @@ fun MultiLineChart(
             }
         }
 
-        labels.forEachIndexed { index, label ->
-            if (index % labelEvery != 0) return@forEachIndexed
-            val layout = measurer.measure(label, axisStyle)
+        text.xLabelLayouts.forEach { (index, layout) ->
             drawText(
                 textLayoutResult = layout,
                 topLeft = Offset(
@@ -382,6 +379,62 @@ fun MultiLineChart(
             )
         }
     }
+}
+
+private data class LineChartData(
+    val scale: AxisScale,
+    val ticks: List<Double>,
+    val hasValues: Boolean
+)
+
+private data class LineChartTextLayouts(
+    val tickLayouts: List<TextLayoutResult>,
+    val xLabelLayouts: List<Pair<Int, TextLayoutResult>>,
+    val emptyLayout: TextLayoutResult?,
+    val axisWidth: Int,
+    val axisLabelHeight: Int
+)
+
+private fun buildLineChartData(
+    labels: List<String>,
+    series: List<ChartSeries>,
+    includeZero: Boolean
+): LineChartData {
+    val allValues = series.flatMap { entry -> entry.values.filterNotNull() }
+    val rawMin = (allValues.minOrNull() ?: 0.0).let { if (includeZero) minOf(0.0, it) else it }
+    val rawMax = allValues.maxOrNull() ?: 0.0
+    val padding = if (rawMax > rawMin) (rawMax - rawMin) * 0.12 else 1.0
+    val scale = niceScale(
+        // includeZero 的图表（库存走势）纵轴从 0 起，不能在 0 以下留出负刻度
+        min = if (includeZero) 0.0 else if (rawMax > rawMin) rawMin - padding else rawMin * 0.9,
+        max = if (rawMax > rawMin) rawMax + padding else rawMax * 1.1 + 1.0,
+        targetTicks = 3
+    )
+    return LineChartData(scale = scale, ticks = scale.ticks(), hasValues = labels.isNotEmpty() && allValues.isNotEmpty())
+}
+
+private fun measureLineChartText(
+    data: LineChartData,
+    labels: List<String>,
+    axisText: (Double) -> String,
+    measurer: TextMeasurer,
+    axisStyle: TextStyle,
+    emptyText: String
+): LineChartTextLayouts {
+    val tickLayouts = data.ticks.map { measurer.measure(axisText(it), axisStyle) }
+    val every = ceil(labels.size / 6.0).toInt().coerceAtLeast(1)
+    val xLabelLayouts = buildList {
+        labels.forEachIndexed { index, label ->
+            if (index % every == 0) add(index to measurer.measure(label, axisStyle))
+        }
+    }
+    return LineChartTextLayouts(
+        tickLayouts = tickLayouts,
+        xLabelLayouts = xLabelLayouts,
+        emptyLayout = if (data.hasValues) null else measurer.measure(emptyText, axisStyle),
+        axisWidth = tickLayouts.maxOfOrNull { it.size.width } ?: 0,
+        axisLabelHeight = measurer.measure("0", axisStyle).size.height
+    )
 }
 
 internal fun Modifier.chartSelection(

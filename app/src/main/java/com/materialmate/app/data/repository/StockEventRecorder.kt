@@ -49,29 +49,55 @@ internal class StockEventRecorder(database: AppDatabase) {
         detail: String = "",
         occurredAt: Long = System.currentTimeMillis()
     ): Long = dao.insert(
-        StockEventEntity(
-            itemId = item.id,
-            ticketNo = item.ticketNo,
-            eventType = eventType.storageValue,
-            occurredAt = occurredAt,
-            businessDate = BusinessDates.dayStringOf(occurredAt),
+        event(
+            item = item,
+            eventType = eventType,
             deltaGrams = deltaGrams,
             remainingAfter = remainingAfter,
             statusAfter = statusAfter,
-            unitWeightGrams = item.unitWeightGrams,
-            unitPriceCents = item.unitPriceCents,
-            brandName = item.brandName,
-            typeName = item.typeName,
-            subtypeName = item.subtypeName,
-            brandId = item.brandId,
-            typeId = item.typeId,
-            subtypeId = item.subtypeId,
-            colorName = item.colorName,
-            colorHex = item.colorHex,
-            colorHexes = item.colorHexes,
-            note = item.note,
+            referenceLogId = referenceLogId,
             detail = detail,
-            referenceLogId = referenceLogId
+            occurredAt = occurredAt
         )
     )
+
+    /** Builds one event row; callers batching many rows share one timestamp / business day. */
+    internal fun event(
+        item: InventoryItemEntity,
+        eventType: StockEventType,
+        deltaGrams: Int,
+        remainingAfter: Int = item.remainingGrams,
+        statusAfter: String = item.status,
+        referenceLogId: Long? = null,
+        detail: String = "",
+        occurredAt: Long = System.currentTimeMillis(),
+        businessDate: String = BusinessDates.dayStringOf(occurredAt)
+    ): StockEventEntity = StockEventEntity(
+        itemId = item.id,
+        ticketNo = item.ticketNo,
+        eventType = eventType.storageValue,
+        occurredAt = occurredAt,
+        businessDate = businessDate,
+        deltaGrams = deltaGrams,
+        remainingAfter = remainingAfter,
+        statusAfter = statusAfter,
+        unitWeightGrams = item.unitWeightGrams,
+        unitPriceCents = item.unitPriceCents,
+        brandName = item.brandName,
+        typeName = item.typeName,
+        subtypeName = item.subtypeName,
+        brandId = item.brandId,
+        typeId = item.typeId,
+        subtypeId = item.subtypeId,
+        colorName = item.colorName,
+        colorHex = item.colorHex,
+        colorHexes = item.colorHexes,
+        note = item.note,
+        detail = detail,
+        referenceLogId = referenceLogId
+    )
+
+    /** Appends a batch of already built event rows in insertion order. */
+    suspend fun appendEvents(events: List<StockEventEntity>): List<Long> =
+        if (events.isEmpty()) emptyList() else dao.insertAll(events)
 }

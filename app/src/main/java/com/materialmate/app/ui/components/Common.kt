@@ -284,6 +284,32 @@ fun SpoolGauge(
                     null
                 }
 
+                // 笔刷 / 颜色在缓存阶段算好，onDrawBehind 每帧只提交绘制，不再分配对象。
+                val neutralRibStroke = Stroke(
+                    width = max(radius(1.05f), 0.62f),
+                    cap = StrokeCap.Round
+                )
+                val filledRibStroke = Stroke(
+                    width = max(radius(1.75f), 0.92f),
+                    cap = StrokeCap.Round
+                )
+                val windowOutlineStroke = Stroke(
+                    width = max(radius(1.31f), 0.72f),
+                    join = StrokeJoin.Round
+                )
+                val hubOutlineStroke = Stroke(width = max(radius(1.5f), 0.8f))
+                val holeOutlineStroke = Stroke(width = max(radius(0.9f), 0.6f))
+                val outerStroke = Stroke(width = max(radius(1.1f), 0.7f))
+                val outerColor = scheme.onSurface.copy(alpha = 0.9f)
+                val hubSectorSize = Size(radius(12f) * 2f, radius(12f) * 2f)
+                val hubSectorTopLeft = Offset(
+                    center.x - radius(12f),
+                    center.y - radius(12f)
+                )
+                val ribColors = IntArray(ribPaths.size) { index ->
+                    bandOfRib[index] % filamentColors.size
+                }
+
                 onDrawBehind {
                     // 盘面
                     drawCircle(
@@ -296,22 +322,14 @@ fun SpoolGauge(
                     for (window in windows) {
                         drawPath(window, color = windowBase)
                     }
-                    val neutralRibStroke = Stroke(
-                        width = max(radius(1.05f), 0.62f),
-                        cap = StrokeCap.Round
-                    )
                     ribPaths.forEach { path ->
                         drawPath(path = path, color = ribColor, style = neutralRibStroke)
                     }
 
                     // 剩余部分的筋条按圈染色；未剩余部分保持中性灰
-                    val filledRibStroke = Stroke(
-                        width = max(radius(1.75f), 0.92f),
-                        cap = StrokeCap.Round
-                    )
                     fun drawColoredRibs() {
                         ribPaths.forEachIndexed { index, path ->
-                            val color = filamentColors[bandOfRib[index] % filamentColors.size]
+                            val color = filamentColors[ribColors[index]]
                             drawPath(path = path, color = color, style = filledRibStroke)
                         }
                     }
@@ -326,10 +344,7 @@ fun SpoolGauge(
                         drawPath(
                             path = window,
                             color = windowOutline,
-                            style = Stroke(
-                                width = max(radius(1.31f), 0.72f),
-                                join = StrokeJoin.Round
-                            )
+                            style = windowOutlineStroke
                         )
                     }
 
@@ -344,30 +359,30 @@ fun SpoolGauge(
                             // 极小重叠消除扇形间的抗锯齿缝隙
                             sweepAngle = hubStep + 0.6f,
                             useCenter = true,
-                            topLeft = Offset(center.x - hubRadius, center.y - hubRadius),
-                            size = Size(hubRadius * 2f, hubRadius * 2f)
+                            topLeft = hubSectorTopLeft,
+                            size = hubSectorSize
                         )
                     }
                     drawCircle(
                         color = hubOutline,
                         radius = hubRadius,
                         center = center,
-                        style = Stroke(width = max(radius(1.5f), 0.8f))
+                        style = hubOutlineStroke
                     )
                     drawCircle(color = holeColor, radius = radius(5f), center = center)
                     drawCircle(
                         color = hubOutline,
                         radius = radius(5f),
                         center = center,
-                        style = Stroke(width = max(radius(0.9f), 0.6f))
+                        style = holeOutlineStroke
                     )
 
                     // 最外圈细线
                     drawCircle(
-                        color = scheme.onSurface.copy(alpha = 0.9f),
+                        color = outerColor,
                         radius = radius(46.5f),
                         center = center,
-                        style = Stroke(width = max(radius(1.1f), 0.7f))
+                        style = outerStroke
                     )
                 }
             }

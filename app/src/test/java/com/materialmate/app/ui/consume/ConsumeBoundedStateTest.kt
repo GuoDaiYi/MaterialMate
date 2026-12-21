@@ -255,6 +255,20 @@ class ConsumeBoundedStateTest {
     }
 
     @Test
+    fun closedSheetSnapshotKeepsMainListLoadedButMarksSheetDataUnloaded() {
+        val closedSnapshot = snapshot(key = key(open = false), logs = 3, totalLogs = 5)
+        val closed = state(closedSnapshot, ConsumeDraft(addSheetOpen = false))
+        assertTrue(closed.dataLoaded)
+        assertFalse(closed.sheetDataLoaded)
+        assertEquals(3, closed.consumptions.size)
+
+        val openSnapshot = snapshot(key = key(open = true), logs = 3, totalLogs = 5)
+        val opening = state(openSnapshot, ConsumeDraft(addSheetOpen = true))
+        assertTrue(opening.dataLoaded)
+        assertTrue(opening.sheetDataLoaded)
+    }
+
+    @Test
     fun uiStateCarriesTodaysUsageFromTheDailyAggregateSnapshot() {
         val snap = snapshot(key = key()).copy(todayGrams = 135, todayCostCents = 420)
         val state = state(snap, ConsumeDraft())

@@ -1,6 +1,7 @@
 package com.materialmate.app.ui.consume
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -104,3 +105,11 @@ fun formatConsumeTime(
     occurredAt: Long,
     zoneId: ZoneId = ZoneId.systemDefault()
 ): String = Instant.ofEpochMilli(occurredAt).atZone(zoneId).format(CONSUME_TIME_FORMATTER)
+
+private val CONSUME_HM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+internal fun consumeRecordDay(millis: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalDate =
+    Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate()
+
+internal fun formatConsumeHourMinute(millis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(millis).atZone(zoneId).format(CONSUME_HM_FORMATTER)

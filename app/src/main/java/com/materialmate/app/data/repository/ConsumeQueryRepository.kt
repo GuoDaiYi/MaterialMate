@@ -10,7 +10,10 @@ import com.materialmate.app.data.local.entity.SpoolEntity
 import com.materialmate.app.data.local.entity.SpoolRecord
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
@@ -292,11 +295,17 @@ class ConsumeQueryRepository(private val database: AppDatabase) {
             append(" ORDER BY ").append(ROLL_ORDER_2).append(" LIMIT 1")
             append(") ORDER BY rc.position ASC")
         }
-        return groups.map { (label, count) ->
-            val hexes = query(hexSql, (listOf(label) + subArgs).toTypedArray()) { cursor ->
-                buildList { while (cursor.moveToNext()) add(cursor.text("hex")) }
-            }
-            ConsumeQuickOption(label = label, count = count, hexes = hexes)
+        // One small lookup per colour group; run them concurrently instead of
+        // serializing 15+ round-trips while the pick sheet opens.
+        return coroutineScope {
+            groups.map { (label, count) ->
+                async {
+                    val hexes = query(hexSql, (listOf(label) + subArgs).toTypedArray()) { cursor ->
+                        buildList { while (cursor.moveToNext()) add(cursor.text("hex")) }
+                    }
+                    ConsumeQuickOption(label = label, count = count, hexes = hexes)
+                }
+            }.awaitAll()
         }
     }
 

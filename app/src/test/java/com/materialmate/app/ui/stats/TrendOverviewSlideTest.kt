@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * 消耗总览下方图表区切换的滑动方向（上方数值区不参与横向滑动）：
  * - 时间分段按界面上的左右顺序判断（右侧新图从右滑入，左侧新图从左滑入）；
- * - 同一窗口内「用量 → 金额」为前进，反向为返回；
+ * - 同一窗口内切换「用量 / 金额」不横移（返回 0），柱形图原地直接变化高度；
  * - 范围变化优先于口径（正常交互不会同时改两者）。
  */
 class TrendOverviewSlideTest {
@@ -45,16 +45,16 @@ class TrendOverviewSlideTest {
     }
 
     @Test
-    fun metricOnlyChangeUsesUsageThenCostOrder() {
+    fun metricOnlyChangeStaysInPlaceWithoutHorizontalSlide() {
         assertEquals(
-            1,
+            0,
             trendChartSlideDirection(
                 StatsRange.LAST_30_DAYS, TrendMetric.USAGE,
                 StatsRange.LAST_30_DAYS, TrendMetric.COST
             )
         )
         assertEquals(
-            -1,
+            0,
             trendChartSlideDirection(
                 StatsRange.LAST_30_DAYS, TrendMetric.COST,
                 StatsRange.LAST_30_DAYS, TrendMetric.USAGE
@@ -65,7 +65,7 @@ class TrendOverviewSlideTest {
     @Test
     fun unchangedAndRangeFirstFallbackAreStable() {
         assertEquals(
-            1,
+            0,
             trendChartSlideDirection(
                 StatsRange.LAST_30_DAYS, TrendMetric.USAGE,
                 StatsRange.LAST_30_DAYS, TrendMetric.USAGE

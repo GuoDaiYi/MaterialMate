@@ -294,10 +294,11 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
                 )
                 return@Column
             }
-            val maxGrams = stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L)
+            val maxGrams = remember(stocks) { stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L) }
+            val rows = remember(stocks) { stocks.chunked(COLOR_STOCK_COLUMNS) }
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                stocks.chunked(COLOR_STOCK_COLUMNS).forEach { row ->
+                rows.forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -351,12 +352,15 @@ private fun ColorStockColumn(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val barColor = filamentDisplayColor(
-            hex = stock.hex,
-            isDark = scheme.surface.luminance() < 0.5f,
-            onSurface = scheme.onSurface,
-            onSurfaceVariant = scheme.onSurfaceVariant
-        )
+        val isDark = scheme.surface.luminance() < 0.5f
+        val barColor = remember(stock.hex, isDark, scheme.onSurface, scheme.onSurfaceVariant) {
+            filamentDisplayColor(
+                hex = stock.hex,
+                isDark = isDark,
+                onSurface = scheme.onSurface,
+                onSurfaceVariant = scheme.onSurfaceVariant
+            )
+        }
         Box(
             modifier = Modifier
                 .width(COLOR_STOCK_BAR_WIDTH)

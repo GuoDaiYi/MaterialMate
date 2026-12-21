@@ -59,6 +59,14 @@ data class TodayUsage(
  */
 class StatsRepository(private val dao: StatsDao) {
 
+    private data class PriceCacheKey(val revision: Long, val today: LocalDate)
+
+    private val cacheLock = Any()
+    @Volatile
+    private var cachedPrices: Pair<PriceCacheKey, List<SpecPrice>>? = null
+    @Volatile
+    private var cachedColorStocks: Pair<Long, List<ColorStock>>? = null
+
     fun observeRevision(): Flow<Long> = dao.observeRevision()
 
     /** Loads only today's aggregate row; never materialises individual logs. */
@@ -102,8 +110,13 @@ class StatsRepository(private val dao: StatsDao) {
         val totalGrams = buckets.sumOf { it.usageGrams }
         val totalCost = buckets.sumOf { it.usageCostCents }
 
-        val prices = loadPrices(today)
-        val colorStocks = buildColorStocks()
+        // Price specs and colour stock do not depend on the selected trend
+        // range. They are keyed by the database revision (and, for prices,
+        // the calendar day) so switching 7d / 30d / 1y only re-reads usage_daily
+        // instead of re-scanning all purchases and inventory rows.
+        val revision = dao.currentRevision()
+        val prices = loadPricesCached(revision, today)
+        val colorStocks = loadColorStocksCached(revision)
         val overview = buildOverview(
             range = range,
             window = window,
@@ -121,14 +134,36 @@ class StatsRepository(private val dao: StatsDao) {
             hasData = true,
             overview = overview
         )
-        // The last bucket of a monthly window is month-to-date, not "today".
-        // Always ask for today's own day row.
-        val todayUsage = loadTodayUsage(today)
+        // The window query always includes today's own row (every resolved
+        // bucket ends today), so reuse it for the "today" summary instead of
+        // issuing a second identical query.
+        val todayRow = daily.firstOrNull { it.businessDate == today.toString() }
         return StatsHome(
             trend = stats,
-            todayGrams = todayUsage.grams,
-            todayCostCents = todayUsage.costCents
+            todayGrams = todayRow?.grams ?: 0L,
+            todayCostCents = todayRow?.costCents ?: 0L
         )
+    }
+
+    private suspend fun loadPricesCached(revision: Long?, today: LocalDate): List<SpecPrice> {
+        if (revision == null) return loadPrices(today)
+        val key = PriceCacheKey(revision, today)
+        synchronized(cacheLock) {
+            cachedPrices?.takeIf { it.first == key }?.let { return it.second }
+        }
+        val fresh = loadPrices(today)
+        synchronized(cacheLock) { cachedPrices = key to fresh }
+        return fresh
+    }
+
+    private suspend fun loadColorStocksCached(revision: Long?): List<ColorStock> {
+        if (revision == null) return buildColorStocks()
+        synchronized(cacheLock) {
+            cachedColorStocks?.takeIf { it.first == revision }?.let { return it.second }
+        }
+        val fresh = buildColorStocks()
+        synchronized(cacheLock) { cachedColorStocks = revision to fresh }
+        return fresh
     }
 
     /**
@@ -228,7 +263,7 @@ class StatsRepository(private val dao: StatsDao) {
 
     /** Loads one color's detail on demand, using the same share/value rules as the dashboard. */
     suspend fun loadColorDetail(name: String): ColorStockDetail? {
-        val stock = buildColorStocks().firstOrNull { it.name == name } ?: return null
+        val stock = loadColorStocksCached(dao.currentRevision()).firstOrNull { it.name == name } ?: return null
         // The DAO selects only rolls with exactly one roll_color row whose
         // normalised name equals `name`; no parsing of legacy snapshot columns
         // happens here, so roll_color is the single authority.

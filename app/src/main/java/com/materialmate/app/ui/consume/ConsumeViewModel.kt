@@ -32,6 +32,8 @@ import com.materialmate.app.ui.inventory.typeLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,7 +90,15 @@ data class ConsumptionRecord(
     val hexes: List<String>,
     val grams: Int,
     val editable: Boolean,
-    val uneditableReason: String?
+    val uneditableReason: String?,
+    /** 列表滚动时直接读取预计算好的本地日期 / 时分 / 副标题，避免每行重组都做时区与字符串拼接。 */
+    val displayDate: LocalDate = consumeRecordDay(log.occurredAt),
+    val displayTime: String = formatConsumeHourMinute(log.occurredAt),
+    val materialLine: String = listOfNotNull(
+        shortNumber ?: "已删除",
+        log.colorName.takeIf { it.isNotBlank() },
+        spoolNumber
+    ).joinToString(" · ")
 ) {
     val id: Long get() = log.id
     val occurredAt: Long get() = log.occurredAt
@@ -221,6 +231,8 @@ data class ConsumeUiState(
     val todayCostCents: Long = 0,
     /** 首次有界快照尚未到达时为 false，用于区分加载中与真正空数据。 */
     val dataLoaded: Boolean = false,
+    /** 添加抽屉打开后、针对抽屉的选项 / 候选快照已到达；抽屉关闭时为 false。 */
+    val sheetDataLoaded: Boolean = false,
     val result: ConsumeResult? = null,
     val message: String? = null
 ) {
@@ -803,59 +815,123 @@ class ConsumeViewModel(
 
     private suspend fun loadSnapshot(key: ConsumeQueryKey, day: LocalDate): ConsumeSnapshot {
         val filter = key.pick.toFilter()
-        val availableRollCount = queries.consumableRollCount()
-        val colorOptions = queries.colorOptions(filter).map { it.toUiOption() }
-        val brandOptions = queries.brandOptions(filter).map { it.toUiOption() }
-        val typeOptions = queries.typeOptions(filter).map { it.toUiOption() }
-        val candidateActive = key.addSheetOpen && filter.isActive
-        val candidateTotal = if (candidateActive) queries.countCandidates(filter) else 0
-        val candidates = if (candidateActive && candidateTotal > 0) {
-            queries.candidateRolls(filter, key.candidateLimit).map { it.toConsumableRoll() }
-        } else {
-            emptyList()
-        }
-        val selected = key.addRollId?.let { id -> queries.findConsumableRoll(id)?.toConsumableRoll() }
-        val totalConsumeCount = queries.consumeLogCount()
-        val consumptions = queries.recentConsumptions(key.logLimit).map { it.toConsumptionRecord() }
-        // 今日消耗与数据页的消耗趋势共用 usage_daily 的当天聚合行（不是按列表里已加载的页求和）。
-        val todayUsage = stats.loadTodayUsage(day)
-        val spoolTypes = queries.spoolTypes()
-        val availableSpoolTotal = queries.availableSpoolCount()
-        val availableSpools = if (availableSpoolTotal > 0) queries.availableSpools(key.spoolLimit) else emptyList()
-        val loaded = ConsumeSnapshot(
-            key = key,
-            loaded = true,
-            availableRollCount = availableRollCount,
-            colorOptions = colorOptions,
-            brandOptions = brandOptions,
-            typeOptions = typeOptions,
-            candidateTotal = candidateTotal,
-            candidates = candidates,
-            selectedRoll = selected,
-            consumptions = consumptions,
-            totalConsumeCount = totalConsumeCount,
-            todayGrams = todayUsage.grams,
-            todayCostCents = todayUsage.costCents,
-            spoolTypes = spoolTypes,
-            availableSpools = availableSpools,
-            availableSpoolTotal = availableSpoolTotal
-        )
-        if (key.addSheetOpen) {
-            if (key.addRollId == null && filter.isActive) {
-                // 唯一命中只由 SQL COUNT 决定；在草稿仍处于同一筛选时原子写入所选卷。
-                draft.update { it.afterCandidateLoad(key, candidateTotal, candidates) }
+        val sheetOpen = key.addSheetOpen
+        val pickStep = sheetOpen && key.addRollId == null
+        val bindingPromptOpen = _bindingPrompt.value != null
+        return coroutineScope {
+            // 一级菜单的主数据始终需要，先并行发起；添加抽屉打开时才加载
+            // 快速选择选项 / 候选 / 料盘字典，抽屉关闭时避免每次刷新都白跑
+            // 这些聚合与列表查询。
+            val countDeferred = async { queries.consumeLogCount() }
+            val logsDeferred = async {
+                queries.recentConsumptions(key.logLimit).map { it.toConsumptionRecord() }
             }
-            if (key.addRollId != null && selected == null) {
-                // 所选卷已被消耗/删除/不再可消耗：退回快速选择，不保留失效选择。
-                draft.update { current ->
-                    if (current.addRollId == key.addRollId) {
-                        current.copy(addRollId = null, pickedRoll = null, pendingSingleMatch = false, addInput = "")
-                    } else current
+            // 今日消耗与数据页的消耗趋势共用 usage_daily 的当天聚合行（不是按列表里已加载的页求和）。
+            val todayDeferred = async { stats.loadTodayUsage(day) }
+            val selectedDeferred = key.addRollId?.let { id ->
+                async { queries.findConsumableRoll(id)?.toConsumableRoll() }
+            }
+            val sheetDeferred = if (sheetOpen || bindingPromptOpen) async {
+                coroutineScope {
+                    val availableRollCountD = async { queries.consumableRollCount() }
+                    val colorOptionsD = async { queries.colorOptions(filter).map { it.toUiOption() } }
+                    val brandOptionsD = async { queries.brandOptions(filter).map { it.toUiOption() } }
+                    val typeOptionsD = async { queries.typeOptions(filter).map { it.toUiOption() } }
+                    val candidateActive = pickStep && filter.isActive
+                    val candidateTotalD = if (candidateActive) {
+                        async { queries.countCandidates(filter) }
+                    } else null
+                    val candidatesD = if (candidateActive) {
+                        async {
+                            val total = candidateTotalD!!.await()
+                            if (total > 0) {
+                                queries.candidateRolls(filter, key.candidateLimit).map { it.toConsumableRoll() }
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    } else null
+                    val spoolTypesD = async { queries.spoolTypes() }
+                    val availableSpoolTotalD = async { queries.availableSpoolCount() }
+                    val availableSpoolsD = async {
+                        val total = availableSpoolTotalD.await()
+                        if (total > 0) queries.availableSpools(key.spoolLimit) else emptyList()
+                    }
+                    SheetSnapshot(
+                        availableRollCount = availableRollCountD.await(),
+                        colorOptions = colorOptionsD.await(),
+                        brandOptions = brandOptionsD.await(),
+                        typeOptions = typeOptionsD.await(),
+                        candidateTotal = candidateTotalD?.await() ?: 0,
+                        candidates = candidatesD?.await().orEmpty(),
+                        spoolTypes = spoolTypesD.await(),
+                        availableSpools = availableSpoolsD.await(),
+                        availableSpoolTotal = availableSpoolTotalD.await()
+                    )
+                }
+            } else null
+
+            val totalConsumeCount = countDeferred.await()
+            val consumptions = logsDeferred.await()
+            val todayUsage = todayDeferred.await()
+            val selected = selectedDeferred?.await()
+            val sheet = sheetDeferred?.await()
+            val availableRollCount = sheet?.availableRollCount ?: 0
+            val colorOptions = sheet?.colorOptions.orEmpty()
+            val brandOptions = sheet?.brandOptions.orEmpty()
+            val typeOptions = sheet?.typeOptions.orEmpty()
+            val candidateTotal = sheet?.candidateTotal ?: 0
+            val candidates = sheet?.candidates.orEmpty()
+            val spoolTypes = sheet?.spoolTypes.orEmpty()
+            val availableSpools = sheet?.availableSpools.orEmpty()
+            val availableSpoolTotal = sheet?.availableSpoolTotal ?: 0
+            val loaded = ConsumeSnapshot(
+                key = key,
+                loaded = true,
+                availableRollCount = availableRollCount,
+                colorOptions = colorOptions,
+                brandOptions = brandOptions,
+                typeOptions = typeOptions,
+                candidateTotal = candidateTotal,
+                candidates = candidates,
+                selectedRoll = selected,
+                consumptions = consumptions,
+                totalConsumeCount = totalConsumeCount,
+                todayGrams = todayUsage.grams,
+                todayCostCents = todayUsage.costCents,
+                spoolTypes = spoolTypes,
+                availableSpools = availableSpools,
+                availableSpoolTotal = availableSpoolTotal
+            )
+            if (key.addSheetOpen) {
+                if (key.addRollId == null && filter.isActive) {
+                    // 唯一命中只由 SQL COUNT 决定；在草稿仍处于同一筛选时原子写入所选卷。
+                    draft.update { it.afterCandidateLoad(key, candidateTotal, candidates) }
+                }
+                if (key.addRollId != null && selected == null) {
+                    // 所选卷已被消耗/删除/不再可消耗：退回快速选择，不保留失效选择。
+                    draft.update { current ->
+                        if (current.addRollId == key.addRollId) {
+                            current.copy(addRollId = null, pickedRoll = null, pendingSingleMatch = false, addInput = "")
+                        } else current
+                    }
                 }
             }
+            loaded
         }
-        return loaded
     }
+
+    private data class SheetSnapshot(
+        val availableRollCount: Int,
+        val colorOptions: List<QuickOption>,
+        val brandOptions: List<QuickOption>,
+        val typeOptions: List<QuickOption>,
+        val candidateTotal: Int,
+        val candidates: List<ConsumableRoll>,
+        val spoolTypes: List<SpoolTypeEntity>,
+        val availableSpools: List<SpoolRecord>,
+        val availableSpoolTotal: Int
+    )
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
@@ -905,7 +981,8 @@ internal fun buildConsumeUiState(
     val key = snapshot.key
     // 快速选项与候选只在「快速选择」步骤展示：数量步骤、关闭抽屉后都不重复暴露。
     val onPickStep = draft.addSheetOpen && draft.addRollId == null
-    val pickDataReady = snapshot.loaded && key != null && key.addSheetOpen && key.pick == pick
+    val pickDataReady = snapshot.loaded && key != null && key.addSheetOpen &&
+        key.addRollId == null && key.pick == pick
     val adjustRecord = draft.adjustLogId?.let { id -> snapshot.consumptions.firstOrNull { it.log.id == id } }
     val adjust = adjustRecord?.let { record ->
         val item = record.item
@@ -988,6 +1065,7 @@ internal fun buildConsumeUiState(
         todayGrams = snapshot.todayGrams,
         todayCostCents = snapshot.todayCostCents,
         dataLoaded = snapshot.loaded,
+        sheetDataLoaded = snapshot.loaded && key != null && key.addSheetOpen,
         result = runtime.result,
         message = runtime.message
     )

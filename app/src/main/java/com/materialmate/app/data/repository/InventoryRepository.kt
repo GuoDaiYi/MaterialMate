@@ -137,6 +137,50 @@ class InventoryRepository(
      */
     private val stockEvents = StockEventRecorder(database)
 
+    // Range-independent aggregates keyed by the same data_revision counter the
+    // pages observe. Typing a search re-runs the filtered group/roll queries but
+    // no longer rescans the whole inventory for the header stats or the whole
+    // spool table for its unfiltered totals on every keystroke.
+    private val revisionCacheLock = Any()
+    @Volatile
+    private var cachedInventoryStats: Pair<Long, InventoryStatsRow>? = null
+    @Volatile
+    private var cachedSpoolTotals: Pair<Long, SpoolTotalsRow>? = null
+    @Volatile
+    private var cachedSpoolTypeNames: Pair<Long, List<String>>? = null
+
+    private suspend fun loadRevision(): Long? = database.statsDao().currentRevision()
+
+    private suspend fun loadInventoryStatsCached(): InventoryStatsRow {
+        val revision = loadRevision() ?: return inventoryDao.inventoryStats()
+        synchronized(revisionCacheLock) {
+            cachedInventoryStats?.takeIf { it.first == revision }?.let { return it.second }
+        }
+        val fresh = inventoryDao.inventoryStats()
+        synchronized(revisionCacheLock) { cachedInventoryStats = revision to fresh }
+        return fresh
+    }
+
+    private suspend fun loadSpoolTotalsCached(): SpoolTotalsRow {
+        val revision = loadRevision() ?: return inventoryDao.spoolTotals()
+        synchronized(revisionCacheLock) {
+            cachedSpoolTotals?.takeIf { it.first == revision }?.let { return it.second }
+        }
+        val fresh = inventoryDao.spoolTotals()
+        synchronized(revisionCacheLock) { cachedSpoolTotals = revision to fresh }
+        return fresh
+    }
+
+    private suspend fun loadSpoolTypeNamesCached(): List<String> {
+        val revision = loadRevision() ?: return inventoryDao.spoolTypeNames().sorted()
+        synchronized(revisionCacheLock) {
+            cachedSpoolTypeNames?.takeIf { it.first == revision }?.let { return it.second }
+        }
+        val fresh = inventoryDao.spoolTypeNames().sorted()
+        synchronized(revisionCacheLock) { cachedSpoolTypeNames = revision to fresh }
+        return fresh
+    }
+
     // ------------------------------------------------------------------
     // v5.1 bounded read path. These methods never materialise the whole
     // inventory/spool tables; every list is a keyset page or an aggregate.
@@ -168,11 +212,11 @@ class InventoryRepository(
                 limit = limit
             ),
             totals = inventoryDao.matchTotals(statusFilter, pattern),
-            stats = inventoryDao.inventoryStats()
+            stats = loadInventoryStatsCached()
         )
     }
 
-    suspend fun loadInventoryStats(): InventoryStatsRow = inventoryDao.inventoryStats()
+    suspend fun loadInventoryStats(): InventoryStatsRow = loadInventoryStatsCached()
 
     /** One bounded, keyset-paginated page of rolls inside a single expanded group. */
     suspend fun loadGroupRolls(
@@ -240,8 +284,8 @@ class InventoryRepository(
                     limit = limit
                 ),
                 totalMatching = inventoryDao.spoolMatchCount(status, typeName, pattern),
-                totals = inventoryDao.spoolTotals(),
-                typeOptions = inventoryDao.spoolTypeNames().sorted()
+                totals = loadSpoolTotalsCached(),
+                typeOptions = loadSpoolTypeNamesCached()
             )
         }
     }
@@ -339,14 +383,17 @@ class InventoryRepository(
                 )
             }
             inventoryDao.insertAll(newItems)
-            val rollColors = newItems.flatMap { item ->
-                RollColorRows.build(
-                    itemId = item.id,
-                    colorName = item.colorName,
-                    colorHexes = item.colorHexes,
-                    colorHex = item.colorHex,
-                    labelIds = colorLabelIds
-                )
+            // Every roll in the batch shares the same canonical colours; parse
+            // once and only clone the itemId instead of re-parsing per roll.
+            val colorTemplate = RollColorRows.build(
+                itemId = newItems.first().id,
+                colorName = storedColorName,
+                colorHexes = storedColorHexes,
+                colorHex = storedColorHex,
+                labelIds = colorLabelIds
+            )
+            val rollColors = if (colorTemplate.isEmpty()) emptyList() else newItems.flatMap { item ->
+                colorTemplate.map { color -> color.copy(itemId = item.id) }
             }
             if (rollColors.isNotEmpty()) database.rollColorDao().insertAll(rollColors)
             consumptionLogDao.insertPurchase(
@@ -366,20 +413,30 @@ class InventoryRepository(
                     subtypeId = identity.subtypeId
                 )
             )
-            newItems.zip(spoolAssignments).forEach { (item, assignment) ->
-                spoolRepository.assignInbound(item, assignment)
+            if (spoolAssignments.any { it != SpoolAssignment.None }) {
+                newItems.zip(spoolAssignments).forEach { (item, assignment) ->
+                    spoolRepository.assignInbound(item, assignment)
+                }
             }
             // v16: each roll's opening balance is an explicit INBOUND fact, in
             // stable roll / ticket order. delta = +unitWeightGrams, remainingAfter
             // = the full opening roll, statusAfter = its initial status (UNOPENED).
-            newItems.forEach { item ->
-                appendEvent(
-                    item = item,
-                    eventType = StockEventType.INBOUND,
-                    deltaGrams = item.unitWeightGrams,
-                    detail = "入库"
-                )
-            }
+            // One batched insert for the whole batch (up to 99 rows) instead of
+            // one round-trip per roll.
+            val eventAt = System.currentTimeMillis()
+            val businessDate = BusinessDates.dayStringOf(eventAt)
+            stockEvents.appendEvents(
+                newItems.map { item ->
+                    stockEvents.event(
+                        item = item,
+                        eventType = StockEventType.INBOUND,
+                        deltaGrams = item.unitWeightGrams,
+                        detail = "入库",
+                        occurredAt = eventAt,
+                        businessDate = businessDate
+                    )
+                }
+            )
             newItems.map { it.ticketNo }
         }
         Result.success(tickets)
@@ -903,10 +960,23 @@ class InventoryRepository(
             database.rollColorDao().deleteForItems(ids)
         }
         val deleted = inventoryDao.deleteGroup(brandName, typeName, subtypeName, colorName, unitWeightGrams)
-        // v16: one terminal DELETE per roll in the group, in the stable order above.
-        items.forEach { item ->
-            appendDeletionEvent(item, referenceLogId = removeLogIds[item.id], detail = "整组删除")
-        }
+        // v16: one terminal DELETE per roll in the group, in the stable order above,
+        // written as one batched insert.
+        val eventAt = System.currentTimeMillis()
+        val businessDate = BusinessDates.dayStringOf(eventAt)
+        stockEvents.appendEvents(
+            items.map { item ->
+                stockEvents.event(
+                    item = item.copy(remainingGrams = 0, status = STOCK_EVENT_STATUS_DELETED),
+                    eventType = StockEventType.DELETE,
+                    deltaGrams = -item.remainingGrams,
+                    referenceLogId = removeLogIds[item.id],
+                    detail = "整组删除",
+                    occurredAt = eventAt,
+                    businessDate = businessDate
+                )
+            }
+        )
         deleted
     }
 

@@ -106,12 +106,13 @@ internal fun ConsumptionOverviewCard(
                 TrendHero(trend = animatedTrend)
             }
 
-            // 只有下方图表区是一页：时间窗口或口径变化时横向滑入 / 滑出，
-            // 方向跟随分段顺序（左→右为前进，右→左为返回）；上方数值区不参与横移。
+            // 只有下方图表区在「时间窗口」变化时横向滑入 / 滑出，方向跟随分段顺序
+            // （左→右为前进，右→左为返回）；同一窗口内切换「用量 / 金额」只更新
+            // 目标态数据，柱形图原地直接变化高度，不触发横向滑动；上方数值区不参与横移。
             AnimatedContent(
                 targetState = TrendChartPage(trend = trend, metric = metric),
                 transitionSpec = { trendChartPageTransition() },
-                contentKey = { it.trend.range to it.metric },
+                contentKey = { it.trend.range },
                 modifier = Modifier.fillMaxWidth().clipToBounds(),
                 label = "trendOverviewChart"
             ) { page ->
@@ -379,8 +380,9 @@ internal fun costTotalText(cents: Double): String {
 }
 
 /**
- * 下方图表区的滑动方向：先按时间分段在分段器中的位置判断，只有口径变化时再按
- * 「用量 → 金额」判断。返回 +1 表示新图从右侧滑入、旧图向左退出；-1 表示反向。
+ * 下方图表区的滑动方向：仅在时间窗口变化时按分段器左右位置判断，返回 +1 表示
+ * 新图从右侧滑入、旧图向左退出；-1 表示反向；同一窗口内切换口径返回 0，
+ * 表示柱形图原地直接更新（不横移、不播放滑页动画）。
  */
 internal fun trendChartSlideDirection(
     fromRange: StatsRange,
@@ -388,19 +390,18 @@ internal fun trendChartSlideDirection(
     toRange: StatsRange,
     toMetric: TrendMetric
 ): Int {
-    if (fromRange != toRange) return if (toRange.ordinal > fromRange.ordinal) 1 else -1
-    if (fromMetric != toMetric) return if (toMetric.ordinal > fromMetric.ordinal) 1 else -1
-    return 1
+    if (fromRange == toRange) return 0
+    return if (toRange.ordinal > fromRange.ordinal) 1 else -1
 }
 
-/** 消耗总览下方图表区的常规横向滑动：首尾相接、无变形 / 缩放 / 整段淡出。 */
+/** 消耗总览下方图表区在时间窗口变化时的常规横向滑动：首尾相接、无变形 / 缩放 / 整段淡出。 */
 private fun AnimatedContentTransitionScope<TrendChartPage>.trendChartPageTransition(): ContentTransform {
     val forward = trendChartSlideDirection(
         fromRange = initialState.trend.range,
         fromMetric = initialState.metric,
         toRange = targetState.trend.range,
         toMetric = targetState.metric
-    ) > 0
+    ) >= 0
     val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
     return if (forward) {
         slideInHorizontally(animationSpec = slide) { width -> width } togetherWith

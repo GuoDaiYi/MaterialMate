@@ -34,6 +34,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
@@ -288,8 +291,10 @@ class InventoryViewModel(
 
     private fun CoroutineScope.startObserving(): List<Job> = listOf(
         launch(Dispatchers.Default) {
-            // StateFlow is already conflated: a burst of keystrokes only reloads the latest criteria.
-            criteriaFlow.collect { reloadMaterialForCriteria() }
+            // StateFlow is already conflated; collectLatest cancels an in-flight
+            // search reload as soon as the next keystroke changes the criteria,
+            // so stale queries never hold the read mutex ahead of the latest one.
+            criteriaFlow.collectLatest { reloadMaterialForCriteria() }
         },
         launch(Dispatchers.Default) {
             inventoryRepository.observeRevision()
@@ -445,24 +450,37 @@ class InventoryViewModel(
                 val knownKeys = state.groups.mapTo(HashSet()) { it.storageKey }
                 val freshRows = page.groups.filter { it.key.storageKey !in knownKeys }
                 val autoExpand = criteria.searching
-                val spoolMap = HashMap<String, SpoolRecord>()
-                val appendedGroups = freshRows.map { row ->
-                    var items: List<InventoryItemEntity> = emptyList()
-                    var hasMoreItems = false
-                    if (autoExpand) {
-                        val rows = inventoryRepository.loadGroupRolls(
-                            group = row.key,
-                            statusFilter = criteria.statusFilter,
-                            pattern = criteria.searchPattern,
-                            after = null,
-                            limit = InventoryQueryRules.ROLL_PAGE_SIZE + 1
-                        )
-                        items = rows.take(InventoryQueryRules.ROLL_PAGE_SIZE)
-                        hasMoreItems = rows.size > InventoryQueryRules.ROLL_PAGE_SIZE
-                        inventoryRepository.loadSpoolsForItems(items.map { it.id }).forEach { record ->
-                            record.spool.itemId?.let { spoolMap[it] = record }
+                val drafts = if (autoExpand) {
+                    coroutineScope {
+                        val deferred = freshRows.map { row ->
+                            async {
+                                val rows = inventoryRepository.loadGroupRolls(
+                                    group = row.key,
+                                    statusFilter = criteria.statusFilter,
+                                    pattern = criteria.searchPattern,
+                                    after = null,
+                                    limit = InventoryQueryRules.ROLL_PAGE_SIZE + 1
+                                )
+                                Triple(
+                                    row,
+                                    rows.take(InventoryQueryRules.ROLL_PAGE_SIZE),
+                                    rows.size > InventoryQueryRules.ROLL_PAGE_SIZE
+                                )
+                            }
                         }
+                        deferred.awaitAll()
                     }
+                } else {
+                    freshRows.map { row -> Triple(row, emptyList<InventoryItemEntity>(), false) }
+                }
+                val spoolMap = HashMap<String, SpoolRecord>()
+                val itemIds = drafts.flatMap { (_, items, _) -> items.map { it.id } }
+                if (itemIds.isNotEmpty()) {
+                    inventoryRepository.loadSpoolsForItems(itemIds).forEach { record ->
+                        record.spool.itemId?.let { spoolMap[it] = record }
+                    }
+                }
+                val appendedGroups = drafts.map { (row, items, hasMoreItems) ->
                     row.toUiGroup(items = items, hasMoreItems = hasMoreItems)
                 }
                 if (criteriaFlow.value != criteria || loadedCriteria != criteria) return@launchRead
@@ -899,38 +917,54 @@ class InventoryViewModel(
             after = null,
             limit = requestedGroups
         )
+        if (criteriaFlow.value != criteria) return
         val loadedKeys = page.groups.mapTo(LinkedHashSet()) { it.key.storageKey }
         val retainedExpanded = previous.expandedGroupKeys.intersect(loadedKeys)
         val autoExpand = criteria.searching
         val previousByKey = previous.groups.associateBy { it.storageKey }
-        val spoolByItem = HashMap<String, SpoolRecord>()
-        val groups = page.groups.map { row ->
-            val storageKey = row.key.storageKey
-            val expanded = autoExpand || storageKey in retainedExpanded
-            val prior = previousByKey[storageKey]
-            val itemLimit = when {
-                !expanded -> 0
-                reset || prior == null -> InventoryQueryRules.ROLL_PAGE_SIZE
-                else -> maxOf(prior.items.size, InventoryQueryRules.ROLL_PAGE_SIZE)
-            }
-            var items: List<InventoryItemEntity> = emptyList()
-            var hasMoreItems = false
-            if (itemLimit > 0) {
-                val rows = inventoryRepository.loadGroupRolls(
-                    group = row.key,
-                    statusFilter = criteria.statusFilter,
-                    pattern = criteria.searchPattern,
-                    after = null,
-                    limit = itemLimit + 1
-                )
-                items = rows.take(itemLimit)
-                hasMoreItems = rows.size > itemLimit
-                if (items.isNotEmpty()) {
-                    inventoryRepository.loadSpoolsForItems(items.map { it.id }).forEach { record ->
-                        record.spool.itemId?.let { spoolByItem[it] = record }
+        // Roll pages of different groups are independent read-only queries;
+        // run them concurrently so search (which auto-expands every group)
+        // does not serialize N group queries end-to-end.
+        val drafts = coroutineScope {
+            val deferred = page.groups.map { row ->
+                async {
+                    val storageKey = row.key.storageKey
+                    val expanded = autoExpand || storageKey in retainedExpanded
+                    val prior = previousByKey[storageKey]
+                    val itemLimit = when {
+                        !expanded -> 0
+                        reset || prior == null -> InventoryQueryRules.ROLL_PAGE_SIZE
+                        else -> maxOf(prior.items.size, InventoryQueryRules.ROLL_PAGE_SIZE)
                     }
+                    var items: List<InventoryItemEntity> = emptyList()
+                    var hasMoreItems = false
+                    if (itemLimit > 0) {
+                        val rows = inventoryRepository.loadGroupRolls(
+                            group = row.key,
+                            statusFilter = criteria.statusFilter,
+                            pattern = criteria.searchPattern,
+                            after = null,
+                            limit = itemLimit + 1
+                        )
+                        items = rows.take(itemLimit)
+                        hasMoreItems = rows.size > itemLimit
+                    }
+                    Triple(row, items, hasMoreItems)
                 }
             }
+            deferred.awaitAll()
+        }
+        if (criteriaFlow.value != criteria) return
+        // Batch the spool lookup for every loaded roll page in one SQL round-trip
+        // instead of one query per expanded group.
+        val spoolByItem = HashMap<String, SpoolRecord>()
+        val itemIds = drafts.flatMap { (_, items, _) -> items.map { it.id } }
+        if (itemIds.isNotEmpty()) {
+            inventoryRepository.loadSpoolsForItems(itemIds).forEach { record ->
+                record.spool.itemId?.let { spoolByItem[it] = record }
+            }
+        }
+        val groups = drafts.map { (row, items, hasMoreItems) ->
             row.toUiGroup(items = items, hasMoreItems = hasMoreItems)
         }
         // A newer search/filter arrived while the queries were running; its own

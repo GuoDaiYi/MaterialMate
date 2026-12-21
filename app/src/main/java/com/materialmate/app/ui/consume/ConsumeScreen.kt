@@ -112,9 +112,7 @@ import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CONSUME_PRESETS = listOf(50, 100, 200)
@@ -172,7 +170,7 @@ private fun ConsumeUiState.toAddStep(): AddStep {
             candidatesLoading = candidatesLoading,
             loadingMoreCandidates = loadingMoreCandidates,
             availableRollCount = availableRollCount,
-            dataLoaded = dataLoaded
+            dataLoaded = sheetDataLoaded
         )
     )
     return AddStep.Amount(
@@ -245,10 +243,10 @@ fun ConsumeScreen(
     val today = remember(state.consumptions) { LocalDate.now() }
     val todayRecordCount = remember(state.consumptions, state.dataLoaded, today) {
         if (!state.dataLoaded) null
-        else state.consumptions.count { recordDay(it.occurredAt) == today }
+        else state.consumptions.count { it.displayDate == today }
     }
     val groupedConsumptions = remember(state.consumptions) {
-        state.consumptions.groupBy { recordDay(it.occurredAt) }
+        state.consumptions.groupBy { it.displayDate }
     }
 
     Column(
@@ -474,14 +472,14 @@ private fun ConsumptionRow(
                 )
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    text = record.materialLine(),
+                    text = record.materialLine,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatConsumeHourMinute(record.occurredAt)} · 余 ${record.remainingAfter} g",
+                    text = "${record.displayTime} · 余 ${record.remainingAfter} g",
                     style = MaterialTheme.typography.labelSmall.tnum(),
                     color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
@@ -562,27 +560,14 @@ private fun ConsumptionRow(
     }
 }
 
-private val CONSUME_HM_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val CONSUME_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 private val CONSUME_FULL_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
-
-private fun recordDay(millis: Long): LocalDate =
-    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
-
-private fun formatConsumeHourMinute(millis: Long): String =
-    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(CONSUME_HM_FORMATTER)
 
 private fun formatConsumeDayHeader(day: LocalDate, today: LocalDate): String = when (day) {
     today -> "今天"
     today.minusDays(1) -> "昨天"
     else -> if (day.year == today.year) day.format(CONSUME_DAY_FORMATTER) else day.format(CONSUME_FULL_DAY_FORMATTER)
 }
-
-private fun ConsumptionRecord.materialLine(): String = listOfNotNull(
-    shortNumber ?: "已删除",
-    colorName.takeIf { it.isNotBlank() },
-    spoolNumber
-).joinToString(" · ")
 
 /**
  * 删除消耗记录的二次确认弹窗（v5.2 新增）。

@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -120,13 +121,14 @@ internal fun ConsumptionTrendChart(
     val gridColor = scheme.outlineVariant
     val mutedColor = scheme.onSurfaceVariant
     val barColor = palette.firstOrNull() ?: scheme.primary
-
-    val axisWidth = remember(model.tickLabels, axisStyle) {
-        model.tickLabels.maxOfOrNull { measurer.measure(it, axisStyle).size.width } ?: 0
+    // 文本排版只在模型 / 主题变化时测量一次：滑页动画期间每帧直接复用结果，
+    // 不再在 Canvas 里反复 measure 刻度、柱顶与横轴标签。
+    val text = remember(model, measurer, axisStyle, totalStyle) {
+        measureTrendChartText(model, measurer, axisStyle, totalStyle)
     }
     val selection = Modifier.chartSelection(
         count = model.labels.size,
-        axisWidth = axisWidth,
+        axisWidth = text.axisWidth,
         rightPadding = 4.dp,
         onSelect = onSelectBucket
     )
@@ -134,21 +136,59 @@ internal fun ConsumptionTrendChart(
     Canvas(modifier = modifier.fillMaxWidth().height(164.dp).then(selection)) {
         drawTrendChart(
             model = model,
-            measurer = measurer,
-            axisStyle = axisStyle,
-            totalStyle = totalStyle,
+            text = text,
             gridColor = gridColor,
             mutedColor = mutedColor,
             barColor = barColor,
             primary = scheme.primary,
             surfaceColor = scheme.surface,
-            selectedIndex = selectedIndex,
-            emptyText = "暂无消耗"
+            selectedIndex = selectedIndex
         )
     }
 }
 
 /* ───────────────────────────── 绘制实现 ───────────────────────────── */
+
+private data class TrendChartTextLayouts(
+    val tickLayouts: List<TextLayoutResult>,
+    val totalLayouts: List<TextLayoutResult>,
+    val xLabelLayouts: List<Pair<Int, TextLayoutResult>>,
+    val averageLayout: TextLayoutResult?,
+    val emptyLayout: TextLayoutResult?,
+    val totalLabelHeight: Float,
+    val axisLabelHeight: Float,
+    val axisWidth: Int,
+    val widestTotal: Float
+)
+
+private fun measureTrendChartText(
+    model: TrendChartModel,
+    measurer: TextMeasurer,
+    axisStyle: TextStyle,
+    totalStyle: TextStyle
+): TrendChartTextLayouts {
+    val tickLayouts = model.tickLabels.map { measurer.measure(it, axisStyle) }
+    val totalLayouts = model.totalLabels.map { measurer.measure(it, totalStyle) }
+    val every = ceil(model.labels.size / 6.0).toInt().coerceAtLeast(1)
+    val xLabelLayouts = buildList {
+        model.labels.forEachIndexed { index, label ->
+            if (index % every == 0) add(index to measurer.measure(label, axisStyle))
+        }
+    }
+    val axisWidth = tickLayouts.maxOfOrNull { it.size.width } ?: 0
+    val widestTotal = totalLayouts.maxOfOrNull { it.size.width.toFloat() } ?: 0f
+    return TrendChartTextLayouts(
+        tickLayouts = tickLayouts,
+        totalLayouts = totalLayouts,
+        xLabelLayouts = xLabelLayouts,
+        averageLayout = if (model.average != null) measurer.measure("平均", axisStyle) else null,
+        emptyLayout = if (model.hasData) null else measurer.measure("暂无消耗", axisStyle),
+        totalLabelHeight = measurer.measure("0", totalStyle).size.height.toFloat(),
+        axisLabelHeight = measurer.measure("0", axisStyle).size.height.toFloat(),
+        axisWidth = axisWidth,
+        widestTotal = widestTotal
+    )
+}
 
 private data class TrendPlotLayout(
     val plotLeft: Float,
@@ -163,24 +203,16 @@ private data class TrendPlotLayout(
 
 private fun DrawScope.trendPlotLayout(
     model: TrendChartModel,
-    measurer: TextMeasurer,
-    axisStyle: TextStyle,
-    totalStyle: TextStyle
+    text: TrendChartTextLayouts
 ): TrendPlotLayout {
-    val axisWidth = model.tickLabels.maxOfOrNull { measurer.measure(it, axisStyle).size.width }
-        ?.toFloat() ?: 0f
     val labelGap = 6.dp.toPx()
-    val totalLabelHeight = measurer.measure("0", totalStyle).size.height.toFloat()
-    val axisLabelHeight = measurer.measure("0", axisStyle).size.height.toFloat()
-    val plotLeft = axisWidth + labelGap
+    val plotLeft = text.axisWidth.toFloat() + labelGap
     val plotRight = size.width - 4.dp.toPx()
-    val plotTop = totalLabelHeight + 8.dp.toPx()
-    val plotBottom = size.height - axisLabelHeight - 6.dp.toPx()
+    val plotTop = text.totalLabelHeight + 8.dp.toPx()
+    val plotBottom = size.height - text.axisLabelHeight - 6.dp.toPx()
     val slot = (plotRight - plotLeft) / model.values.size.coerceAtLeast(1)
     val barWidth = min(slot * 0.56f, 26.dp.toPx()).coerceAtLeast(3.dp.toPx())
-    val widestTotal = model.totalLabels.maxOfOrNull { measurer.measure(it, totalStyle).size.width }
-        ?.toFloat() ?: 0f
-    val showTotals = model.hasData && slot >= widestTotal + 6.dp.toPx()
+    val showTotals = model.hasData && slot >= text.widestTotal + 6.dp.toPx()
     return TrendPlotLayout(
         plotLeft = plotLeft,
         plotRight = plotRight,
@@ -189,30 +221,35 @@ private fun DrawScope.trendPlotLayout(
         slot = slot,
         barWidth = barWidth,
         showTotals = showTotals,
-        totalLabelHeight = totalLabelHeight
+        totalLabelHeight = text.totalLabelHeight
     )
 }
 
 private fun DrawScope.drawTrendChart(
     model: TrendChartModel,
-    measurer: TextMeasurer,
-    axisStyle: TextStyle,
-    totalStyle: TextStyle,
+    text: TrendChartTextLayouts,
     gridColor: Color,
     mutedColor: Color,
     barColor: Color,
     primary: Color,
     surfaceColor: Color,
-    selectedIndex: Int?,
-    emptyText: String
+    selectedIndex: Int?
 ) {
-    val layout = trendPlotLayout(model, measurer, axisStyle, totalStyle)
+    val layout = trendPlotLayout(model, text)
     if (!model.hasData) {
-        drawCenteredOverlayText(emptyText, measurer, axisStyle, 1f)
+        text.emptyLayout?.let { layoutResult ->
+            drawText(
+                textLayoutResult = layoutResult,
+                topLeft = Offset(
+                    x = (size.width - layoutResult.size.width) / 2f,
+                    y = (size.height - layoutResult.size.height) / 2f
+                )
+            )
+        }
         return
     }
 
-    drawYAxis(model, layout, measurer, axisStyle, gridColor, 1f)
+    drawYAxis(model, layout, text.tickLayouts, gridColor)
 
     // 选中柱的浅色背景：位于柱条下面。
     if (selectedIndex != null && selectedIndex in model.values.indices) {
@@ -240,12 +277,14 @@ private fun DrawScope.drawTrendChart(
         )
     }
 
-    drawTotalLabels(model, layout, measurer, totalStyle, 1f)
-    drawXAxisLabels(model, layout, measurer, axisStyle, 1f)
+    drawTotalLabels(model, layout, text.totalLayouts)
+    drawXAxisLabels(layout, text.xLabelLayouts)
 
     model.average?.let { average ->
         averageY(average, model, layout)?.let { y ->
-            drawAverageAtY(y, layout, measurer, axisStyle, mutedColor, surfaceColor, 1f)
+            text.averageLayout?.let { averageLayout ->
+                drawAverageAtY(y, layout, averageLayout, mutedColor, surfaceColor)
+            }
         }
     }
 }
@@ -253,24 +292,20 @@ private fun DrawScope.drawTrendChart(
 private fun DrawScope.drawYAxis(
     model: TrendChartModel,
     layout: TrendPlotLayout,
-    measurer: TextMeasurer,
-    axisStyle: TextStyle,
-    gridColor: Color,
-    alpha: Float
+    tickLayouts: List<TextLayoutResult>,
+    gridColor: Color
 ) {
-    if (!model.hasData || alpha <= 0f) return
     val plotHeight = layout.plotBottom - layout.plotTop
     val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
-    val textStyle = axisStyle.copy(color = axisStyle.color.copy(alpha = alpha))
     model.ticks.forEachIndexed { index, value ->
         val y = layout.plotBottom - ((value - model.scaleMin) / span).toFloat() * plotHeight
         drawLine(
-            color = gridColor.copy(alpha = alpha),
+            color = gridColor,
             start = Offset(layout.plotLeft, y),
             end = Offset(layout.plotRight, y),
             strokeWidth = 1.dp.toPx()
         )
-        val text = measurer.measure(model.tickLabels[index], textStyle)
+        val text = tickLayouts[index]
         drawText(
             textLayoutResult = text,
             topLeft = Offset(
@@ -282,18 +317,10 @@ private fun DrawScope.drawYAxis(
 }
 
 private fun DrawScope.drawXAxisLabels(
-    model: TrendChartModel,
     layout: TrendPlotLayout,
-    measurer: TextMeasurer,
-    axisStyle: TextStyle,
-    alpha: Float
+    xLabelLayouts: List<Pair<Int, TextLayoutResult>>
 ) {
-    if (!model.hasData || alpha <= 0f) return
-    val textStyle = axisStyle.copy(color = axisStyle.color.copy(alpha = alpha))
-    val every = ceil(model.labels.size / 6.0).toInt().coerceAtLeast(1)
-    model.labels.forEachIndexed { index, label ->
-        if (index % every != 0) return@forEachIndexed
-        val text = measurer.measure(label, textStyle)
+    xLabelLayouts.forEach { (index, text) ->
         val centerX = layout.plotLeft + layout.slot * (index + 0.5f)
         drawText(
             textLayoutResult = text,
@@ -308,15 +335,12 @@ private fun DrawScope.drawXAxisLabels(
 private fun DrawScope.drawTotalLabels(
     model: TrendChartModel,
     layout: TrendPlotLayout,
-    measurer: TextMeasurer,
-    totalStyle: TextStyle,
-    alpha: Float
+    totalLayouts: List<TextLayoutResult>
 ) {
-    if (!model.hasData || !layout.showTotals || alpha <= 0f) return
-    val textStyle = totalStyle.copy(color = totalStyle.color.copy(alpha = alpha))
+    if (!layout.showTotals) return
     model.values.forEachIndexed { index, value ->
         if (value <= 0.0) return@forEachIndexed
-        val text = measurer.measure(model.totalLabels[index], textStyle)
+        val text = totalLayouts[index]
         val centerX = layout.plotLeft + layout.slot * (index + 0.5f)
         drawText(
             textLayoutResult = text,
@@ -347,52 +371,31 @@ private fun DrawScope.averageY(
 private fun DrawScope.drawAverageAtY(
     y: Float,
     layout: TrendPlotLayout,
-    measurer: TextMeasurer,
-    axisStyle: TextStyle,
+    averageLayout: TextLayoutResult,
     mutedColor: Color,
-    surfaceColor: Color,
-    alpha: Float
+    surfaceColor: Color
 ) {
-    if (alpha <= 0f) return
     drawLine(
-        color = mutedColor.copy(alpha = alpha),
+        color = mutedColor,
         start = Offset(layout.plotLeft, y),
         end = Offset(layout.plotRight, y),
         strokeWidth = 1.dp.toPx(),
         pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
     )
-    val text = measurer.measure("平均", axisStyle.copy(color = axisStyle.color.copy(alpha = alpha)))
     val padH = 4.dp.toPx()
     val padV = 1.5.dp.toPx()
-    val pillW = text.size.width + padH * 2f
-    val pillH = text.size.height + padV * 2f
+    val pillW = averageLayout.size.width + padH * 2f
+    val pillH = averageLayout.size.height + padV * 2f
     val pillX = (layout.plotRight - pillW).coerceAtLeast(layout.plotLeft)
     val pillY = (y - pillH - 2.dp.toPx()).coerceAtLeast(layout.plotTop)
     drawRoundRect(
-        color = surfaceColor.copy(alpha = 0.92f * alpha),
+        color = surfaceColor.copy(alpha = 0.92f),
         topLeft = Offset(pillX, pillY),
         size = Size(pillW, pillH),
         cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
     )
     drawText(
-        textLayoutResult = text,
+        textLayoutResult = averageLayout,
         topLeft = Offset(x = pillX + padH, y = pillY + padV)
-    )
-}
-
-private fun DrawScope.drawCenteredOverlayText(
-    text: String,
-    measurer: TextMeasurer,
-    style: TextStyle,
-    alpha: Float
-) {
-    if (alpha <= 0f) return
-    val layout = measurer.measure(text, style.copy(color = style.color.copy(alpha = alpha)))
-    drawText(
-        textLayoutResult = layout,
-        topLeft = Offset(
-            x = (size.width - layout.size.width) / 2f,
-            y = (size.height - layout.size.height) / 2f
-        )
     )
 }
