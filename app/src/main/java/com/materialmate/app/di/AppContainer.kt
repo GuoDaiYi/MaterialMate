@@ -10,6 +10,13 @@ import com.materialmate.app.data.repository.InboundQueryRepository
 import com.materialmate.app.data.repository.SpoolRepository
 import com.materialmate.app.data.repository.StatsRepository
 import com.materialmate.app.data.settings.SettingsRepository
+import com.materialmate.app.data.update.AndroidAppVersionProvider
+import com.materialmate.app.data.update.AndroidUpdateInstaller
+import com.materialmate.app.data.update.AndroidUpdateVerifier
+import com.materialmate.app.data.update.GitHubUpdateSource
+import com.materialmate.app.data.update.HttpUpdateDownloader
+import com.materialmate.app.data.update.UpdateManager
+import java.io.File
 
 class AppContainer(context: Context) {
 
@@ -48,4 +55,19 @@ class AppContainer(context: Context) {
 
     /** Local password-encrypted backup/restore; owns no Activity/UI references. */
     val backupManager: BackupManager = BackupManager(applicationContext, database)
+
+    /**
+     * GitHub Releases updater. Kept on the application container so automatic
+     * checks/downloads continue across tab switches and are cancelled when the
+     * user turns the opt-in switch off.
+     */
+    val updateManager: UpdateManager = UpdateManager(
+        source = GitHubUpdateSource(),
+        downloader = HttpUpdateDownloader(),
+        verifier = AndroidUpdateVerifier(applicationContext),
+        installer = AndroidUpdateInstaller(applicationContext),
+        preferences = settingsRepository,
+        appVersionProvider = AndroidAppVersionProvider(applicationContext),
+        updateDirectory = File(applicationContext.cacheDir, "updates")
+    )
 }

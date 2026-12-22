@@ -37,4 +37,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // Continues an update install after the user returns from Android's
+        // "install unknown apps" permission screen.
+        (application as MaterialMateApplication).container.updateManager.onAppResumed()
+    }
 }

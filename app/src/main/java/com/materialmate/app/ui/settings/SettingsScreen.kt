@@ -156,6 +156,12 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(container.updateManager, snackbarHostState) {
+        container.updateManager.messages.collect { text ->
+            snackbarHostState.showSnackbar(text)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 28.dp),
@@ -165,6 +171,13 @@ fun SettingsScreen(
             AppearanceSection(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange
+            )
+        }
+
+        item(key = "update") {
+            UpdateSection(
+                manager = container.updateManager,
+                currentVersionName = versionName
             )
         }
 

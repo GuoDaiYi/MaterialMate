@@ -100,7 +100,7 @@ internal fun AboutDialog(
                 )
                 AboutInfoBlock(
                     title = "数据与隐私",
-                    body = "无需登录、无需联网，所有数据仅保存在本机，不会上传或与第三方共享。"
+                    body = "核心功能无需登录、无需联网，库存与统计等数据仅保存在本机。仅当你开启自动更新或手动检查更新时，应用会访问 GitHub Releases 获取版本信息与安装包，不会上传任何库存或个人信息。"
                 )
                 AboutInfoBlock(
                     title = "开源许可",

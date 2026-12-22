@@ -51,6 +51,7 @@ import com.materialmate.app.ui.inventory.InventoryScreen
 import com.materialmate.app.ui.settings.SettingsScreen
 import com.materialmate.app.ui.stats.StatsScreen
 import com.materialmate.app.ui.theme.WorkshopIcons
+import com.materialmate.app.ui.update.GlobalUpdateDialogHost
 
 private enum class AppDestination(
     val label: String,
@@ -218,4 +219,7 @@ fun MaterialMateApp(
             }
         }
     }
+
+    // Update prompts are application-level and must appear regardless of the selected tab.
+    GlobalUpdateDialogHost(manager = container.updateManager)
 }
