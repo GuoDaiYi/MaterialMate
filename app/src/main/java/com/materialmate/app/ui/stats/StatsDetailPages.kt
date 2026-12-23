@@ -4,18 +4,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -40,10 +48,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.materialmate.app.domain.BucketUsageDetail
 import com.materialmate.app.domain.ColorStockDetail
@@ -61,8 +72,10 @@ import com.materialmate.app.ui.components.MultiLineChart
 import com.materialmate.app.ui.components.filamentDisplayColor
 import com.materialmate.app.ui.consume.formatConsumeTime
 import com.materialmate.app.ui.inventory.shortRollNumber
+import com.materialmate.app.ui.theme.WindowWidthClass
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.WorkshopInsetBlock
+import com.materialmate.app.ui.theme.adaptiveContentMaxWidth
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -78,50 +91,74 @@ import java.time.format.DateTimeFormatter
 private fun DetailTopBar(
     title: String,
     subtitle: String?,
+    scrollBehavior: TopAppBarScrollBehavior,
     onBack: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth()) {
-        TopAppBar(
-            title = {
-                Column {
+    TopAppBar(
+        title = {
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
+                )
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "返回数据统计"
-                    )
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = scheme.background,
-                scrolledContainerColor = scheme.background,
-                titleContentColor = scheme.onBackground,
-                navigationIconContentColor = scheme.onBackground
-            )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "返回数据统计"
+                )
+            }
+        },
+        scrollBehavior = scrollBehavior,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = scheme.background,
+            scrolledContainerColor = scheme.surfaceContainer,
+            titleContentColor = scheme.onBackground,
+            navigationIconContentColor = scheme.onBackground
         )
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = scheme.outlineVariant.copy(alpha = 0.6f)
+    )
+}
+
+@Composable
+private fun AdaptiveDetailBody(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val maxWidthLimit = adaptiveContentMaxWidth(
+            widthClass = WindowWidthClass.fromWidthDp(maxWidth.value.toInt()),
+            isFormOrSettings = false
         )
+        Box(
+            modifier = if (maxWidthLimit != Dp.Unspecified) {
+                Modifier.fillMaxHeight().widthIn(max = maxWidthLimit).fillMaxWidth()
+            } else {
+                Modifier.fillMaxSize()
+            }
+        ) {
+            content()
+        }
     }
 }
 
@@ -168,21 +205,25 @@ private fun DetailFootnote(text: String) {
 
 /* ────────────────────────── 二级详情：规格采购记录 ────────────────────────── */
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PriceDetailPage(
     route: StatsRoute.Price,
     palette: List<Color>,
     onBack: () -> Unit
 ) {
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
             .navigationBarsPadding()
     ) {
         DetailTopBar(
             title = "采购记录",
             subtitle = route.spec?.displayName ?: route.specKey.displayName,
+            scrollBehavior = scrollBehavior,
             onBack = onBack
         )
         val spec = route.spec
@@ -202,16 +243,18 @@ internal fun PriceDetailPage(
         }
         val axis = remember(spec) { spec.axis() }
         val color = palette[(spec.displayName.hashCode() and Int.MAX_VALUE) % palette.size]
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "price-summary") { PriceDetailSummary(spec) }
-            item(key = "price-chart") { PriceDetailChart(spec, axis, color) }
-            item(key = "price-purchases") { PurchaseHistoryCard(spec) }
-            item(key = "price-note") {
-                DetailFootnote("采购价格按每笔采购的实付金额 ÷ 克重计算；同一规格合并不同颜色，多卷采购按整批登记。")
+        AdaptiveDetailBody(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "price-summary") { PriceDetailSummary(spec) }
+                item(key = "price-chart") { PriceDetailChart(spec, axis, color) }
+                item(key = "price-purchases") { PurchaseHistoryCard(spec) }
+                item(key = "price-note") {
+                    DetailFootnote("采购价格按每笔采购的实付金额 ÷ 克重计算；同一规格合并不同颜色，多卷采购按整批登记。")
+                }
             }
         }
     }
@@ -416,20 +459,24 @@ private fun PurchaseDetailRow(purchase: PricePurchase) {
 
 /* ────────────────────────── 二级详情：颜色库存 ────────────────────────── */
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ColorDetailPage(
     route: StatsRoute.Color,
     onBack: () -> Unit
 ) {
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
             .navigationBarsPadding()
     ) {
         DetailTopBar(
             title = "颜色库存详情",
             subtitle = route.name,
+            scrollBehavior = scrollBehavior,
             onBack = onBack
         )
         val detail = route.detail
@@ -461,16 +508,18 @@ internal fun ColorDetailPage(
             onSurface = scheme.onSurface,
             onSurfaceVariant = scheme.onSurfaceVariant
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "color-hero") { ColorDetailHero(detail, displayColor) }
-            item(key = "color-specs") { ColorDetailSpecs(detail, displayColor) }
-            item(key = "color-rolls") { ColorDetailRolls(detail) }
-            item(key = "color-note") {
-                DetailFootnote("颜色库存只统计剩余量大于 0 的单色卷；多色卷、已用尽与已废弃不计入。估值按各卷当前余量折算。")
+        AdaptiveDetailBody(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "color-hero") { ColorDetailHero(detail, displayColor) }
+                item(key = "color-specs") { ColorDetailSpecs(detail, displayColor) }
+                item(key = "color-rolls") { ColorDetailRolls(detail) }
+                item(key = "color-note") {
+                    DetailFootnote("颜色库存只统计剩余量大于 0 的单色卷；多色卷、已用尽与已废弃不计入。估值按各卷当前余量折算。")
+                }
             }
         }
     }
@@ -688,7 +737,7 @@ internal fun BucketUsageSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         scrimColor = Color.Black.copy(alpha = 0.36f)
     ) {
         Column(

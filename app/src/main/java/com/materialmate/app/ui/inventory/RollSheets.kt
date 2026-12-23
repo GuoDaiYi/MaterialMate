@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +42,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,7 +100,16 @@ internal fun SpoolChip(
     Surface(
         modifier = Modifier
             .clip(shape)
-            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+            .then(
+                if (onClick == null) Modifier
+                else Modifier
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (spool != null) "查看料盘详情" else "绑定料盘",
+                        onClick = onClick
+                    )
+                    .semantics { contentDescription = "料盘：$label" }
+            ),
         shape = shape,
         color = if (spool != null) {
             MaterialTheme.colorScheme.secondaryContainer
@@ -163,13 +177,15 @@ internal fun RollDetailsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
@@ -412,11 +428,13 @@ internal fun BindSpoolSheet(
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
         ) {
             Text("绑定料盘", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)

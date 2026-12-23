@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
@@ -59,11 +62,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,17 +141,25 @@ fun InboundScreen(
     // 卡片会相应略缩、不触碰分隔线；大字体内容超出视口时额外空间为 0，继续保留纵向滚动。
     var appliedExtraPx by remember { mutableIntStateOf(0) }
     val extraAllocation = allocateInboundExtra(appliedExtraPx)
-    val previewExtra = with(density) { extraAllocation.previewPx.toDp() }
-    val infoExtra = with(density) { extraAllocation.infoPx.toDp() }
-    val priceExtra = with(density) { extraAllocation.pricePx.toDp() }
-    // 表单卡片把 40% 额外高度化为上下留白、60% 化为字段行距：卡片确实变高，而不是只拉开卡片间距。
-    val infoPadding = infoExtra * 0.4f / 2
-    val infoRowGap = infoExtra * 0.6f
-    val pricePadding = priceExtra * 0.4f / 2
-    val priceRowGap = priceExtra * 0.6f / 3
+    // 表单卡片把约 40% 额外高度化为上下留白、60% 化为字段行距：全部先按整数像素拆分，
+    // 再转回 Dp 并记录真实施加的像素和 actualAppliedPx，避免多次 Dp → px 取整误差累计导致布局振荡。
+    val previewPadPx = extraAllocation.previewPx / 2
+    val infoPadPx = (extraAllocation.infoPx * 40 / 100) / 2
+    val infoGapPx = (extraAllocation.infoPx - infoPadPx * 2).coerceAtLeast(0)
+    val pricePadPx = (extraAllocation.pricePx * 40 / 100) / 2
+    val priceGapPx = ((extraAllocation.pricePx - pricePadPx * 2) / 3).coerceAtLeast(0)
+    val actualAppliedPx = previewPadPx * 2 + infoPadPx * 2 + infoGapPx + pricePadPx * 2 + priceGapPx * 3
+
+    val previewExtra = with(density) { (previewPadPx * 2).toDp() }
+    val infoPadding = with(density) { infoPadPx.toDp() }
+    val infoRowGap = with(density) { infoGapPx.toDp() }
+    val pricePadding = with(density) { pricePadPx.toDp() }
+    val priceRowGap = with(density) { priceGapPx.toDp() }
 
     Column(
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -153,10 +172,10 @@ fun InboundScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .onSizeChanged { coordinates ->
-                        val naturalHeightPx = (coordinates.height - appliedExtraPx).coerceAtLeast(0)
+                        val naturalHeightPx = (coordinates.height - actualAppliedPx).coerceAtLeast(0)
                         val desiredExtraPx = (viewportHeightPx - naturalHeightPx).coerceAtLeast(0)
-                        // 2px 容差吸收 Dp → px 取整，避免在 0/1px 之间来回重组。
-                        if (abs(desiredExtraPx - appliedExtraPx) > 2) {
+                        // 6px 容差吸收整数均分余数与局部取整，确保单次收敛、零空闲重绘。
+                        if (abs(desiredExtraPx - appliedExtraPx) > 6) {
                             appliedExtraPx = desiredExtraPx
                         }
                     }
@@ -424,7 +443,9 @@ private fun PreviewCard(
     val scheme = MaterialTheme.colorScheme
     WorkshopCard(cornerRadius = 18.dp) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp + extraHeight / 2),
+            modifier = Modifier
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = 14.dp, vertical = 10.dp + extraHeight / 2),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -570,11 +591,21 @@ private fun WeightPill(
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!selected) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onClick()
+        },
         shape = RoundedCornerShape(10.dp),
         color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
-        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)) else null
+        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)) else null,
+        modifier = Modifier.semantics {
+            this.selected = selected
+            role = Role.Tab
+        }
     ) {
         Text(
             text = label,
@@ -593,17 +624,20 @@ private fun CompactNoteField(
     onValueChange: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 2.dp)
-            .height(42.dp),
+            .heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
         color = scheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -622,7 +656,7 @@ private fun CompactNoteField(
                     Text(
                         text = "备注（可选，如采购批次或来源）",
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -631,9 +665,18 @@ private fun CompactNoteField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    ),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
                     cursorBrush = SolidColor(scheme.primary),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "备注" }
                 )
             }
         }
@@ -650,6 +693,7 @@ private fun RollsField(
     onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -659,28 +703,37 @@ private fun RollsField(
         // 夹在加减按钮之间的卷数数字居中显示
         textStyle = LocalTextStyle.current.tnum().copy(textAlign = TextAlign.Center),
         shape = RoundedCornerShape(12.dp),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Decimal,
+            imeAction = ImeAction.Next
+        ),
         leadingIcon = {
             IconButton(
-                onClick = onDecrease,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDecrease()
+                },
                 enabled = value.isNotBlank() && rolls > 1,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Outlined.Remove, contentDescription = "减少卷数")
             }
         },
         trailingIcon = {
             IconButton(
-                onClick = onIncrease,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onIncrease()
+                },
                 // 未输入时也要可点：点一次直接填入 1 卷
                 enabled = rolls < 99,
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary
                 ),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Outlined.Add, contentDescription = "增加卷数")
             }
@@ -707,7 +760,10 @@ private fun PriceField(
         isError = isError,
         shape = RoundedCornerShape(12.dp),
         textStyle = LocalTextStyle.current.tnum(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Decimal,
+            imeAction = ImeAction.Next
+        ),
         modifier = modifier
     )
 }
@@ -733,7 +789,11 @@ private fun InboundSummaryBar(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {}
+                ) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = Formatters.centsToYuanWithSymbol(totalPriceCents),
@@ -760,7 +820,7 @@ private fun InboundSummaryBar(
                     onClick = onConfirm,
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(),
-                    modifier = Modifier.height(46.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(
                         text = "确认入库",

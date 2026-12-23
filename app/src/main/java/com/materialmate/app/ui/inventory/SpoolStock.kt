@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +74,7 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.RequiredReasonField
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.components.detachabilityLabel
+import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.WorkshopInsetBlock
 import com.materialmate.app.ui.theme.WorkshopSearchField
 import com.materialmate.app.ui.theme.tnum
@@ -132,8 +136,8 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                     Button(
                         onClick = { adding = true },
                         shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(40.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
@@ -199,14 +203,16 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
             }
         }
         items(matches, key = { it.spool.id }) { record ->
-            Surface(
-                onClick = { viewModel.openSpool(record.spool.id) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            WorkshopCard(
+                cornerRadius = 16.dp,
+                onClick = { viewModel.openSpool(record.spool.id) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .semantics(mergeDescendants = true) {}
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -486,11 +492,13 @@ internal fun BoundedBindSpoolSheet(
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
         ) {
             Text("绑定料盘", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)

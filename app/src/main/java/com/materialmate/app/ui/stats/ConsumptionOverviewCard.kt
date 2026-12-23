@@ -35,8 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.StatsRange
@@ -83,7 +85,9 @@ internal fun ConsumptionOverviewCard(
                     text = "消耗总览",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
                 )
                 Text(
                     text = "用量 · 花费",
@@ -288,7 +292,7 @@ private fun TrendDeltaBadge(comparison: UsageComparison, range: StatsRange) {
             if (percent != null) {
                 Text(
                     text = "较前 ${range.label}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = content,
                     maxLines = 1
                 )
@@ -307,6 +311,7 @@ private fun TrendMetricToggle(
     onMetricChange: (TrendMetric) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     Box(modifier = Modifier.width(96.dp).height(48.dp)) {
         Box(
             modifier = Modifier
@@ -323,7 +328,12 @@ private fun TrendMetricToggle(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(onClick = { onMetricChange(option) })
+                        .clickable(onClick = {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onMetricChange(option)
+                        })
                         .semantics {
                             selected = isSelected
                             role = Role.Tab

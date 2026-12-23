@@ -23,14 +23,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by container.settingsRepository.themeMode
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val dynamicColorEnabled by container.settingsRepository.dynamicColorEnabled
+                .collectAsStateWithLifecycle(initialValue = false)
 
-            MaterialMateTheme(mode = themeMode) {
+            MaterialMateTheme(
+                mode = themeMode,
+                dynamicColor = dynamicColorEnabled
+            ) {
                 MaterialMateApp(
                     container = container,
                     themeMode = themeMode,
                     onThemeModeChange = { target ->
                         lifecycleScope.launch {
                             container.settingsRepository.setThemeMode(target)
+                        }
+                    },
+                    dynamicColorEnabled = dynamicColorEnabled,
+                    onDynamicColorChange = { enabled ->
+                        lifecycleScope.launch {
+                            container.settingsRepository.setDynamicColorEnabled(enabled)
                         }
                     }
                 )

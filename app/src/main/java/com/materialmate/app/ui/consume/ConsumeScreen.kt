@@ -14,6 +14,8 @@ import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +62,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,6 +81,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +94,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -248,15 +255,25 @@ fun ConsumeScreen(
     val groupedConsumptions = remember(state.consumptions) {
         state.consumptions.groupBy { it.displayDate }
     }
+    val listState = rememberLazyListState()
+    val showScrollFab by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= 2 }
+    }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
     ) {
         LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 20.dp),
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 6.dp,
+                end = 16.dp,
+                bottom = if (showScrollFab) 84.dp else 20.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "today-card") {
@@ -296,7 +313,9 @@ fun ConsumeScreen(
                         text = "全部消耗",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() }
                     )
                     if (state.dataLoaded) {
                         Text(
@@ -380,6 +399,25 @@ fun ConsumeScreen(
                     }
                 }
             }
+        }
+
+        // Google Android 导航与操作模式（layout-and-nav-patterns）：
+        // 向下滚动超过内联按钮后悬浮显示扩展型 FAB，确保核心「添加消耗」操作随时触手可及。
+        AnimatedVisibility(
+            visible = showScrollFab,
+            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.85f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(160), targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp)
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = viewModel::openAdd,
+                icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                text = { Text("添加消耗", fontWeight = FontWeight.SemiBold) },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
         }
     }
 
@@ -481,7 +519,7 @@ private fun ConsumptionRow(
                 Text(
                     text = "${record.displayTime} · 余 ${record.remainingAfter} g",
                     style = MaterialTheme.typography.labelSmall.tnum(),
-                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -514,13 +552,13 @@ private fun ConsumptionRow(
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
                         contentDescription = "更多操作",
                         tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 DropdownMenu(
@@ -701,7 +739,7 @@ private fun AddConsumeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         scrimColor = Color.Black.copy(alpha = 0.32f)
     ) {
         val step: AddStep = state.toAddStep()
@@ -1255,7 +1293,7 @@ private fun AdjustConsumeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         scrimColor = Color.Black.copy(alpha = 0.32f)
     ) {
         Column(

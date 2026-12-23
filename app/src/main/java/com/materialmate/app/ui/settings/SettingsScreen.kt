@@ -2,6 +2,7 @@ package com.materialmate.app.ui.settings
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,10 +22,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +69,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,7 +103,9 @@ fun SettingsScreen(
     container: AppContainer,
     snackbarHostState: SnackbarHostState,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    onThemeModeChange: (ThemeMode) -> Unit = {}
+    onThemeModeChange: (ThemeMode) -> Unit = {},
+    dynamicColorEnabled: Boolean = false,
+    onDynamicColorChange: (Boolean) -> Unit = {}
 ) {
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -170,7 +180,9 @@ fun SettingsScreen(
         item(key = "appearance") {
             AppearanceSection(
                 themeMode = themeMode,
-                onThemeModeChange = onThemeModeChange
+                onThemeModeChange = onThemeModeChange,
+                dynamicColorEnabled = dynamicColorEnabled,
+                onDynamicColorChange = onDynamicColorChange
             )
         }
 
@@ -314,6 +326,8 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .semantics(mergeDescendants = true) {}
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -595,7 +609,8 @@ private fun SettingsGroupCaption(title: String, subtitle: String) {
             text = title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.semantics { heading() }
         )
         Text(
             text = subtitle,
@@ -608,8 +623,11 @@ private fun SettingsGroupCaption(title: String, subtitle: String) {
 @Composable
 private fun AppearanceSection(
     themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit
+    onThemeModeChange: (ThemeMode) -> Unit,
+    dynamicColorEnabled: Boolean,
+    onDynamicColorChange: (Boolean) -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
     WorkshopCard(cornerRadius = 22.dp) {
         Column(
             modifier = Modifier
@@ -621,7 +639,8 @@ private fun AppearanceSection(
                 text = "外观主题",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = scheme.onSurface,
+                modifier = Modifier.semantics { heading() }
             )
             WorkshopSegmentedControl(
                 options = ThemeMode.entries,
@@ -642,8 +661,46 @@ private fun AppearanceSection(
                 },
                 onSelect = onThemeModeChange,
                 trackHeight = 38.dp,
-                touchHeight = 46.dp
+                touchHeight = 48.dp
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.65f)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = dynamicColorEnabled,
+                            role = Role.Switch,
+                            onValueChange = onDynamicColorChange
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "动态配色",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
+                        )
+                        Text(
+                            text = if (dynamicColorEnabled) "已跟随系统壁纸取色" else "使用材小管松绿品牌配色",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = dynamicColorEnabled,
+                        onCheckedChange = null
+                    )
+                }
+            }
         }
     }
 }
@@ -663,8 +720,15 @@ private fun GroupedDictionaryItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
-                .padding(start = 14.dp, top = 11.dp, end = 6.dp, bottom = 11.dp),
+                .heightIn(min = 56.dp)
+                .clickable(
+                    onClickLabel = if (expanded) "收起$title" else "展开$title",
+                    onClick = onToggle
+                )
+                .semantics {
+                    stateDescription = if (expanded) "已展开，共 $count 项" else "已收起，共 $count 项"
+                }
+                .padding(start = 14.dp, top = 6.dp, end = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -698,21 +762,20 @@ private fun GroupedDictionaryItem(
                     .background(scheme.surfaceContainer)
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             )
-            Spacer(Modifier.width(2.dp))
             IconButton(
                 onClick = onAdd,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
                     contentDescription = "新增$title",
                     tint = scheme.primary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Icon(
                 imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (expanded) "收起$title" else "展开$title",
+                contentDescription = null,
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(end = 6.dp)
@@ -769,7 +832,8 @@ private fun BackupSection(
                 text = "备份与恢复",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
                 text = "在本机导出经口令加密的 .mmbak 备份，或从备份文件导入并覆盖恢复。" +
@@ -833,6 +897,7 @@ private fun DictionaryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -857,11 +922,11 @@ private fun DictionaryRow(
                 modifier = Modifier.padding(start = 8.dp)
             )
         }
-        IconButton(onClick = onEdit, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Outlined.Edit, contentDescription = "修改", modifier = Modifier.size(18.dp))
+        IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Edit, contentDescription = "修改 $name", modifier = Modifier.size(19.dp))
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", modifier = Modifier.size(18.dp))
+        IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除 $name", modifier = Modifier.size(19.dp))
         }
     }
 }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +72,7 @@ fun ColorPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         ColorPickerContent(
             options = options,
@@ -75,7 +80,10 @@ fun ColorPickerSheet(
             maxColors = maxColors,
             allowCustom = allowCustom,
             onCancel = onDismiss,
-            onConfirm = onConfirm
+            onConfirm = onConfirm,
+            modifier = Modifier
+                .navigationBarsPadding()
+                .imePadding()
         )
     }
 }
@@ -151,13 +159,24 @@ fun ColorPickerContent(
                 customPicks.forEach { pick ->
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(parseHexColor(pick.hex))
-                            .clickable {
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "移除自定义颜色"
+                            ) {
                                 selected = selected.filterNot { it.name == pick.name }
                             }
-                    )
+                            .semantics { contentDescription = "移除自定义颜色 ${pick.name}" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(parseHexColor(pick.hex))
+                        )
+                    }
                 }
                 Text(
                     text = "不入颜色字典",

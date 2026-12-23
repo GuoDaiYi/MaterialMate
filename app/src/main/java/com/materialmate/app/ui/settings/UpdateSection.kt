@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,7 +111,8 @@ internal fun UpdateSection(
                         text = "自动更新",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface
+                        color = scheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
                     )
                     Text(
                         text = "当前版本 v$currentVersionName",

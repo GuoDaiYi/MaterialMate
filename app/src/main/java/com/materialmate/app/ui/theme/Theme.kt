@@ -3,12 +3,20 @@ package com.materialmate.app.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.materialmate.app.data.settings.ThemeMode
@@ -96,6 +104,7 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun MaterialMateTheme(
     mode: ThemeMode,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (mode) {
@@ -104,20 +113,53 @@ fun MaterialMateTheme(
         ThemeMode.DARK -> true
     }
 
+    val context = LocalContext.current
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> DarkColors
+        else -> LightColors
+    }
+
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = view.context.findActivity()?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+        // 使用 DisposableEffect(darkTheme) 而非 SideEffect：仅在深浅色模式变化时同步
+        // 系统栏样式，避免 enableEdgeToEdge() 重复触发 WindowInsets 派发导致持续 60fps 重绘。
+        DisposableEffect(darkTheme) {
+            val activity = view.context.findActivity()
+            if (activity != null) {
+                val window = activity.window
+                if (activity is ComponentActivity) {
+                    val barStyle = if (darkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    activity.enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle
+                    )
+                } else {
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !darkTheme
+                        isAppearanceLightNavigationBars = !darkTheme
+                    }
+                }
+                // Google 系统栏指南：存在底部导航栏时关闭三按钮导航强制对比度薄纱层，
+                // 让应用导航栏背景无缝延伸到系统导航栏下方，同时手势导航保持完全透明。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
             }
+            onDispose {}
         }
     }
 
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = WorkshopTypography,
+        shapes = WorkshopShapes,
         content = content
     )
 }

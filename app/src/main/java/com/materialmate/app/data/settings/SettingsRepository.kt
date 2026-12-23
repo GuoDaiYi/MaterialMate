@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.materialmate.app.data.update.UpdatePreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.settingsDataStore by preferencesDataStore(name = "materialmate_settings")
 
@@ -27,12 +29,21 @@ enum class ThemeMode {
 class SettingsRepository(private val context: Context) : UpdatePreferences {
 
     private val themeKey = stringPreferencesKey("theme_mode")
+    private val dynamicColorKey = booleanPreferencesKey("dynamic_color_enabled")
     private val autoUpdateKey = booleanPreferencesKey("auto_update_enabled")
 
-    val themeMode: Flow<ThemeMode> = context.settingsDataStore.data.map { preferences ->
+    private val safePreferences = context.settingsDataStore.data.catch { error ->
+        if (error is IOException) {
+            emit(androidx.datastore.preferences.core.emptyPreferences())
+        } else {
+            throw error
+        }
+    }
+
+    val themeMode: Flow<ThemeMode> = safePreferences.map { preferences ->
         val value = preferences[themeKey]
         ThemeMode.entries.firstOrNull { it.name == value } ?: ThemeMode.SYSTEM
-    }
+    }.distinctUntilChanged()
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.settingsDataStore.edit { preferences ->
@@ -40,8 +51,19 @@ class SettingsRepository(private val context: Context) : UpdatePreferences {
         }
     }
 
+    /** Material You dynamic color (Android 12+); defaults to false to preserve the signature Pine Green palette. */
+    val dynamicColorEnabled: Flow<Boolean> = safePreferences
+        .map { preferences -> preferences[dynamicColorKey] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[dynamicColorKey] = enabled
+        }
+    }
+
     /** Automatic updates are opt-in: an existing installation stays offline until the user enables it. */
-    override val autoUpdateEnabled: Flow<Boolean> = context.settingsDataStore.data
+    override val autoUpdateEnabled: Flow<Boolean> = safePreferences
         .map { preferences -> preferences[autoUpdateKey] ?: false }
         .distinctUntilChanged()
 

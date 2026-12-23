@@ -65,6 +65,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,7 +137,7 @@ fun InventoryScreen(
             label = { if (it) "料盘" else "耗材" },
             onSelect = { showSpools = it },
             trackHeight = 36.dp,
-            touchHeight = 44.dp,
+            touchHeight = 48.dp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
         tabs.SaveableStateProvider(showSpools) {
@@ -535,7 +542,7 @@ private fun SummaryCell(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -575,8 +582,15 @@ private fun InventoryGroupHeader(
 ) {
     val percent = Formatters.remainingPercent(group.remainingGrams, group.totalGrams)
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val isDark = scheme.surface.luminance() < 0.5f
     var menuExpanded by remember { mutableStateOf(false) }
+    val handleToggle: (() -> Unit)? = onToggle?.let { toggle ->
+        {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            toggle()
+        }
+    }
 
     // 折叠态为干净圆角工坊卡片；展开吸顶时底部圆角 + 轻色差背景，清晰承托滚动单卷。
     val headerShape = if (expanded) {
@@ -604,7 +618,17 @@ private fun InventoryGroupHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(headerShape)
-                .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle)),
+                .then(
+                    if (handleToggle == null) Modifier
+                    else Modifier
+                        .clickable(
+                            onClickLabel = if (expanded) "收起分组" else "展开分组",
+                            onClick = handleToggle
+                        )
+                        .semantics {
+                            stateDescription = if (expanded) "已展开，${group.rollCount} 卷" else "已收起，${group.rollCount} 卷"
+                        }
+                ),
             shape = headerShape,
             color = containerColor,
             shadowElevation = when {
@@ -676,10 +700,10 @@ private fun InventoryGroupHeader(
                         maxLines = 1
                     )
                 }
-                if (onToggle != null) {
+                if (handleToggle != null) {
                     IconButton(
-                        onClick = onToggle,
-                        modifier = Modifier.size(34.dp)
+                        onClick = handleToggle,
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -693,13 +717,13 @@ private fun InventoryGroupHeader(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
                             contentDescription = "分组更多操作",
                             tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     DropdownMenu(
@@ -852,7 +876,12 @@ internal fun StatusChip(
     Surface(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "调整状态",
+                onClick = onClick
+            )
+            .semantics { contentDescription = "状态：${status.label}，点按调整" },
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
         contentColor = contentColor

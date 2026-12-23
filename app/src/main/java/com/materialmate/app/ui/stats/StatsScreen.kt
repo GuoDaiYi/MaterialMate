@@ -1,10 +1,12 @@
 package com.materialmate.app.ui.stats
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,14 +55,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +93,7 @@ import com.materialmate.app.ui.components.chartPalette
 import com.materialmate.app.ui.components.filamentDisplayColor
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.tnum
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -113,10 +124,16 @@ fun StatsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val palette = chartPalette()
     val homeListState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     LaunchedEffect(Unit) { viewModel.refreshDate() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshDate() }
-    LaunchedEffect(state.detailOpen) { onDetailVisibilityChange(state.detailOpen) }
+    LaunchedEffect(state.detailOpen) {
+        onDetailVisibilityChange(state.detailOpen)
+        if (!state.detailOpen) predictiveBackProgress = 0f
+    }
     DisposableEffect(Unit) {
         onDispose { onDetailVisibilityChange(false) }
     }
@@ -129,8 +146,43 @@ fun StatsScreen(
             }
     }
 
-    // 二级详情打开时，系统返回键先回到数据页主列表；主列表时交回全局返回约定。
-    BackHandler(enabled = state.detailOpen) { viewModel.closeDetail() }
+    // Android 预测性返回手势规范（patterns/predictive-back）：
+    // 在二级详情页边缘滑动时实时缩放页面（100% → 90%）并圆角预览，取消时平滑弹回，提交后返回数据主页。
+    PredictiveBackHandler(enabled = state.detailOpen) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress = backEvent.progress.coerceIn(0f, 1f)
+                predictiveBackEdge = backEvent.swipeEdge
+            }
+            predictiveBackProgress = 0f
+            viewModel.closeDetail()
+        } catch (_: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
+
+    val animatedBackProgress by animateFloatAsState(
+        targetValue = if (state.detailOpen) predictiveBackProgress else 0f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "statsPredictiveBack"
+    )
+    val detailPreviewModifier = if (animatedBackProgress > 0f) {
+        val scale = predictiveBackScale(animatedBackProgress)
+        val corner = predictiveBackCornerDp(animatedBackProgress).dp
+        val shiftFactor = predictiveBackTranslationFactor(
+            progress = animatedBackProgress,
+            swipeFromLeft = predictiveBackEdge == BackEventCompat.EDGE_LEFT
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = size.width * shiftFactor
+            shape = RoundedCornerShape(corner)
+            clip = true
+        }
+    } else {
+        Modifier
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val trend = state.trend
@@ -178,19 +230,26 @@ fun StatsScreen(
                     listState = homeListState,
                     onRangeChange = viewModel::onTrendRangeChange,
                     onMetricChange = viewModel::onTrendMetricChange,
-                    onSelectBucket = viewModel::openBucketDetail,
+                    onSelectBucket = { index ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.openBucketDetail(index)
+                    },
                     onColorClick = viewModel::openColorDetail,
                     onOpenPurchases = { spec -> viewModel.openPriceDetail(spec.key) }
                 )
-                is StatsRoute.Price -> PriceDetailPage(
-                    route = target,
-                    palette = palette,
-                    onBack = viewModel::closeDetail
-                )
-                is StatsRoute.Color -> ColorDetailPage(
-                    route = target,
-                    onBack = viewModel::closeDetail
-                )
+                is StatsRoute.Price -> Box(modifier = Modifier.fillMaxSize().then(detailPreviewModifier)) {
+                    PriceDetailPage(
+                        route = target,
+                        palette = palette,
+                        onBack = viewModel::closeDetail
+                    )
+                }
+                is StatsRoute.Color -> Box(modifier = Modifier.fillMaxSize().then(detailPreviewModifier)) {
+                    ColorDetailPage(
+                        route = target,
+                        onBack = viewModel::closeDetail
+                    )
+                }
             }
         }
     }
@@ -277,7 +336,9 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
                     text = "颜色库存",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
                 )
                 Text(
                     text = if (stocks.isEmpty()) "暂无库存" else "${stocks.size} 种颜色",
@@ -424,7 +485,9 @@ private fun PriceCarouselHeader() {
             text = "价格走势",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .semantics { heading() }
         )
         Text(
             text = "元/kg",
@@ -536,7 +599,7 @@ private fun PriceSpecCard(
                     onClick = onOpenPurchases,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 48.dp)
                         .semantics {
                             contentDescription =
                                 "查看 ${spec.displayName} 的采购记录，共 ${spec.purchases.size} 笔"
@@ -546,7 +609,8 @@ private fun PriceSpecCard(
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -643,4 +707,24 @@ internal fun barKgText(value: Double): String {
 internal fun moneyAxis(cents: Double): String {
     val value = cents.roundToLong()
     return if (value % 100 == 0L) "¥${value / 100}" else money(value)
+}
+
+/**
+ * 预测性返回全屏表面缩放比例（Google Android Design Motion 规范：100% → 90%）。
+ */
+internal fun predictiveBackScale(progress: Float): Float =
+    1f - 0.10f * progress.coerceIn(0f, 1f)
+
+/**
+ * 预测性返回预览圆角（0dp → 24dp，体现表面脱离屏幕边缘的视觉提示）。
+ */
+internal fun predictiveBackCornerDp(progress: Float): Float =
+    24f * progress.coerceIn(0f, 1f)
+
+/**
+ * 预测性返回水平偏移系数（最多位移宽度的 5%，保留边缘边距）。
+ */
+internal fun predictiveBackTranslationFactor(progress: Float, swipeFromLeft: Boolean): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return if (swipeFromLeft) 0.05f * p else -0.05f * p
 }

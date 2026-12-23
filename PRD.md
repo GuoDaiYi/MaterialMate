@@ -1,5 +1,7 @@
 # 材小管（MaterialMate）产品需求文档（PRD）
 
+> **v5.8（2026-12-24）发布说明**：本次参照 Google 官方 Android 设计指南（`developer.android.google.cn/design`）对全应用体验做系统对齐，`versionCode 58 / versionName "5.8"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **边到边与系统栏**：`enableEdgeToEdge` 随应用浅/深色主题动态同步透明状态栏与导航栏，API 29+ 关闭底部三按钮导航对比度薄纱层；冷启动窗口背景色与 Compose 画布一致；主壳层与数据二级页 `TopAppBar` 接入 `pinnedScrollBehavior()`，滚动时平滑过渡至 `surfaceContainer`；正文尊重横向 `displayCutout` 安全区，`MainActivity` 配置 `adjustResize` 并为入库页与全部底部抽屉补齐 `imePadding()` / `navigationBarsPadding()`。② **自适应布局与导航**：按官方窗口宽度断点（Compact `< 600dp` / Medium `600–839dp` / Expanded `≥ 840dp`）自动切换底部 `NavigationBar`（M3 `surfaceContainer` 色调容器 + `labelMedium` 标签）与大屏侧边 `NavigationRail`，并在中/大屏对表单、设置与列表内容施加最大可读宽度约束（`640–840dp` 居中）。③ **预测性返回**：Manifest 启用 `enableOnBackInvokedCallback`，数据二级详情页（采购记录 / 颜色库存详情）升级为 `PredictiveBackHandler`，支持边缘侧滑实时缩放（`100% → 90%`）、圆角（`0 → 24dp`）与位移预览及取消回弹。④ **主题与形状令牌**：新增统一 `WorkshopShapes` 接入 `MaterialTheme.shapes`；Android 12+ 设置页「外观主题」新增可选「动态配色」（Material You 壁纸取色，默认关闭保留品牌松绿配色，API `< 31` 自动回退静态品牌色）；全应用 `ModalBottomSheet` 统一 `surfaceContainerLow` 表面层级，`SpoolStock` 统一 `WorkshopCard`。⑤ **无障碍与交互可达性**：全应用交互按钮、搜索框、分段器、步进器、备注框、入库确认、分组/消耗/字典操作与采购记录入口触控目标统一 `≥ 48dp`；移除 `10.sp` 微缩字号并提升副标题对比度；补齐分组 `heading()`、折叠 `stateDescription` 与卡片 `mergeDescendants` 语义及轻微触感反馈；消耗页列表向下滚动超过内联按钮后悬浮显示扩展型「添加消耗」FAB。⑥ 自动化：JVM **242 / 242**（35 套件，新增 `AdaptiveLayoutTest` 3 项、`PredictiveBackMotionTest` 2 项）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 问题、`assembleDebug` 与 R8 `assembleRelease` 成功。
+>
 > **v5.7（2026-12-22）发布说明**：本次新增可选的「应用自动更新」，`versionCode 57 / versionName "5.7"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **无需自建服务器**：直接使用项目公开的 GitHub Releases 作为更新源，匿名读取最新稳定版并流式下载 APK；不依赖自建下载服务或第三方 SDK。② **用户可选、默认关闭**：设置页「外观主题」下方新增精简的「自动更新」卡片，仅保留图标、标题、当前版本、开关、必要动态状态与按钮；开启后启动/打开开关即自动检查、下载并在校验通过后弹窗提示安装，关闭开关立即停止自动任务并清理临时下载文件；关闭状态仍可手动检查，发现新版本先展示说明与「下载并安装 / 暂不更新」，确认后才下载。③ **安全校验与系统安装**：只接受 HTTPS；下载后校验附件大小、GitHub SHA-256（发布提供时）、包名、版本名、签名证书连续性与严格递增的 `versionCode`，通过后才经 FileProvider 交给系统安装器，用户确认安装、不静默安装；处理未知来源授权返回、失败重试、取消清理与缓存复用。④ **验收与文档**：JVM **237 / 237**（33 套件）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 问题、`assembleDebug` 与 R8 `assembleRelease` 成功；API 35 模拟器完成自动更新真实升级流程、五标签核心烟测、深浅主题与 1.3× 字体抽查，`logcat` 0 FATAL / ANR；同步更新 PRD / README。详见第 5.7 节。
 >
 > **v5.6（2026-12-21）发布说明**：本次为性能优化与消耗总览口径切换交互精修，`versionCode 56 / versionName "5.6"`，**Room schema 仍为 v16、无数据库迁移、无新增依赖**。① **消耗总览切换「用量 / 金额」不再横向滑动**：同一时间窗口内切换口径时下方图表区原地直接更新，标题单位、柱图与提示同步切换，柱形图直接按新口径变化高度；时间窗口切换仍保留上方数值 300ms 纵向滚轮与下方图表区 300ms 横向滑动（`contentKey = { it.trend.range }`，`trendChartSlideDirection` 同范围返回 0）。（2026-12-21 后续调整见第 5.4 节与测试规范。）② **数据读取与渲染性能优化**：数据页价格规格 / 颜色库存按 `data_revision` 缓存（价格另加日期），窗口切换只重读 `usage_daily`，今日汇总复用窗口当天行；消耗页快照并行加载且添加抽屉关闭时不再加载选项 / 候选 / 料盘字典，打开时并行查询选项与料盘；库存搜索使用 `collectLatest` 取消过期查询、分组单卷并行加载、料盘批量查询，库存统计 / 料盘汇总按 revision 缓存；柱图与折线图缓存文本排版结果，`SpoolGauge` 笔刷 / 几何缓存移出每帧绘制；入库与整组删除账本事件改为批量写入；数据库打开时先检查触发器集合，齐全则跳过重复 `CREATE TRIGGER IF NOT EXISTS`。③ 自动化：JVM **211 / 211**（30 套件，新增缓存 / 快照状态回归 2 项），Android 仪器测试 **80 / 80**，`lintDebug` 0 问题，`assembleDebug` 与 R8 `assembleRelease` 成功；模拟器完成消耗总览口径切换（10× 慢放确认无横移）、五标签核心烟测、深浅主题与 1.3× 字体抽查，`logcat` 0 FATAL / ANR。
@@ -22,8 +24,8 @@
 | 产品形态 | 原生 Android 应用（APK） |
 | 目标用户 | 学校兴趣社团 3D 打印室耗材管理人员 |
 | 核心定位 | 极简、以离线为核心、开箱即用的打印耗材库存登记与管理工具 |
-| 版本 | v5.7 |
-| 更新日期 | 2026-12-22 |
+| 版本 | v5.8 |
+| 更新日期 | 2026-12-24 |
 
 ## 2. 产品概述
 
@@ -352,6 +354,7 @@
 ### 6.3 设置项
 
 - `theme_mode`：主题模式（SYSTEM / LIGHT / DARK），通过 DataStore 持久化。
+- `dynamic_color_enabled`：是否启用 Material You 动态配色（Android 12+ / API 31+ 可选，Boolean，缺省 `false`，保持品牌松绿配色；开启后跟随系统壁纸提取配色），通过 DataStore 持久化。
 - `auto_update_enabled`：是否开启自动更新（Boolean，缺省 `false`），通过 DataStore 持久化；与 `theme_mode` 同存于 `materialmate_settings`。关闭时不自动联网检查或下载。
 
 ### 6.4 料盘表（Room v10）
@@ -423,7 +426,13 @@
 - **耗材圆盘**：线材色过亮（如白色）时按 `onSurfaceVariant` 压暗一档；深色主题下过暗线材按 `onSurface` 提亮，保证观察窗内的筋条染色在深浅色下都可见。剩余部分筋条比中性灰筋条略粗一档，用于强调余量。
 - **半透明色标**：棋盘格底纹取 `surface` 与 `surfaceVariant`，随主题切换。
 - **圆角**：卡片统一 20dp，块级统计卡 18dp，胶囊与按钮 999dp；v3.6 起库存紧凑分组头使用底部 16dp 圆角、单卷紧凑卡与消耗行使用 16dp 圆角。
-- **动效（v4.5，消耗总览动画沿革见 v4.2 / v5.3 / v5.5）**：统一的缓动为 `FastOutSlowInEasing`。数据页主列表 ↔ 二级详情 300ms 横向推入 / 推回（旧页只位移 1/4 并淡出，新页整页推入）；添加消耗步骤切换 280ms 横向 + 200ms 淡入，抽屉高度与位移同步 280ms 过渡，**唯一命中不再停留、直接进入数量步骤**（一次转场，无候选区中间帧）；候选与「清除条件」淡入淡出、容器 `animateContentSize`；料盘预览 320ms、余量数字 200ms、胶囊配色 180ms、保存中 18dp 转圈；消耗总览的时间窗口切换为上下两组独立并行的过渡：上方数值组沿用 v5.2 的 300ms 纵向滚轮，下方图表区（标题 + 口径切换 + 柱图 + 提示）300ms 常规横向滑动（首尾相接，方向见 5.4）；仅切换用量 / 金额口径时下方图表区也不横移，柱形图原地直接按新口径变化高度，上方数值原地不动；不再使用柱条 morph。入库 / 颜色库存布局调整不引入额外动画。所有动效只做过渡增强：系统关闭动画缩放时流程仍可用，保存防重不依赖动画时长。底部抽屉关闭必须先 `hide()` 播完再移出组合。
+- **动效（v4.5，消耗总览动画沿革见 v4.2 / v5.3 / v5.5）**：统一的缓动为 `FastOutSlowInEasing`。数据页主列表 ↔ 二级详情 300ms 横向推入 / 推回（旧页只位移 1/4 并淡出，新页整页推入），二级详情支持 Android 预测性返回手势实时缩放（100% → 90%）与圆角预览；添加消耗步骤切换 280ms 横向 + 200ms 淡入，抽屉高度与位移同步 280ms 过渡，**唯一命中不再停留、直接进入数量步骤**（一次转场，无候选区中间帧）；候选与「清除条件」淡入淡出、容器 `animateContentSize`；料盘预览 320ms、余量数字 200ms、胶囊配色 180ms、保存中 18dp 转圈；消耗总览的时间窗口切换为上下两组独立并行的过渡：上方数值组沿用 v5.2 的 300ms 纵向滚轮，下方图表区（标题 + 口径切换 + 柱图 + 提示）300ms 常规横向滑动（首尾相接，方向见 5.4）；仅切换用量 / 金额口径时下方图表区也不横移，柱形图原地直接按新口径变化高度，上方数值原地不动；不再使用柱条 morph。入库 / 颜色库存布局调整不引入额外动画。所有动效只做过渡增强：系统关闭动画缩放时流程仍可用，保存防重不依赖动画时长。底部抽屉关闭必须先 `hide()` 播完再移出组合。
+- **Android 官方设计指南对齐（参考 `developer.android.google.cn/design`）**：
+  - **边到边与系统栏**：`enableEdgeToEdge` 随应用浅/深色主题动态同步透明状态栏与导航栏（API 29+ 关闭三按钮导航对比度薄纱层）；冷启动窗口背景色与 Compose 画布一致；主壳层与数据二级页 `TopAppBar` 接入 `pinnedScrollBehavior`，滚动时自动过渡至 `surfaceContainer`；尊重横向 `displayCutout` 安全区与 `adjustResize` + `imePadding()` 软键盘避让。
+  - **自适应布局与导航**：按官方窗口宽度断点（Compact < 600dp / Medium 600–839dp / Expanded ≥ 840dp）自动切换底部 `NavigationBar`（M3 `surfaceContainer` 色调容器 + `labelMedium` 标签）与大屏侧边 `NavigationRail`，并在中/大屏对表单、设置与列表内容施加最大宽度约束（640–840dp）居中展示。
+  - **预测性返回**：Manifest 启用 `enableOnBackInvokedCallback`，数据二级详情页接入 `PredictiveBackHandler` 实时手势预览与取消回弹。
+  - **主题与形状令牌**：新增统一 `WorkshopShapes` 接入 `MaterialTheme.shapes`；Android 12+ 设置页「外观主题」新增可选「动态配色」（Material You 壁纸取色，默认关闭保留松绿品牌色，API < 31 自动回退静态品牌色）；全应用 `ModalBottomSheet` 统一 `surfaceContainerLow` 表面层级，`SpoolStock` 列表统一 `WorkshopCard`。
+  - **无障碍与交互反馈**：全应用交互按钮、搜索框、分段控件、入库备注与确认按钮、分组操作、设置字典操作与采购记录入口触控目标统一 ≥ 48dp；消除小于 11sp 的微缩文字并提升副标题对比度；为各页分组标题补齐 `heading()`、折叠项补齐 `stateDescription`、卡片补齐 `mergeDescendants` 语义；在分段切换、步进器、分组展开与柱图点选处增加轻微触感反馈；消耗页列表向下滚动超过内联按钮后悬浮显示扩展型 FAB，确保核心操作随时可达。
 - **应用图标**：深松绿渐变底（`#0E7A7D → #006366 → #004649`）配米白六窗料盘正面，中心略偏上（设计稿 1024 坐标系内圆心 `(512, 490)`、盘面半径 `390`，直径约为画布的 76%，较初版 330 放大 18.2%）；外圈带细实线环与点状环；v4.2 起底部扁圆形落地阴影已移除，仅保留料盘自身柔影。右半圈三个观察窗填暖赭色、左半圈填深松绿，延续库存页料盘「染色部分 = 剩余量」的语义。Android 8.0+ 使用自适应图标（108dp：背景 / 前景位图图层均把 1024 设计稿映射到中央 72dp 可见区，并附单色主题矢量层），旧版使用五套密度的圆角方形 / 圆形 mipmap；设置页「关于」弹窗复用同一套背景 / 前景图层（前景放大到 96dp，使中央 72dp 可见区正好填满 64dp 圆形）。
 
 ## 9. 技术栈与架构
@@ -459,6 +468,7 @@ gradlew.bat assembleDebug
 
 | 版本 | 日期 | 变更说明 |
 |------|------|----------|
+| v5.8 | 2026-12-24 | **对齐 Google Android 官方设计指南**：① 边到边与系统栏：`enableEdgeToEdge` 随主题动态同步透明状态栏与导航栏，API 29+ 关闭底部三按钮对比度薄纱层，统一冷启动窗口背景色与画布，主壳层与数据二级页 `TopAppBar` 接入 `pinnedScrollBehavior()`，尊重横向 `displayCutout` 与 `adjustResize` + `imePadding()` 软键盘避让；② 自适应布局与导航：新增 `WindowWidthClass`（Compact / Medium / Expanded）自动切换底部 `NavigationBar`（M3 `surfaceContainer` + `labelMedium`）与大屏侧边 `NavigationRail`，中/大屏对表单、设置与列表施加最大宽度约束居中展示；③ 预测性返回：Manifest 启用 `enableOnBackInvokedCallback`，数据二级详情页接入 `PredictiveBackHandler` 实时缩放与圆角手势预览；④ 主题与表面层级：新增 `WorkshopShapes` 令牌，Android 12+ 设置页「外观主题」新增可选「动态配色」（Material You，默认关闭、DataStore 持久化），全应用底部抽屉统一 `surfaceContainerLow`，料盘卡片统一 `WorkshopCard`；⑤ 无障碍与操作可达性：全应用交互控件热区补齐 `≥ 48dp`，消除 `10.sp` 微缩字号，补全 `heading()` / `stateDescription` / `mergeDescendants` 语义与轻微触感反馈，消耗页向下滚动后悬浮显示扩展型「添加消耗」FAB。Room schema 仍为 v16、无迁移、无新增第三方依赖；JVM **242 / 242**、Android **83 / 83**、`lintDebug` 0 问题。 |
 | v5.7 | 2026-12-22 | **应用自动更新（默认关闭）**：设置页新增精简「自动更新」卡片（仅开关、当前版本、动态状态与操作按钮，不含说明性小字），开启后启动/打开开关即检查 GitHub Releases、自动下载并在校验通过后弹窗提示安装；关闭时保持离线并可手动检查（先确认再下载）；下载到应用缓存，依次校验大小、GitHub SHA-256、包名、版本名、签名证书与严格递增 versionCode，再经 FileProvider + 系统安装器安装；处理未知来源授权返回、自动/手动失败重试、取消清理与缓存复用。新增 Manifest `INTERNET` / `REQUEST_INSTALL_PACKAGES` 权限与 FileProvider，无新第三方依赖，Room schema 仍为 v16、无迁移；同步更新 PRD / README 与关于页隐私说明。 |
 | v1.0.0 | 2026-12-05 | 首个正式版本：入库登记、库存管理、字典维护、主题切换。 |
 | v1.1 | 2026-12-05 | 入库页移除品牌/种类/颜色/重量的「新增」入口，字典维护统一收敛到设置页；库存列表改为懒加载并优化主线程计算，改善滑动流畅度；新增仓库上传规范、AI_README 接手文档与本文档的同步维护约定（见第 13 节）。 |
