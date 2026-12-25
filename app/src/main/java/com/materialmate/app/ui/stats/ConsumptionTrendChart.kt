@@ -1,11 +1,17 @@
 package com.materialmate.app.ui.stats
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +28,9 @@ import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.ui.components.chartSelection
 import com.materialmate.app.ui.components.niceScale
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.appStrings
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -101,8 +110,10 @@ internal fun buildTrendChartModel(trend: DataStats, metric: TrendMetric): TrendC
 }
 
 /**
- * 消耗总览的柱状图：按当前 [trend] 与 [metric] 绘制一帧完整图表。
- * 窗口 / 口径切换的滑动由外层整页过渡负责，本函数不持有旧模型，也不启动额外动画。
+ * 消耗总览的柱状图：
+ * - 时间窗口变化由外层 AnimatedContent 做短程视差切换；
+ * - 同一窗口内切换「用量 ↔ 金额」时，原地平滑变形每根柱子的高度与平均线位置
+ *   （单一 Animatable + onDrawBehind 延迟读取，零横移、零重组、零分配）。
  */
 @Composable
 internal fun ConsumptionTrendChart(
@@ -121,11 +132,53 @@ internal fun ConsumptionTrendChart(
     val gridColor = scheme.outlineVariant
     val mutedColor = scheme.onSurfaceVariant
     val barColor = palette.firstOrNull() ?: scheme.primary
-    // 文本排版只在模型 / 主题变化时测量一次：滑页动画期间每帧直接复用结果，
-    // 不再在 Canvas 里反复 measure 刻度、柱顶与横轴标签。
-    val text = remember(model, measurer, axisStyle, totalStyle) {
-        measureTrendChartText(model, measurer, axisStyle, totalStyle)
+    // 文本排版只在模型 / 主题变化时测量一次，动画期间每帧直接复用结果。
+    val s = appStrings
+    val text = remember(model, measurer, axisStyle, totalStyle, s.chartAvgLabel, s.noUsageData) {
+        measureTrendChartText(model, measurer, axisStyle, totalStyle, s.chartAvgLabel, s.noUsageData)
     }
+
+    // 归一化柱高快照（0..1），用于在同一窗口切换用量/金额时原地流畅 morph
+    val targetFractions = remember(model) {
+        val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
+        FloatArray(model.values.size) { i ->
+            ((model.values[i] - model.scaleMin) / span).toFloat().coerceIn(0f, 1f)
+        }
+    }
+    val targetAvgFraction = remember(model) {
+        val avg = model.average ?: return@remember null
+        if (avg !in model.scaleMin..model.scaleMax) return@remember null
+        val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
+        ((avg - model.scaleMin) / span).toFloat().coerceIn(0f, 1f)
+    }
+
+    var previousFractions by remember(trend.range) { mutableStateOf(targetFractions) }
+    var previousAvgFraction by remember(trend.range) { mutableStateOf(targetAvgFraction) }
+    var lastAnimatedMetric by remember(trend.range) { mutableStateOf(metric) }
+    val morph = remember(trend.range) { Animatable(1f) }
+
+    LaunchedEffect(model, metric) {
+        val shouldMorph = metric != lastAnimatedMetric && previousFractions.size == targetFractions.size
+        if (shouldMorph) {
+            morph.snapTo(0f)
+            morph.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = MotionDurations.Medium + 40,
+                    easing = MotionCurves.EmphasizedDecelerate
+                )
+            )
+            previousFractions = targetFractions
+            previousAvgFraction = targetAvgFraction
+            lastAnimatedMetric = metric
+        } else {
+            previousFractions = targetFractions
+            previousAvgFraction = targetAvgFraction
+            lastAnimatedMetric = metric
+            morph.snapTo(1f)
+        }
+    }
+
     val selection = Modifier.chartSelection(
         count = model.labels.size,
         axisWidth = text.axisWidth,
@@ -142,7 +195,12 @@ internal fun ConsumptionTrendChart(
             barColor = barColor,
             primary = scheme.primary,
             surfaceColor = scheme.surface,
-            selectedIndex = selectedIndex
+            selectedIndex = selectedIndex,
+            fromFractions = previousFractions,
+            toFractions = targetFractions,
+            fromAvgFraction = previousAvgFraction,
+            toAvgFraction = targetAvgFraction,
+            progress = morph.value
         )
     }
 }
@@ -165,7 +223,9 @@ private fun measureTrendChartText(
     model: TrendChartModel,
     measurer: TextMeasurer,
     axisStyle: TextStyle,
-    totalStyle: TextStyle
+    totalStyle: TextStyle,
+    avgLabel: String,
+    emptyLabel: String
 ): TrendChartTextLayouts {
     val tickLayouts = model.tickLabels.map { measurer.measure(it, axisStyle) }
     val totalLayouts = model.totalLabels.map { measurer.measure(it, totalStyle) }
@@ -181,8 +241,8 @@ private fun measureTrendChartText(
         tickLayouts = tickLayouts,
         totalLayouts = totalLayouts,
         xLabelLayouts = xLabelLayouts,
-        averageLayout = if (model.average != null) measurer.measure("平均", axisStyle) else null,
-        emptyLayout = if (model.hasData) null else measurer.measure("暂无消耗", axisStyle),
+        averageLayout = if (model.average != null) measurer.measure(avgLabel, axisStyle) else null,
+        emptyLayout = if (model.hasData) null else measurer.measure(emptyLabel, axisStyle),
         totalLabelHeight = measurer.measure("0", totalStyle).size.height.toFloat(),
         axisLabelHeight = measurer.measure("0", axisStyle).size.height.toFloat(),
         axisWidth = axisWidth,
@@ -233,7 +293,12 @@ private fun DrawScope.drawTrendChart(
     barColor: Color,
     primary: Color,
     surfaceColor: Color,
-    selectedIndex: Int?
+    selectedIndex: Int?,
+    fromFractions: FloatArray,
+    toFractions: FloatArray,
+    fromAvgFraction: Float?,
+    toAvgFraction: Float?,
+    progress: Float
 ) {
     val layout = trendPlotLayout(model, text)
     if (!model.hasData) {
@@ -249,7 +314,9 @@ private fun DrawScope.drawTrendChart(
         return
     }
 
-    drawYAxis(model, layout, text.tickLayouts, gridColor)
+    val p = progress.coerceIn(0f, 1f)
+    val labelAlpha = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+    drawYAxis(model, layout, text.tickLayouts, gridColor, labelAlpha)
 
     // 选中柱的浅色背景：位于柱条下面。
     if (selectedIndex != null && selectedIndex in model.values.indices) {
@@ -262,13 +329,14 @@ private fun DrawScope.drawTrendChart(
 
     val corner = CornerRadius(5.dp.toPx())
     val plotHeight = layout.plotBottom - layout.plotTop
-    val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
-    model.values.forEachIndexed { index, value ->
-        val height = ((value - model.scaleMin) / span).toFloat().coerceAtLeast(0f) * plotHeight
-        if (height <= 0.5f) return@forEachIndexed
+    for (index in toFractions.indices) {
+        val fromF = if (index < fromFractions.size) fromFractions[index] else toFractions[index]
+        val frac = fromF + (toFractions[index] - fromF) * p
+        val height = frac.coerceAtLeast(0f) * plotHeight
+        if (height <= 0.5f) continue
         val centerX = layout.plotLeft + layout.slot * (index + 0.5f)
         val width = layout.barWidth
-        if (width <= 0.5f) return@forEachIndexed
+        if (width <= 0.5f) continue
         drawRoundRect(
             color = barColor,
             topLeft = Offset(centerX - width / 2f, layout.plotBottom - height),
@@ -277,14 +345,18 @@ private fun DrawScope.drawTrendChart(
         )
     }
 
-    drawTotalLabels(model, layout, text.totalLayouts)
+    drawTotalLabels(model, layout, text.totalLayouts, labelAlpha)
     drawXAxisLabels(layout, text.xLabelLayouts)
 
-    model.average?.let { average ->
-        averageY(average, model, layout)?.let { y ->
-            text.averageLayout?.let { averageLayout ->
-                drawAverageAtY(y, layout, averageLayout, mutedColor, surfaceColor)
-            }
+    val interpAvg = when {
+        fromAvgFraction != null && toAvgFraction != null -> fromAvgFraction + (toAvgFraction - fromAvgFraction) * p
+        toAvgFraction != null -> toAvgFraction
+        else -> null
+    }
+    if (interpAvg != null) {
+        val y = layout.plotBottom - interpAvg * plotHeight
+        text.averageLayout?.let { averageLayout ->
+            drawAverageAtY(y, layout, averageLayout, mutedColor, surfaceColor)
         }
     }
 }
@@ -293,7 +365,8 @@ private fun DrawScope.drawYAxis(
     model: TrendChartModel,
     layout: TrendPlotLayout,
     tickLayouts: List<TextLayoutResult>,
-    gridColor: Color
+    gridColor: Color,
+    labelAlpha: Float
 ) {
     val plotHeight = layout.plotBottom - layout.plotTop
     val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
@@ -305,14 +378,17 @@ private fun DrawScope.drawYAxis(
             end = Offset(layout.plotRight, y),
             strokeWidth = 0.75.dp.toPx()
         )
-        val text = tickLayouts[index]
-        drawText(
-            textLayoutResult = text,
-            topLeft = Offset(
-                x = layout.plotLeft - 6.dp.toPx() - text.size.width,
-                y = y - text.size.height / 2f
+        if (labelAlpha > 0.02f) {
+            val text = tickLayouts[index]
+            drawText(
+                textLayoutResult = text,
+                topLeft = Offset(
+                    x = layout.plotLeft - 6.dp.toPx() - text.size.width,
+                    y = y - text.size.height / 2f
+                ),
+                alpha = labelAlpha
             )
-        )
+        }
     }
 }
 
@@ -335,9 +411,10 @@ private fun DrawScope.drawXAxisLabels(
 private fun DrawScope.drawTotalLabels(
     model: TrendChartModel,
     layout: TrendPlotLayout,
-    totalLayouts: List<TextLayoutResult>
+    totalLayouts: List<TextLayoutResult>,
+    labelAlpha: Float
 ) {
-    if (!layout.showTotals) return
+    if (!layout.showTotals || labelAlpha <= 0.02f) return
     model.values.forEachIndexed { index, value ->
         if (value <= 0.0) return@forEachIndexed
         val text = totalLayouts[index]
@@ -347,7 +424,8 @@ private fun DrawScope.drawTotalLabels(
             topLeft = Offset(
                 x = centerX - text.size.width / 2f,
                 y = layout.plotTop - layout.totalLabelHeight - 2.dp.toPx()
-            )
+            ),
+            alpha = labelAlpha
         )
     }
 }

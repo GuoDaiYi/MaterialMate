@@ -34,6 +34,9 @@ import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.ui.components.AvailableSpoolPicker
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.inventory.SpoolBindingPrompt
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.quickCrossfadeTransition
 
 /**
  * 消耗页的「先绑定料盘」弹窗。
@@ -85,9 +88,7 @@ internal fun ConsumeSpoolBindingDialog(
                 // 已有空盘 / 登记新盘之间用淡入淡出切换，避免内容突然跳动。
                 AnimatedContent(
                     targetState = createNew,
-                    transitionSpec = {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                    },
+                    transitionSpec = { quickCrossfadeTransition() },
                     modifier = Modifier.fillMaxWidth(),
                     label = "consumeSpoolSourceChoice"
                 ) { usingNew ->
@@ -130,8 +131,8 @@ internal fun ConsumeSpoolBindingDialog(
                 }
                 AnimatedVisibility(
                     visible = prompt.error != null,
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(100))
+                    enter = fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)),
+                    exit = fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
                 ) {
                     Text(
                         text = prompt.error.orEmpty(),

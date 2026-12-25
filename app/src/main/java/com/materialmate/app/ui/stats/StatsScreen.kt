@@ -5,14 +5,11 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,7 +87,12 @@ import com.materialmate.app.ui.components.ChartSeries
 import com.materialmate.app.ui.components.MultiLineChart
 import com.materialmate.app.ui.components.chartPalette
 import com.materialmate.app.ui.components.filamentDisplayColor
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.MotionSprings
 import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.appStrings
+import com.materialmate.app.ui.theme.drillInTransition
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
@@ -125,14 +126,14 @@ fun StatsScreen(
     val palette = chartPalette()
     val homeListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
-    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    val predictiveBackProgress = remember { Animatable(0f) }
     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     LaunchedEffect(Unit) { viewModel.refreshDate() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshDate() }
     LaunchedEffect(state.detailOpen) {
         onDetailVisibilityChange(state.detailOpen)
-        if (!state.detailOpen) predictiveBackProgress = 0f
+        if (!state.detailOpen) predictiveBackProgress.snapTo(0f)
     }
     DisposableEffect(Unit) {
         onDispose { onDetailVisibilityChange(false) }
@@ -147,41 +148,35 @@ fun StatsScreen(
     }
 
     // Android 预测性返回手势规范（patterns/predictive-back）：
-    // 在二级详情页边缘滑动时实时缩放页面（100% → 90%）并圆角预览，取消时平滑弹回，提交后返回数据主页。
+    // 拖动过程 1:1 零延迟跟手（snapTo），取消时以无回弹弹簧平滑复位，提交后利落退回主页。
     PredictiveBackHandler(enabled = state.detailOpen) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
-                predictiveBackProgress = backEvent.progress.coerceIn(0f, 1f)
+                predictiveBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 predictiveBackEdge = backEvent.swipeEdge
             }
-            predictiveBackProgress = 0f
+            predictiveBackProgress.snapTo(0f)
             viewModel.closeDetail()
         } catch (_: CancellationException) {
-            predictiveBackProgress = 0f
+            predictiveBackProgress.animateTo(0f, MotionSprings.BackRelease)
         }
     }
 
-    val animatedBackProgress by animateFloatAsState(
-        targetValue = if (state.detailOpen) predictiveBackProgress else 0f,
-        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-        label = "statsPredictiveBack"
-    )
-    val detailPreviewModifier = if (animatedBackProgress > 0f) {
-        val scale = predictiveBackScale(animatedBackProgress)
-        val corner = predictiveBackCornerDp(animatedBackProgress).dp
-        val shiftFactor = predictiveBackTranslationFactor(
-            progress = animatedBackProgress,
-            swipeFromLeft = predictiveBackEdge == BackEventCompat.EDGE_LEFT
-        )
-        Modifier.graphicsLayer {
+    val detailPreviewModifier = Modifier.graphicsLayer {
+        val p = predictiveBackProgress.value
+        if (state.detailOpen && p > 0.001f) {
+            val scale = predictiveBackScale(p)
+            val corner = predictiveBackCornerDp(p).dp
+            val shiftFactor = predictiveBackTranslationFactor(
+                progress = p,
+                swipeFromLeft = predictiveBackEdge == BackEventCompat.EDGE_LEFT
+            )
             scaleX = scale
             scaleY = scale
             translationX = size.width * shiftFactor
             shape = RoundedCornerShape(corner)
             clip = true
         }
-    } else {
-        Modifier
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -259,20 +254,15 @@ fun StatsScreen(
     }
 }
 
-/** 主列表 → 二级详情的推进 / 返回转场：整页横向滑动并轻微淡入淡出。 */
+/** 主列表 → 二级详情的推进 / 返回转场：统一使用 Expressive 短程视差 + 淡入淡出。 */
 private fun AnimatedContentTransitionScope<StatsRoute>.statsRouteTransition(): ContentTransform {
     val opening = targetState !is StatsRoute.Home && initialState is StatsRoute.Home
     val closing = targetState is StatsRoute.Home && initialState !is StatsRoute.Home
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    val fade = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
     return when {
-        opening ->
-            (slideInHorizontally(animationSpec = slide) { width -> width } + fadeIn(animationSpec = fade)) togetherWith
-                (slideOutHorizontally(animationSpec = slide) { width -> -width / 4 } + fadeOut(animationSpec = fade))
-        closing ->
-            (slideInHorizontally(animationSpec = slide) { width -> -width / 4 } + fadeIn(animationSpec = fade)) togetherWith
-                (slideOutHorizontally(animationSpec = slide) { width -> width } + fadeOut(animationSpec = fade))
-        else -> fadeIn(animationSpec = fade) togetherWith fadeOut(animationSpec = fade)
+        opening -> drillInTransition(opening = true)
+        closing -> drillInTransition(opening = false)
+        else -> fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
     }
 }
 
@@ -329,6 +319,7 @@ private val COLOR_STOCK_BAR_WIDTH = 12.dp
  */
 @Composable
 private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> Unit) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -336,7 +327,7 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "颜色库存",
+                text = s.colorStock,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onBackground,
@@ -345,7 +336,7 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
                     .semantics { heading() }
             )
             Text(
-                text = if (stocks.isEmpty()) "暂无库存" else "${stocks.size} 种颜色",
+                text = if (stocks.isEmpty()) s.noStock else s.colorCount(stocks.size),
                 style = MaterialTheme.typography.labelMedium.tnum(),
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.primary
@@ -354,7 +345,7 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
         if (stocks.isEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "还没有带余量的耗材，入库后这里会按颜色显示库存。",
+                text = s.emptyColorStock,
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -385,7 +376,7 @@ private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> U
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "竖条以最多颜色为 100% · 点按查看详情 · 多色卷不计入",
+            text = s.colorStockFootnote,
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onSurfaceVariant
         )
@@ -459,7 +450,7 @@ private fun ColorStockColumn(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${stock.rolls}卷",
+                text = appStrings.rollShort(stock.rolls),
                 style = MaterialTheme.typography.labelSmall.tnum(),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1
@@ -479,6 +470,7 @@ private fun ColorStockColumn(
 
 @Composable
 private fun PriceCarouselHeader() {
+    val s = appStrings
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -486,7 +478,7 @@ private fun PriceCarouselHeader() {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "价格走势",
+            text = s.priceTrends,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
@@ -494,7 +486,7 @@ private fun PriceCarouselHeader() {
                 .semantics { heading() }
         )
         Text(
-            text = "元/kg",
+            text = s.priceUnit,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -510,7 +502,7 @@ private fun PriceCarousel(
     if (specs.isEmpty()) {
         WorkshopCard(cornerRadius = 20.dp) {
             Text(
-                text = "暂无采购价格记录",
+                text = appStrings.noPriceRecords,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(18.dp)
@@ -577,7 +569,7 @@ private fun PriceSpecCard(
                 )
             }
             Text(
-                text = "均价 ${money(spec.averageCentsPerKg)}/kg · ${spec.purchaseRolls} 卷",
+                text = appStrings.avgPrice(money(spec.averageCentsPerKg), spec.purchaseRolls),
                 style = MaterialTheme.typography.labelSmall.tnum(),
                 color = scheme.onSurfaceVariant
             )
@@ -632,13 +624,13 @@ private fun PriceSpecCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "采购记录",
+                            text = appStrings.purchaseRecords,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${spec.purchases.size} 笔",
+                            text = appStrings.purchaseCount(spec.purchases.size),
                             style = MaterialTheme.typography.labelMedium.tnum(),
                             color = scheme.onSurfaceVariant
                         )
@@ -658,9 +650,10 @@ private fun PriceSpecCard(
 
 @Composable
 internal fun PriceChangeLabel(changePercent: Int, hasChange: Boolean) {
+    val s = appStrings
     if (!hasChange) {
         Text(
-            text = "首次",
+            text = s.firstPurchase,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
@@ -685,7 +678,7 @@ internal fun PriceChangeLabel(changePercent: Int, hasChange: Boolean) {
         )
         Spacer(Modifier.width(2.dp))
         Text(
-            text = if (changePercent == 0) "持平" else "${abs(changePercent)}%",
+            text = if (changePercent == 0) s.flatPrice else "${abs(changePercent)}%",
             style = MaterialTheme.typography.labelSmall.tnum(),
             color = color,
             fontWeight = FontWeight.SemiBold,

@@ -3,17 +3,22 @@ package com.materialmate.app.ui.stats
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,12 +35,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,13 +55,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.materialmate.app.domain.DataStats
 import com.materialmate.app.domain.Formatters
 import com.materialmate.app.domain.StatsRange
 import com.materialmate.app.domain.UsageComparison
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.MotionSprings
 import com.materialmate.app.ui.theme.WorkshopCard
-import com.materialmate.app.ui.theme.WorkshopSegmentedControl
+import com.materialmate.app.ui.theme.appStrings
+import com.materialmate.app.ui.theme.quickCrossfadeTransition
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -78,6 +92,7 @@ internal fun ConsumptionOverviewCard(
     onMetricChange: (TrendMetric) -> Unit,
     onSelectBucket: (Int) -> Unit
 ) {
+    val s = appStrings
     WorkshopCard(cornerRadius = 24.dp) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 双色调杂志卡头：上半段鲜嫩浅绿承托大数字，下半段纯白承托柱图
@@ -89,7 +104,7 @@ internal fun ConsumptionOverviewCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "消耗总览",
+                        text = s.consumptionOverview,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -98,7 +113,7 @@ internal fun ConsumptionOverviewCard(
                             .semantics { heading() }
                     )
                     Text(
-                        text = "用量 · 花费",
+                        text = s.usageAndCost,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -135,32 +150,40 @@ internal fun ConsumptionOverviewCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = trendChartTitle(
-                                range = pageTrend.range,
-                                bucketDaily = pageTrend.bucketDaily,
-                                metric = pageMetric,
-                                useKg = pageMetric == TrendMetric.USAGE && pageTrend.totalUsageGrams >= 1000
+                        AnimatedContent(
+                            targetState = s.chartTitle(
+                                pageTrend.range,
+                                pageTrend.bucketDaily,
+                                pageMetric == TrendMetric.COST,
+                                pageMetric == TrendMetric.USAGE && pageTrend.totalUsageGrams >= 1000
                             ),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
+                            transitionSpec = { quickCrossfadeTransition() },
+                            modifier = Modifier.weight(1f),
+                            label = "trendChartTitleFade"
+                        ) { titleText ->
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Spacer(Modifier.width(4.dp))
-                        TrendMetricToggle(metric = pageMetric, onMetricChange = onMetricChange)
+                        TrendMetricToggle(metric = metric, onMetricChange = onMetricChange)
                     }
 
                     ConsumptionTrendChart(
                         trend = pageTrend,
-                        metric = pageMetric,
+                        metric = metric,
                         palette = palette,
                         selectedIndex = selectedIndex,
                         onSelectBucket = onSelectBucket,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = if (pageTrend.bucketDaily) "点按柱条查看当日消耗明细" else "点按柱条查看当月消耗明细",
+                        text = if (pageTrend.bucketDaily) s.tapBarDaily else s.tapBarMonthly,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -188,42 +211,77 @@ private fun TrendRangeSelector(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    Row(
+    val options = StatsRange.consumptionTrendRanges
+    val selectedIndex = options.indexOf(range).coerceAtLeast(0)
+    val animatedIndex = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = MotionSprings.SlidingPill,
+        label = "trendRangeIndex"
+    )
+    val gap = 2.dp
+    val gapPx = with(LocalDensity.current) { gap.toPx() }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(scheme.surface.copy(alpha = 0.62f))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(3.dp)
     ) {
-        StatsRange.consumptionTrendRanges.forEach { option ->
-            val isSelected = option == range
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (isSelected) scheme.primary else Color.Transparent)
-                    .clickable {
-                        if (!isSelected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        onRangeChange(option)
-                    }
-                    .semantics {
-                        selected = isSelected
-                        role = Role.Tab
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = option.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) scheme.onPrimary else scheme.onPrimaryContainer,
-                    maxLines = 1
+        val count = options.size
+        val pillWidth = (maxWidth - gap * (count - 1)) / count
+        // 共享 GPU 滑动高亮胶囊（零 relayout）
+        Box(
+            modifier = Modifier
+                .width(pillWidth)
+                .height(34.dp)
+                .graphicsLayer {
+                    translationX = animatedIndex.value * (size.width + gapPx)
+                }
+                .clip(RoundedCornerShape(9.dp))
+                .background(scheme.primary)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == range
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) scheme.onPrimary else scheme.onPrimaryContainer,
+                    animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
+                    label = "trendRangeText"
                 )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onRangeChange(option)
+                            }
+                        )
+                        .semantics {
+                            selected = isSelected
+                            role = Role.Tab
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = appStrings.rangeLabel(option),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -248,7 +306,7 @@ private fun TrendHero(trend: DataStats) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "折合 ${money(trend.totalUsageCostCents)}",
+                text = if (appStrings.isEnglish) money(trend.totalUsageCostCents) else "折合 ${money(trend.totalUsageCostCents)}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.primary,
@@ -262,7 +320,7 @@ private fun TrendHero(trend: DataStats) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "日均 ${overview.averageDailyGrams} g · 折合 ${money(overview.averageDailyCostCents)}/天",
+                text = appStrings.avgDaily(overview.averageDailyGrams, money(overview.averageDailyCostCents)),
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onPrimaryContainer.copy(alpha = 0.78f)
             )
@@ -284,6 +342,8 @@ private fun TrendHero(trend: DataStats) {
 private fun TrendDeltaBadge(comparison: UsageComparison, range: StatsRange) {
     val percent = comparison.changePercent
     val scheme = MaterialTheme.colorScheme
+    val s = appStrings
+    val rangeShort = s.rangeLabel(range)
     val container: Color
     val content: Color
     val headline: String
@@ -292,26 +352,26 @@ private fun TrendDeltaBadge(comparison: UsageComparison, range: StatsRange) {
         percent == null -> {
             container = scheme.surfaceVariant
             content = scheme.onSurfaceVariant
-            headline = "上期无消耗"
-            description = "上一等长窗口没有消耗，暂无变化百分比"
+            headline = s.noPrevUsage
+            description = s.noPrevUsage
         }
         percent > 0 -> {
             container = scheme.tertiaryContainer
             content = scheme.onTertiaryContainer
             headline = "↑ $percent%"
-            description = "较前 ${range.label}增加 $percent%"
+            description = "↑ $percent% ${s.vsPrev(rangeShort)}"
         }
         percent < 0 -> {
             container = scheme.secondaryContainer
             content = scheme.onSecondaryContainer
             headline = "↓ ${abs(percent)}%"
-            description = "较前 ${range.label}减少 ${abs(percent)}%"
+            description = "↓ ${abs(percent)}% ${s.vsPrev(rangeShort)}"
         }
         else -> {
             container = scheme.secondaryContainer
             content = scheme.onSecondaryContainer
             headline = "→ 0%"
-            description = "较前 ${range.label}持平"
+            description = "→ 0% ${s.vsPrev(rangeShort)}"
         }
     }
     Surface(
@@ -333,7 +393,7 @@ private fun TrendDeltaBadge(comparison: UsageComparison, range: StatsRange) {
             )
             if (percent != null) {
                 Text(
-                    text = "较前 ${range.label}",
+                    text = s.vsPrev(rangeShort),
                     style = MaterialTheme.typography.labelSmall,
                     color = content,
                     maxLines = 1
@@ -352,53 +412,73 @@ private fun TrendMetricToggle(
     metric: TrendMetric,
     onMetricChange: (TrendMetric) -> Unit
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    Box(modifier = Modifier.width(96.dp).height(48.dp)) {
-        Box(
+    val options = TrendMetric.entries
+    val animatedIndex = animateFloatAsState(
+        targetValue = options.indexOf(metric).coerceAtLeast(0).toFloat(),
+        animationSpec = MotionSprings.SlidingPill,
+        label = "trendMetricIndex"
+    )
+    Box(modifier = Modifier.width(if (s.isEnglish) 114.dp else 96.dp).height(48.dp)) {
+        BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .height(30.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(scheme.surfaceContainer)
-        )
+                .padding(2.dp)
+        ) {
+            val pillWidth = maxWidth / options.size
+            Box(
+                modifier = Modifier
+                    .width(pillWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = size.width * animatedIndex.value
+                    }
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(scheme.surface)
+            )
+        }
         Row(modifier = Modifier.fillMaxSize()) {
-            TrendMetric.entries.forEach { option ->
+            options.forEach { option ->
                 val isSelected = option == metric
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                    animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
+                    label = "trendMetricText"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(onClick = {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onMetricChange(option)
                             }
-                            onMetricChange(option)
-                        })
+                        )
                         .semantics {
                             selected = isSelected
                             role = Role.Tab
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp)
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isSelected) scheme.surface else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = option.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = if (option == TrendMetric.USAGE) s.metricUsage else s.metricCost,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -446,32 +526,36 @@ internal fun trendChartSlideDirection(
     return if (toRange.ordinal > fromRange.ordinal) 1 else -1
 }
 
-/** 消耗总览下方图表区在时间窗口变化时的常规横向滑动：首尾相接、无变形 / 缩放 / 整段淡出。 */
+/** 消耗总览下方图表区在时间窗口变化时的短程视差滑动 + 柔滑淡换，轻盈不僵硬。 */
 private fun AnimatedContentTransitionScope<TrendChartPage>.trendChartPageTransition(): ContentTransform {
-    val forward = trendChartSlideDirection(
+    val dir = trendChartSlideDirection(
         fromRange = initialState.trend.range,
         fromMetric = initialState.metric,
         toRange = targetState.trend.range,
         toMetric = targetState.metric
-    ) >= 0
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    return if (forward) {
-        slideInHorizontally(animationSpec = slide) { width -> width } togetherWith
-            slideOutHorizontally(animationSpec = slide) { width -> -width }
-    } else {
-        slideInHorizontally(animationSpec = slide) { width -> -width } togetherWith
-        slideOutHorizontally(animationSpec = slide) { width -> width }
+    )
+    if (dir == 0) {
+        return fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) togetherWith
+            fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
     }
+    val slideIn = tween<IntOffset>(durationMillis = MotionDurations.Medium, easing = MotionCurves.EmphasizedDecelerate)
+    val slideOut = tween<IntOffset>(durationMillis = MotionDurations.Standard, easing = MotionCurves.EmphasizedAccelerate)
+    val fadeEnter = tween<Float>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)
+    val fadeExit = tween<Float>(durationMillis = MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate)
+    return (slideInHorizontally(animationSpec = slideIn) { width -> dir * width / 3 } + fadeIn(fadeEnter)) togetherWith
+        (slideOutHorizontally(animationSpec = slideOut) { width -> -dir * width / 4 } + fadeOut(fadeExit))
 }
 
 /**
- * 上方数值区的原动画（v5.2）：范围变大时新内容自下而上滚入、旧内容向上滚出；
- * 范围变小时方向相反。300ms FastOutSlowInEasing，contentKey = range 使同窗口刷新与
- * 口径切换都不重播。
+ * 上方数值区纵向滚轮：范围变大时自下而上轻盈滚入、旧内容微抬淡出；
+ * 范围变小时方向相反。contentKey = range 使同窗口刷新与口径切换都不重播。
  */
 private fun AnimatedContentTransitionScope<DataStats>.trendOverviewTotalTransition(): ContentTransform {
     val direction = if (targetState.range.ordinal >= initialState.range.ordinal) 1 else -1
-    val roll = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
-    return slideInVertically(animationSpec = roll) { height -> direction * height } togetherWith
-        slideOutVertically(animationSpec = roll) { height -> -direction * height }
+    val slideIn = tween<IntOffset>(durationMillis = MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate)
+    val slideOut = tween<IntOffset>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedAccelerate)
+    val fadeEnter = tween<Float>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)
+    val fadeExit = tween<Float>(durationMillis = MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate)
+    return (slideInVertically(animationSpec = slideIn) { height -> direction * height * 2 / 3 } + fadeIn(fadeEnter)) togetherWith
+        (slideOutVertically(animationSpec = slideOut) { height -> -direction * height / 2 } + fadeOut(fadeExit))
 }

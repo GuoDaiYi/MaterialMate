@@ -6,10 +6,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
@@ -73,8 +70,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -90,6 +90,7 @@ import com.materialmate.app.data.local.entity.ColorLabelEntity
 import com.materialmate.app.data.local.entity.MaterialSubtypeEntity
 import com.materialmate.app.data.local.entity.MaterialTypeEntity
 import com.materialmate.app.data.local.entity.SpoolTypeEntity
+import com.materialmate.app.data.settings.AppLanguage
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.components.BrandDialog
@@ -97,8 +98,13 @@ import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
 import com.materialmate.app.ui.components.NameDialog
 import com.materialmate.app.ui.components.detachabilityLabel
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.WorkshopSegmentedControl
+import com.materialmate.app.ui.theme.accordionEnterTransition
+import com.materialmate.app.ui.theme.accordionExitTransition
+import com.materialmate.app.ui.theme.appStrings
 import com.materialmate.app.ui.theme.tnum
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -110,10 +116,13 @@ fun SettingsScreen(
     snackbarHostState: SnackbarHostState,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeModeChange: (ThemeMode) -> Unit = {},
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onLanguageChange: (AppLanguage) -> Unit = {},
     dynamicColorEnabled: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
     onOpenOnboarding: () -> Unit = {}
 ) {
+    val s = appStrings
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
@@ -188,6 +197,8 @@ fun SettingsScreen(
             AppearanceSection(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
+                appLanguage = appLanguage,
+                onLanguageChange = onLanguageChange,
                 dynamicColorEnabled = dynamicColorEnabled,
                 onDynamicColorChange = onDynamicColorChange
             )
@@ -203,13 +214,13 @@ fun SettingsScreen(
         item(key = "dictionaries") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingsGroupCaption(
-                    title = "基础字典",
-                    subtitle = "管理入库可选字典与料盘种类，改名同步历史库存"
+                    title = s.dictionariesTitle,
+                    subtitle = s.dictionariesSubtitle
                 )
                 WorkshopCard(cornerRadius = 22.dp) {
                     GroupedDictionaryItem(
                         icon = Icons.Outlined.Sell,
-                        title = "耗材品牌",
+                        title = s.dictBrands,
                         count = state.brands.size,
                         expanded = brandsExpanded,
                         onToggle = { brandsExpanded = !brandsExpanded },
@@ -228,7 +239,7 @@ fun SettingsScreen(
                     GroupRowDivider()
                     GroupedDictionaryItem(
                         icon = Icons.Outlined.Category,
-                        title = "耗材种类",
+                        title = s.dictTypes,
                         count = state.types.size,
                         expanded = typesExpanded,
                         onToggle = { typesExpanded = !typesExpanded },
@@ -246,7 +257,7 @@ fun SettingsScreen(
                     GroupRowDivider()
                     GroupedDictionaryItem(
                         icon = Icons.Outlined.Layers,
-                        title = "耗材子项",
+                        title = s.dictSubtypes,
                         count = state.subtypes.size,
                         expanded = subtypesExpanded,
                         onToggle = { subtypesExpanded = !subtypesExpanded },
@@ -264,7 +275,7 @@ fun SettingsScreen(
                     GroupRowDivider()
                     GroupedDictionaryItem(
                         icon = Icons.Outlined.Palette,
-                        title = "耗材颜色",
+                        title = s.dictColors,
                         count = state.colors.size,
                         expanded = colorsExpanded,
                         onToggle = { colorsExpanded = !colorsExpanded },
@@ -284,7 +295,7 @@ fun SettingsScreen(
                     GroupRowDivider()
                     GroupedDictionaryItem(
                         icon = Icons.Outlined.Album,
-                        title = "料盘种类",
+                        title = s.dictSpoolTypes,
                         count = state.spoolTypes.size,
                         expanded = spoolTypesExpanded,
                         onToggle = { spoolTypesExpanded = !spoolTypesExpanded },
@@ -297,7 +308,7 @@ fun SettingsScreen(
                             if (index > 0) DictionaryItemDivider()
                             DictionaryRow(
                                 name = type.name,
-                                code = "${type.code} · 默认${detachabilityLabel(type.detachableByDefault)}",
+                                code = "${type.code} · ${s.detachability(type.detachableByDefault)}",
                                 onEdit = {
                                     editingSpoolType = type
                                     showSpoolTypeEditor = true
@@ -326,9 +337,13 @@ fun SettingsScreen(
         }
 
         item(key = "onboarding-replay") {
+            val haptic = LocalHapticFeedback.current
             WorkshopCard(
                 cornerRadius = 20.dp,
-                onClick = onOpenOnboarding
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenOnboarding()
+                }
             ) {
                 Row(
                     modifier = Modifier
@@ -355,13 +370,13 @@ fun SettingsScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "新手引导",
+                            text = s.guideTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "重新查看使用流程与料盘说明",
+                            text = s.guideSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -405,13 +420,13 @@ fun SettingsScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "关于",
+                            text = s.aboutTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "材小管 · 版本 $versionName",
+                            text = s.aboutSubtitle(versionName),
                             style = MaterialTheme.typography.bodySmall.tnum(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -681,16 +696,19 @@ private fun SettingsGroupCaption(title: String, subtitle: String) {
 private fun AppearanceSection(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    appLanguage: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
     dynamicColorEnabled: Boolean,
     onDynamicColorChange: (Boolean) -> Unit
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "外观主题",
+            text = s.appearance,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             color = scheme.onBackground,
@@ -702,7 +720,7 @@ private fun AppearanceSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ThemeSwatchTile(
-                label = "跟随系统",
+                label = s.themeSystem,
                 icon = Icons.Outlined.BrightnessAuto,
                 previewBg = scheme.primaryContainer,
                 previewInk = scheme.onPrimaryContainer,
@@ -711,7 +729,7 @@ private fun AppearanceSection(
                 modifier = Modifier.weight(1f)
             )
             ThemeSwatchTile(
-                label = "浅色",
+                label = s.themeLight,
                 icon = Icons.Outlined.LightMode,
                 previewBg = Color(0xFFF6F8F4),
                 previewInk = Color(0xFF172119),
@@ -720,7 +738,7 @@ private fun AppearanceSection(
                 modifier = Modifier.weight(1f)
             )
             ThemeSwatchTile(
-                label = "深色",
+                label = s.themeDark,
                 icon = Icons.Outlined.DarkMode,
                 previewBg = Color(0xFF151C16),
                 previewInk = Color(0xFFE4ECE4),
@@ -729,6 +747,28 @@ private fun AppearanceSection(
                 modifier = Modifier.weight(1f)
             )
         }
+        // 语言切换：跟随系统 / 中文 / English（GPU 滑动指示器，即时无重启切换）
+        Text(
+            text = s.language,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onBackground,
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .semantics { heading() }
+        )
+        WorkshopSegmentedControl(
+            options = AppLanguage.entries,
+            selected = appLanguage,
+            label = { lang ->
+                when (lang) {
+                    AppLanguage.SYSTEM -> s.langSystem
+                    AppLanguage.ZH -> s.langZh
+                    AppLanguage.EN -> s.langEn
+                }
+            },
+            onSelect = onLanguageChange
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -750,13 +790,13 @@ private fun AppearanceSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "动态配色",
+                            text = s.dynamicColor,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onSurface
                         )
                         Text(
-                            text = if (dynamicColorEnabled) "已跟随系统壁纸取色" else "使用清植浅绿品牌配色",
+                            text = if (dynamicColorEnabled) s.dynamicColorOn else s.dynamicColorOff,
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
@@ -875,7 +915,7 @@ private fun GroupedDictionaryItem(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "$count 项",
+                text = appStrings.dictCount(count),
                 style = MaterialTheme.typography.labelSmall.tnum(),
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier
@@ -894,19 +934,25 @@ private fun GroupedDictionaryItem(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            val chevronRotation = animateFloatAsState(
+                targetValue = if (expanded) 180f else 0f,
+                animationSpec = tween(MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate),
+                label = "dictChevronRotation"
+            )
             Icon(
-                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                imageVector = Icons.Outlined.ExpandMore,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(end = 6.dp)
                     .size(20.dp)
+                    .graphicsLayer { rotationZ = chevronRotation.value }
             )
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = accordionEnterTransition(),
+            exit = accordionExitTransition()
         ) {
             Column(
                 modifier = Modifier
@@ -942,6 +988,7 @@ private fun BackupSection(
     onExportClick: () -> Unit,
     onImportClick: () -> Unit
 ) {
+    val s = appStrings
     WorkshopCard(cornerRadius = 22.dp) {
         Column(
             modifier = Modifier
@@ -950,15 +997,14 @@ private fun BackupSection(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "备份与恢复",
+                text = s.backupTitle,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = "在本机导出经口令加密的 .mmbak 备份，或从备份文件导入并覆盖恢复。" +
-                    "全程离线、无需网络或存储权限。导入会覆盖当前全部数据，请谨慎操作。",
+                text = s.backupDesc,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -974,7 +1020,7 @@ private fun BackupSection(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                 ) {
-                    Text("导出加密备份", maxLines = 1)
+                    Text(s.exportBackup, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = onImportClick,
@@ -987,7 +1033,7 @@ private fun BackupSection(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                 ) {
-                    Text("导入并恢复", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(s.importBackup, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (busy) {
@@ -995,14 +1041,14 @@ private fun BackupSection(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "正在处理备份，请稍候…",
+                        text = s.backupBusy,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
                 Text(
-                    text = "备份口令至少 ${BackupPasswords.MIN_LENGTH} 个字符；口令不会上传或保存，忘记后备份无法恢复。",
+                    text = s.backupHint(BackupPasswords.MIN_LENGTH),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

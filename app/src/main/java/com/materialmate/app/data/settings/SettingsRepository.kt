@@ -26,9 +26,16 @@ enum class ThemeMode {
     }
 }
 
+enum class AppLanguage {
+    SYSTEM,
+    ZH,
+    EN
+}
+
 class SettingsRepository(private val context: Context) : UpdatePreferences {
 
     private val themeKey = stringPreferencesKey("theme_mode")
+    private val languageKey = stringPreferencesKey("app_language")
     private val dynamicColorKey = booleanPreferencesKey("dynamic_color_enabled")
     private val autoUpdateKey = booleanPreferencesKey("auto_update_enabled")
     private val wifiOnlyAutoDownloadKey = booleanPreferencesKey("auto_update_wifi_only")
@@ -50,6 +57,17 @@ class SettingsRepository(private val context: Context) : UpdatePreferences {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.settingsDataStore.edit { preferences ->
             preferences[themeKey] = mode.name
+        }
+    }
+
+    val appLanguage: Flow<AppLanguage> = safePreferences.map { preferences ->
+        val value = preferences[languageKey]
+        AppLanguage.entries.firstOrNull { it.name == value } ?: AppLanguage.SYSTEM
+    }.distinctUntilChanged()
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[languageKey] = language.name
         }
     }
 

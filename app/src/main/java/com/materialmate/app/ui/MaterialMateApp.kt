@@ -1,7 +1,10 @@
 package com.materialmate.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,15 +66,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.materialmate.app.data.settings.AppLanguage
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.consume.ConsumeScreen
@@ -80,10 +87,19 @@ import com.materialmate.app.ui.inventory.InventoryScreen
 import com.materialmate.app.ui.onboarding.OnboardingOverlay
 import com.materialmate.app.ui.settings.SettingsScreen
 import com.materialmate.app.ui.stats.StatsScreen
+import com.materialmate.app.ui.theme.AppStrings
 import com.materialmate.app.ui.theme.EditorialHeader
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.MotionSprings
 import com.materialmate.app.ui.theme.WindowWidthClass
 import com.materialmate.app.ui.theme.WorkshopIcons
 import com.materialmate.app.ui.theme.adaptiveContentMaxWidth
+import com.materialmate.app.ui.theme.appStrings
+import com.materialmate.app.ui.theme.editorialHeaderTransition
+import com.materialmate.app.ui.theme.mainTabTransition
+import com.materialmate.app.ui.theme.onboardingEnterTransition
+import com.materialmate.app.ui.theme.onboardingExitTransition
 import com.materialmate.app.ui.update.GlobalUpdateDialogHost
 
 private enum class AppDestination(
@@ -133,17 +149,44 @@ private enum class AppDestination(
     )
 }
 
+private fun AppDestination.label(s: AppStrings): String = when (this) {
+    AppDestination.Inbound -> s.tabInbound
+    AppDestination.Consume -> s.tabConsume
+    AppDestination.Inventory -> s.tabInventory
+    AppDestination.Stats -> s.tabStats
+    AppDestination.Settings -> s.tabSettings
+}
+
+private fun AppDestination.eyebrow(s: AppStrings): String = when (this) {
+    AppDestination.Inbound -> s.eyebrowInbound
+    AppDestination.Consume -> s.eyebrowConsume
+    AppDestination.Inventory -> s.eyebrowInventory
+    AppDestination.Stats -> s.eyebrowStats
+    AppDestination.Settings -> s.eyebrowSettings
+}
+
+private fun AppDestination.title(s: AppStrings): String = when (this) {
+    AppDestination.Inbound -> s.titleInbound
+    AppDestination.Consume -> s.titleConsume
+    AppDestination.Inventory -> s.titleInventory
+    AppDestination.Stats -> s.titleStats
+    AppDestination.Settings -> s.titleSettings
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MaterialMateApp(
     container: AppContainer,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onLanguageChange: (AppLanguage) -> Unit = {},
     dynamicColorEnabled: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
     onboardingCompleted: Boolean? = true,
     onCompleteOnboarding: () -> Unit = {}
 ) {
+    val s = appStrings
     val inboundViewModel: InboundViewModel = viewModel(factory = InboundViewModel.factory(container))
     val snackbarHostState = remember { SnackbarHostState() }
     var currentScreen by rememberSaveable { mutableStateOf(AppDestination.Inbound) }
@@ -160,191 +203,250 @@ fun MaterialMateApp(
     }
 
     val scheme = MaterialTheme.colorScheme
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val widthClass = WindowWidthClass.fromWidthDp(maxWidth.value.toInt())
-        val useRail = widthClass.useNavigationRail
-        val maxContentWidth = adaptiveContentMaxWidth(
-            widthClass = widthClass,
-            isFormOrSettings = currentScreen.isFormOrSettings
-        )
+    // 打开/重置引导时，主界面快速淡退并轻柔缩后（GPU 合成），与引导页错峰衔接，彻底消除双层文字重影。
+    val backdropScale = animateFloatAsState(
+        targetValue = if (showOnboarding) 0.945f else 1f,
+        animationSpec = tween(
+            durationMillis = if (showOnboarding) MotionDurations.OverlayEnter else MotionDurations.OverlayExit + 60,
+            easing = if (showOnboarding) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
+        ),
+        label = "onboardingBackdropScale"
+    )
+    val backdropAlpha = animateFloatAsState(
+        targetValue = if (showOnboarding) 0f else 1f,
+        animationSpec = tween(
+            durationMillis = if (showOnboarding) 150 else 240,
+            delayMillis = if (showOnboarding) 0 else 80,
+            easing = if (showOnboarding) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
+        ),
+        label = "onboardingBackdropAlpha"
+    )
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (useRail && !hideGlobalChrome) {
-                Row(modifier = Modifier.fillMaxHeight()) {
-                    NavigationRail(
-                        containerColor = scheme.surfaceContainerLow,
-                        contentColor = scheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .windowInsetsPadding(
-                                WindowInsets.displayCutout.only(WindowInsetsSides.Start)
-                            )
-                    ) {
-                        Box(
+    Box(modifier = Modifier.fillMaxSize().background(scheme.background)) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = backdropScale.value
+                    val a = backdropAlpha.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = a
+                    if (s < 0.999f) {
+                        val corner = 24.dp.toPx() * ((1f - s) / 0.055f).coerceIn(0f, 1f)
+                        shape = RoundedCornerShape(corner)
+                        clip = true
+                    }
+                }
+        ) {
+            val widthClass = WindowWidthClass.fromWidthDp(maxWidth.value.toInt())
+            val useRail = widthClass.useNavigationRail
+            val maxContentWidth = adaptiveContentMaxWidth(
+                widthClass = widthClass,
+                isFormOrSettings = currentScreen.isFormOrSettings
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail && !hideGlobalChrome) {
+                    Row(modifier = Modifier.fillMaxHeight()) {
+                        NavigationRail(
+                            containerColor = scheme.surfaceContainerLow,
+                            contentColor = scheme.onSurface,
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .statusBarsPadding()
-                                .navigationBarsPadding(),
-                            contentAlignment = Alignment.Center
+                                .windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Start)
+                                )
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                AppDestination.entries.forEach { destination ->
-                                    val isSelected = destination == currentScreen
-                                    NavigationRailItem(
-                                        selected = isSelected,
-                                        onClick = {
-                                            if (destination != currentScreen) {
-                                                currentScreen = destination
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
-                                                contentDescription = destination.label,
-                                                modifier = Modifier.size(22.dp)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    AppDestination.entries.forEach { destination ->
+                                        val isSelected = destination == currentScreen
+                                        NavigationRailItem(
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (destination != currentScreen) {
+                                                    currentScreen = destination
+                                                }
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
+                                                    contentDescription = destination.label(s),
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = destination.label(s),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = scheme.onPrimary,
+                                                selectedTextColor = scheme.primary,
+                                                indicatorColor = scheme.primary,
+                                                unselectedIconColor = scheme.onSurfaceVariant,
+                                                unselectedTextColor = scheme.onSurfaceVariant
                                             )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = destination.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        },
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = scheme.onPrimary,
-                                            selectedTextColor = scheme.primary,
-                                            indicatorColor = scheme.primary,
-                                            unselectedIconColor = scheme.onSurfaceVariant,
-                                            unselectedTextColor = scheme.onSurfaceVariant
                                         )
+                                    }
+                                }
+                            }
+                        }
+                        VerticalDivider(
+                            thickness = 1.dp,
+                            color = scheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+
+                Scaffold(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    containerColor = scheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        if (!hideGlobalChrome) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(scheme.background)
+                                    .statusBarsPadding()
+                            ) {
+                                AnimatedContent(
+                                    targetState = currentScreen,
+                                    transitionSpec = { editorialHeaderTransition() },
+                                    contentKey = { it.name },
+                                    label = "editorialHeader"
+                                ) { destination ->
+                                    EditorialHeader(
+                                        eyebrow = destination.eyebrow(s),
+                                        title = destination.title(s)
                                     )
                                 }
                             }
                         }
-                    }
-                    VerticalDivider(
-                        thickness = 1.dp,
-                        color = scheme.outlineVariant.copy(alpha = 0.7f)
-                    )
-                }
-            }
-
-            Scaffold(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                containerColor = scheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                topBar = {
-                    if (!hideGlobalChrome) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(scheme.background)
-                                .statusBarsPadding()
-                        ) {
-                            EditorialHeader(
-                                eyebrow = currentScreen.eyebrow,
-                                title = currentScreen.title
+                    },
+                    bottomBar = {
+                        if (!hideGlobalChrome && !useRail) {
+                            FloatingLeafDock(
+                                current = currentScreen,
+                                onSelect = { destination ->
+                                    if (destination != currentScreen) {
+                                        currentScreen = destination
+                                    }
+                                }
+                            )
+                        }
+                    },
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.then(
+                                if (useRail && !hideGlobalChrome) Modifier.navigationBarsPadding() else Modifier
+                            )
+                        ) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                shape = RoundedCornerShape(16.dp),
+                                containerColor = scheme.inverseSurface,
+                                contentColor = scheme.inverseOnSurface,
+                                actionColor = scheme.inversePrimary,
+                                actionContentColor = scheme.inversePrimary,
+                                dismissActionContentColor = scheme.inverseOnSurface
                             )
                         }
                     }
-                },
-                bottomBar = {
-                    if (!hideGlobalChrome && !useRail) {
-                        FloatingLeafDock(
-                            current = currentScreen,
-                            onSelect = { destination ->
-                                if (destination != currentScreen) {
-                                    currentScreen = destination
-                                }
-                            }
-                        )
-                    }
-                },
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.then(
-                            if (useRail && !hideGlobalChrome) Modifier.navigationBarsPadding() else Modifier
-                        )
-                    ) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = scheme.inverseSurface,
-                            contentColor = scheme.inverseOnSurface,
-                            actionColor = scheme.inversePrimary,
-                            actionContentColor = scheme.inversePrimary,
-                            dismissActionContentColor = scheme.inverseOnSurface
-                        )
-                    }
-                }
-            ) { innerPadding ->
-                val cutoutSides = if (useRail && !hideGlobalChrome) {
-                    WindowInsetsSides.End
-                } else {
-                    WindowInsetsSides.Horizontal
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .then(
-                            if (useRail && !hideGlobalChrome) Modifier.navigationBarsPadding() else Modifier
-                        )
-                        .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides)),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    val contentModifier = if (maxContentWidth != Dp.Unspecified && !hideGlobalChrome) {
-                        Modifier
-                            .fillMaxHeight()
-                            .widthIn(max = maxContentWidth)
-                            .fillMaxWidth()
+                ) { innerPadding ->
+                    val cutoutSides = if (useRail && !hideGlobalChrome) {
+                        WindowInsetsSides.End
                     } else {
-                        Modifier.fillMaxSize()
+                        WindowInsetsSides.Horizontal
                     }
-                    Box(modifier = contentModifier) {
-                        pageState.SaveableStateProvider(currentScreen.name) {
-                            when (currentScreen) {
-                                AppDestination.Inbound -> InboundScreen(inboundViewModel, snackbarHostState)
-                                AppDestination.Consume -> ConsumeScreen(container, snackbarHostState)
-                                AppDestination.Inventory -> InventoryScreen(container, snackbarHostState)
-                                AppDestination.Stats -> StatsScreen(
-                                    container = container,
-                                    snackbarHostState = snackbarHostState,
-                                    onDetailVisibilityChange = { statsDetailOpen = it }
-                                )
-                                AppDestination.Settings -> SettingsScreen(
-                                    container = container,
-                                    snackbarHostState = snackbarHostState,
-                                    themeMode = themeMode,
-                                    onThemeModeChange = onThemeModeChange,
-                                    dynamicColorEnabled = dynamicColorEnabled,
-                                    onDynamicColorChange = onDynamicColorChange,
-                                    onOpenOnboarding = { replayingOnboarding = true }
-                                )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .then(
+                                if (useRail && !hideGlobalChrome) Modifier.navigationBarsPadding() else Modifier
+                            )
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides)),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        val contentModifier = if (maxContentWidth != Dp.Unspecified && !hideGlobalChrome) {
+                            Modifier
+                                .fillMaxHeight()
+                                .widthIn(max = maxContentWidth)
+                                .fillMaxWidth()
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        Box(modifier = contentModifier) {
+                            AnimatedContent(
+                                targetState = currentScreen,
+                                transitionSpec = { mainTabTransition() },
+                                contentKey = { it.name },
+                                label = "mainTabContent"
+                            ) { targetScreen ->
+                                pageState.SaveableStateProvider(targetScreen.name) {
+                                    when (targetScreen) {
+                                        AppDestination.Inbound -> InboundScreen(inboundViewModel, snackbarHostState)
+                                        AppDestination.Consume -> ConsumeScreen(container, snackbarHostState)
+                                        AppDestination.Inventory -> InventoryScreen(container, snackbarHostState)
+                                        AppDestination.Stats -> StatsScreen(
+                                            container = container,
+                                            snackbarHostState = snackbarHostState,
+                                            onDetailVisibilityChange = { statsDetailOpen = it }
+                                        )
+                                        AppDestination.Settings -> SettingsScreen(
+                                            container = container,
+                                            snackbarHostState = snackbarHostState,
+                                            themeMode = themeMode,
+                                            onThemeModeChange = onThemeModeChange,
+                                            appLanguage = appLanguage,
+                                            onLanguageChange = onLanguageChange,
+                                            dynamicColorEnabled = dynamicColorEnabled,
+                                            onDynamicColorChange = onDynamicColorChange,
+                                            onOpenOnboarding = { replayingOnboarding = true }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
 
-    if (showOnboarding) {
-        OnboardingOverlay(
-            onFinish = {
-                replayingOnboarding = false
-                if (onboardingCompleted == false) {
-                    onCompleteOnboarding()
+        AnimatedVisibility(
+            visible = showOnboarding,
+            enter = onboardingEnterTransition(),
+            exit = onboardingExitTransition(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            OnboardingOverlay(
+                onFinish = {
+                    replayingOnboarding = false
+                    if (onboardingCompleted == false) {
+                        onCompleteOnboarding()
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     // Update prompts are application-level and must appear regardless of the selected tab.
@@ -353,15 +455,39 @@ fun MaterialMateApp(
 
 /**
  * 悬浮胶囊底坞（Floating Leaf Dock）：
- * 完全取代传统通栏 M3 NavigationBar。零阴影纯平白胶囊 + 1dp 细线框，
- * 选中项以鲜叶绿实心胶囊反白高亮，轻量利落、辨识度极高。
+ * 共享单个 GPU 滑动胶囊指示器（`graphicsLayer { translationX }`），
+ * 零布局阶段开销、切页指示器顺滑跟手。
  */
 @Composable
 private fun FloatingLeafDock(
     current: AppDestination,
     onSelect: (AppDestination) -> Unit
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
+    val entries = AppDestination.entries
+    // 相邻切换（如 入库↔消耗）：GPU 丝滑横移；
+    // 跨多页跳转（如 设置→入库）：胶囊在原位轻缩淡出后于目标位浮现，避免深色胶囊横穿中间未选中图标文字。
+    val pillIndex = remember { androidx.compose.animation.core.Animatable(current.ordinal.toFloat()) }
+    val pillAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    val pillScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(current) {
+        val target = current.ordinal.toFloat()
+        val distance = kotlin.math.abs(target - pillIndex.value)
+        if (distance > 1.05f) {
+            pillAlpha.animateTo(0f, tween(80, easing = MotionCurves.EmphasizedAccelerate))
+            pillIndex.snapTo(target)
+            pillScale.snapTo(0.86f)
+            pillAlpha.animateTo(1f, tween(170, easing = MotionCurves.EmphasizedDecelerate))
+            pillScale.animateTo(1f, MotionSprings.GentlePop)
+        } else {
+            pillAlpha.snapTo(1f)
+            pillScale.snapTo(1f)
+            pillIndex.animateTo(target, MotionSprings.SlidingPill)
+        }
+    }
+    val itemGap = 4.dp
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -376,58 +502,77 @@ private fun FloatingLeafDock(
             color = scheme.surface,
             border = BorderStroke(1.dp, scheme.outlineVariant)
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
             ) {
-                AppDestination.entries.forEach { destination ->
-                    val isSelected = destination == current
-                    val bgColor by animateColorAsState(
-                        targetValue = if (isSelected) scheme.primary else Color.Transparent,
-                        animationSpec = tween(160),
-                        label = "dockBg"
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
-                        animationSpec = tween(160),
-                        label = "dockContent"
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(bgColor)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSelect(destination) }
+                val count = entries.size
+                val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { itemGap.toPx() }
+                val slotWidth = (maxWidth - itemGap * (count - 1)) / count
+
+                // 共享 GPU 指示胶囊（相邻滑动、跨页轻盈瞬移浮现，零 relayout、零穿模重叠）
+                Box(
+                    modifier = Modifier
+                        .width(slotWidth)
+                        .height(50.dp)
+                        .graphicsLayer {
+                            translationX = pillIndex.value * (size.width + gapPx)
+                            alpha = pillAlpha.value
+                            scaleX = pillScale.value
+                            scaleY = pillScale.value
+                        }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.primary)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(itemGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    entries.forEach { destination ->
+                        val isSelected = destination == current
+                        val contentColor by animateColorAsState(
+                            targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                            animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
+                            label = "dockContent"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onSelect(destination) }
+                                )
+                                .semantics {
+                                    selected = isSelected
+                                    role = Role.Tab
+                                }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
+                                contentDescription = destination.label(s),
+                                tint = contentColor,
+                                modifier = Modifier.size(21.dp)
                             )
-                            .semantics {
-                                selected = isSelected
-                                role = Role.Tab
-                            }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
-                            contentDescription = destination.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = destination.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = contentColor,
-                            maxLines = 1
-                        )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = destination.label(s),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

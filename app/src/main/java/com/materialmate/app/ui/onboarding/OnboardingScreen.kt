@@ -1,13 +1,9 @@
 package com.materialmate.app.ui.onboarding
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -15,11 +11,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,20 +48,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathMeasure
@@ -80,65 +80,64 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.materialmate.app.R
 import com.materialmate.app.ui.components.SpoolGauge
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
+import com.materialmate.app.ui.theme.MotionSprings
+import com.materialmate.app.ui.theme.appStrings
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val PAGE_COUNT = 5
-private val ExpressiveEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private const val TWO_PI = (2.0 * PI).toFloat()
+private const val TRACK_SAMPLES = 180
 
 /**
- * 材小管「Google One 级别」动态开场引导（5 页沉浸式动态舞台）。
+ * 材小管高性能动态开场引导（5 页沉浸式动态舞台）。
  *
- * 视觉语言：
- * - 全局流动极光氛围球：随翻页平滑漂移与换色，浅色清透鲜亮、深色柔和发光；
- * - 每一页都是独立编排的动态舞台（纯 Canvas + `graphicsLayer`，零 Lottie / 视频依赖，60fps）；
- *   1. 欢迎：双轨倾斜星环 + 多彩线材卫星珠 + 闪烁星芒 + 悬浮胶囊标签；
- *   2. 入库：扇形展开的彩色耗材卡堆 + 扫描光束 + 动态生成单号 + 漂浮重量币；
- *   3. 料盘：能量轨迹曲线 + 循迹光点 + 三态扩散涟漪球；
- *   4. 消耗：实时挤出波浪丝的 3D 打印喷嘴 + 上浮粒子 + 带倒计时环的撤回弹条；
- *   5. 统计：自绘发光折线 + 错峰弹性柱群 + 彩片漂浮 + 旋转光环加密盾。
+ * 性能架构：
+ * - 零根级逐帧重组：极光漂移与 Pager 偏移全部通过 lambda 延迟到 `graphicsLayer` / `drawBehind` 阶段读取；
+ * - 缓存极光光晕：3 个径向渐变光球只构建一次 Brush，逐帧仅做 GPU 平移；
+ * - 可见页门控：仅当前页面（及翻页过渡中的邻页）推进动画时钟，离屏页 0 CPU/GPU 开销；
+ * - 零逐帧分配：所有 Canvas 的 `Path` / `PathMeasure` / `PathEffect` / `Brush` 全部预分配复用，
+ *   能量轨道使用 180 点查表（LUT）替代每帧 `PathMeasure.getPosition`；
+ * - 零布局抖动：指示条、悬浮胶囊与旋转图标全部走 GPU `graphicsLayer`。
  */
 @Composable
 fun OnboardingOverlay(
     onFinish: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PAGE_COUNT })
     val scope = rememberCoroutineScope()
-    val isLast = pagerState.currentPage == PAGE_COUNT - 1
+    val currentPage by remember { derivedStateOf { pagerState.currentPage } }
+    val isLast = currentPage == PAGE_COUNT - 1
     BackHandler { onFinish() }
 
-    val ambient = rememberInfiniteTransition(label = "ambientAurora")
-    val drift by ambient.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing)),
-        label = "auroraDrift"
-    )
-    val pageFloat = pagerState.currentPage + pagerState.currentPageOffsetFraction
+    val pageProgressProvider = remember(pagerState) {
+        { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, (PAGE_COUNT - 1).toFloat()) }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(scheme.background)
     ) {
-        // 全局流动极光光晕层（低开销 radialGradient）
+        // 缓存式 GPU 极光背景：仅 3 个预绘制光球做平移变换，无逐帧渐变重建
         AuroraBackdrop(
-            drift = drift,
-            pageProgress = pageFloat,
+            pageProgress = pageProgressProvider,
             isDark = isDark,
             primary = scheme.primary,
             tertiary = scheme.tertiary,
@@ -160,11 +159,11 @@ fun OnboardingOverlay(
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = scheme.surface.copy(alpha = if (isDark) 0.5f else 0.72f),
+                    color = scheme.surface.copy(alpha = if (isDark) 0.58f else 0.78f),
                     border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f))
                 ) {
                     Text(
-                        text = "${pagerState.currentPage + 1} / $PAGE_COUNT",
+                        text = "${currentPage + 1} / $PAGE_COUNT",
                         style = MaterialTheme.typography.labelSmall.tnum(),
                         fontWeight = FontWeight.Bold,
                         color = scheme.primary,
@@ -177,7 +176,7 @@ fun OnboardingOverlay(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(
-                        text = if (isLast) "完成" else "跳过",
+                        text = if (isLast) s.done else s.skip,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurfaceVariant
@@ -185,42 +184,49 @@ fun OnboardingOverlay(
                 }
             }
 
-            // 视差舞台 + 文案 Pager
+            // 视差舞台 + 文案 Pager（所有偏移严格在 graphicsLayer 阶段读取）
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) { page ->
-                val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                val offsetAbs = abs(rawOffset).coerceIn(0f, 1f)
-                val active = pagerState.currentPage == page
+                val isCurrent = currentPage == page
+                // 邻页在翻页拖动时保留流畅动态，远端离屏页彻底暂停
+                val isNearActive by remember(page) {
+                    derivedStateOf {
+                        abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction) < 0.98f
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // 上方开放式动态舞台（自带更强视差位移）
+                    // 上方开放式动态舞台（GPU 视差位移 + 微缩）
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1.15f)
                             .graphicsLayer {
-                                val s = 1f - 0.14f * offsetAbs
+                                val raw = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val absOff = abs(raw).coerceIn(0f, 1f)
+                                val s = 1f - 0.12f * absOff
                                 scaleX = s
                                 scaleY = s
-                                translationX = -rawOffset * 90f
-                                alpha = 1f - 0.65f * offsetAbs
+                                translationX = -raw * 72f
+                                alpha = 1f - 0.6f * absOff
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         when (page) {
-                            0 -> WelcomeOrbitStage(isDark = isDark)
-                            1 -> InboundFanStage(active = active, isDark = isDark)
-                            2 -> SpoolEnergyStage(active = active, isDark = isDark)
-                            3 -> ConsumeNozzleStage(active = active, isDark = isDark)
-                            else -> StatsVaultStage(active = active, isDark = isDark)
+                            0 -> WelcomeOrbitStage(running = isNearActive, isDark = isDark)
+                            1 -> InboundFanStage(active = isCurrent, running = isNearActive, isDark = isDark)
+                            2 -> SpoolEnergyStage(active = isCurrent, running = isNearActive, isDark = isDark)
+                            3 -> ConsumeNozzleStage(active = isCurrent, running = isNearActive, isDark = isDark)
+                            else -> StatsVaultStage(active = isCurrent, running = isNearActive, isDark = isDark)
                         }
                     }
 
@@ -230,44 +236,46 @@ fun OnboardingOverlay(
                             .fillMaxWidth()
                             .weight(0.62f)
                             .graphicsLayer {
-                                translationX = -rawOffset * 40f
-                                translationY = 26f * offsetAbs
-                                alpha = 1f - 0.8f * offsetAbs
+                                val raw = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val absOff = abs(raw).coerceIn(0f, 1f)
+                                translationX = -raw * 32f
+                                translationY = 20f * absOff
+                                alpha = 1f - 0.78f * absOff
                             },
                         contentAlignment = Alignment.TopCenter
                     ) {
                         when (page) {
                             0 -> StageCopy(
-                                eyebrow = "MATERIALMATE · 材小管",
-                                title = "让每一卷耗材\n都井井有条",
-                                body = "专为 3D 打印室打造的离线管家，无需登录，开箱即用。从入库、料盘到消耗统计，一切顺滑如初。"
+                                eyebrow = s.guideS1Eyebrow,
+                                title = s.guideS1Title,
+                                body = s.guideS1Body
                             )
                             1 -> StageCopy(
-                                eyebrow = "SMART INBOUND",
-                                title = "一次填好，自动拆卷建档",
-                                body = "选定规格与单卷价，自动生成逐卷唯一单号。批量入库还能一键「全用新原厂盘」或「自动选空盘」。"
+                                eyebrow = s.guideS2Eyebrow,
+                                title = s.guideS2Title,
+                                body = s.guideS2Body
                             )
                             2 -> StageCopy(
-                                eyebrow = "SPOOL ECOSYSTEM",
-                                title = "料盘三态流转，一眼看清",
-                                body = "点顶部数字快筛状态；点开盘卡即可直接绑耗材、跳转详情、改可拆属性，或单页预览完成退绑与启用。"
+                                eyebrow = s.guideS3Eyebrow,
+                                title = s.guideS3Title,
+                                body = s.guideS3Body
                             )
                             3 -> StageCopy(
-                                eyebrow = "EFFORTLESS LOGGING",
-                                title = "按色快选，记错秒撤回",
-                                body = "无需翻找长单号，按颜色、品牌或种类一点即扣。登记后底部立即撤回，历史记录也随时可改可删。"
+                                eyebrow = s.guideS4Eyebrow,
+                                title = s.guideS4Title,
+                                body = s.guideS4Body
                             )
                             else -> StageCopy(
-                                eyebrow = "INSIGHTS & PRIVACY",
-                                title = "趋势鲜明，数据本地加密",
-                                body = "色卡墙、消耗总览与采购折线一目了然；支持离线加密备份 .mmbak，设置页可随时重新打开本指南。"
+                                eyebrow = s.guideS5Eyebrow,
+                                title = s.guideS5Title,
+                                body = s.guideS5Body
                             )
                         }
                     }
                 }
             }
 
-            // 底部弹性指示条 + 醒目主按钮
+            // 底部 GPU 指示条 + 醒目主按钮
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -275,31 +283,12 @@ fun OnboardingOverlay(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    repeat(PAGE_COUNT) { index ->
-                        val active = index == pagerState.currentPage
-                        val dotW by animateDpAsState(
-                            targetValue = if (active) 28.dp else 8.dp,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-                            label = "dotW"
-                        )
-                        val dotColor by animateColorAsState(
-                            targetValue = if (active) scheme.primary else scheme.outlineVariant,
-                            animationSpec = tween(220),
-                            label = "dotC"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .height(8.dp)
-                                .width(dotW)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(dotColor)
-                        )
-                    }
-                }
+                PagerPillIndicator(
+                    pageCount = PAGE_COUNT,
+                    progressProvider = pageProgressProvider,
+                    activeColor = scheme.primary,
+                    inactiveColor = scheme.outlineVariant
+                )
                 Button(
                     onClick = {
                         if (isLast) {
@@ -308,7 +297,10 @@ fun OnboardingOverlay(
                             scope.launch {
                                 pagerState.animateScrollToPage(
                                     pagerState.currentPage + 1,
-                                    animationSpec = tween(420, easing = ExpressiveEase)
+                                    animationSpec = tween(
+                                        durationMillis = MotionDurations.OverlayEnter - 40,
+                                        easing = MotionCurves.Standard
+                                    )
                                 )
                             }
                         }
@@ -323,7 +315,7 @@ fun OnboardingOverlay(
                         .height(54.dp)
                 ) {
                     Text(
-                        text = if (isLast) "开始使用材小管" else "下一步",
+                        text = if (isLast) s.guideStartApp else s.next,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -339,183 +331,282 @@ fun OnboardingOverlay(
     }
 }
 
-/* ────────────────────────── 全局流动极光背景 ────────────────────────── */
+/* ────────────────────────── GPU 指示胶囊（零布局抖动） ────────────────────────── */
 
 @Composable
+private fun PagerPillIndicator(
+    pageCount: Int,
+    progressProvider: () -> Float,
+    activeColor: Color,
+    inactiveColor: Color
+) {
+    val dotSize = 8.dp
+    val activeWidth = 28.dp
+    val gap = 7.dp
+    val totalWidth = dotSize * (pageCount - 1) + activeWidth + gap * (pageCount - 1)
+
+    Spacer(
+        modifier = Modifier
+            .width(totalWidth)
+            .height(dotSize)
+            .drawWithCache {
+                val h = size.height
+                val r = CornerRadius(h / 2f, h / 2f)
+                val baseW = dotSize.toPx()
+                val actW = activeWidth.toPx()
+                val gapPx = gap.toPx()
+                val extra = actW - baseW
+                onDrawBehind {
+                    val progress = progressProvider().coerceIn(0f, (pageCount - 1).toFloat())
+                    var x = 0f
+                    for (i in 0 until pageCount) {
+                        val focus = (1f - abs(progress - i)).coerceIn(0f, 1f)
+                        val w = baseW + extra * focus
+                        val color = androidx.compose.ui.graphics.lerp(inactiveColor, activeColor, focus)
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(x, 0f),
+                            size = Size(w, h),
+                            cornerRadius = r
+                        )
+                        x += w + gapPx
+                    }
+                }
+            }
+    )
+}
+
+/* ────────────────────────── 缓存式 GPU 极光背景 ────────────────────────── */
+
+/**
+ * 三个预缓存径向光球：Brush 只在尺寸/配色改变时构建一次，
+ * 随翻页与轻微呼吸仅通过 GPU `graphicsLayer` 平移，完全避免全屏每帧重建渐变。
+ */
+@Composable
 private fun AuroraBackdrop(
-    drift: Float,
-    pageProgress: Float,
+    pageProgress: () -> Float,
     isDark: Boolean,
     primary: Color,
     tertiary: Color,
     container: Color
 ) {
-    val alphaMain = if (isDark) 0.28f else 0.68f
-    val alphaWarm = if (isDark) 0.20f else 0.44f
-    val alphaMint = if (isDark) 0.24f else 0.62f
+    val ambient = rememberInfiniteTransition(label = "ambientAurora")
+    val drift = ambient.animateFloat(
+        initialValue = 0f,
+        targetValue = TWO_PI,
+        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
+        label = "auroraDrift"
+    )
+    val alphaMain = if (isDark) 0.24f else 0.62f
+    val alphaMint = if (isDark) 0.20f else 0.36f
+    val alphaWarm = if (isDark) 0.16f else 0.34f
+    val denom = (PAGE_COUNT - 1).toFloat()
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val shift = pageProgress / (PAGE_COUNT - 1).toFloat()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wPx = constraints.maxWidth.toFloat()
+        val hPx = constraints.maxHeight.toFloat()
 
         // 左上大光晕（嫩绿）
-        val c1 = Offset(
-            x = w * (0.20f + 0.16f * sin(drift) + 0.28f * shift),
-            y = h * (0.18f + 0.05f * cos(drift))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(container.copy(alpha = alphaMain), Color.Transparent),
-                center = c1,
-                radius = w * 0.68f
-            ),
-            radius = w * 0.68f,
-            center = c1
+        CachedGlowOrb(
+            color = container.copy(alpha = alphaMain),
+            sizeDp = 360.dp,
+            modifier = Modifier.graphicsLayer {
+                val shift = pageProgress() / denom
+                val d = drift.value
+                translationX = wPx * (0.14f + 0.10f * sin(d) + 0.24f * shift) - size.width / 2f
+                translationY = hPx * (0.18f + 0.04f * cos(d)) - size.height / 2f
+            }
         )
 
         // 右侧中段光晕（鲜叶绿）
-        val c2 = Offset(
-            x = w * (0.86f - 0.18f * cos(drift * 0.9f) - 0.26f * shift),
-            y = h * (0.34f + 0.06f * sin(drift * 1.1f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = alphaMint * 0.42f), Color.Transparent),
-                center = c2,
-                radius = w * 0.56f
-            ),
-            radius = w * 0.56f,
-            center = c2
+        CachedGlowOrb(
+            color = primary.copy(alpha = alphaMint),
+            sizeDp = 300.dp,
+            modifier = Modifier.graphicsLayer {
+                val shift = pageProgress() / denom
+                val d = drift.value
+                translationX = wPx * (0.86f - 0.12f * cos(d * 0.9f) - 0.22f * shift) - size.width / 2f
+                translationY = hPx * (0.34f + 0.05f * sin(d * 1.1f)) - size.height / 2f
+            }
         )
 
-        // 温暖点缀光晕（日光暖赭，Google One 式冷暖呼应）
-        val c3 = Offset(
-            x = w * (0.18f + 0.52f * shift + 0.08f * cos(drift * 1.3f)),
-            y = h * (0.48f + 0.05f * sin(drift * 0.7f))
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiary.copy(alpha = alphaWarm * 0.5f), Color.Transparent),
-                center = c3,
-                radius = w * 0.42f
-            ),
-            radius = w * 0.42f,
-            center = c3
+        // 温暖点缀光晕（日光暖赭）
+        CachedGlowOrb(
+            color = tertiary.copy(alpha = alphaWarm),
+            sizeDp = 240.dp,
+            modifier = Modifier.graphicsLayer {
+                val shift = pageProgress() / denom
+                val d = drift.value
+                translationX = wPx * (0.20f + 0.46f * shift + 0.06f * cos(d * 1.3f)) - size.width / 2f
+                translationY = hPx * (0.46f + 0.04f * sin(d * 0.7f)) - size.height / 2f
+            }
         )
     }
+}
+
+@Composable
+private fun CachedGlowOrb(
+    color: Color,
+    sizeDp: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    Spacer(
+        modifier = modifier
+            .size(sizeDp)
+            .drawWithCache {
+                val radius = size.minDimension / 2f
+                val brush = Brush.radialGradient(
+                    colors = listOf(color, Color.Transparent),
+                    center = Offset(radius, radius),
+                    radius = radius
+                )
+                onDrawBehind {
+                    drawCircle(brush = brush, radius = radius)
+                }
+            }
+    )
 }
 
 /* ────────────────────────── Stage 1：双轨星环欢迎舞台 ────────────────────────── */
 
 @Composable
-private fun WelcomeOrbitStage(isDark: Boolean) {
+private fun WelcomeOrbitStage(
+    running: Boolean,
+    isDark: Boolean
+) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val loop = rememberInfiniteTransition(label = "s1")
-    val orbit by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing)),
-        label = "orbitAngle"
-    )
-    val bob by loop.animateFloat(
-        initialValue = -10f,
-        targetValue = 10f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "heroBob"
-    )
-    val twinkle by loop.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "twinkle"
-    )
-    val spin by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(22000, easing = LinearEasing)),
-        label = "spoolSpin"
-    )
+    // 统一单帧时钟：仅在页面可见时推进，且只在 draw / graphicsLayer 中读取
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    clock.floatValue = (clock.floatValue + dt) % 198f // LCM-friendly loop
+                }
+                lastNanos = nanos
+            }
+        }
+    }
 
-    val beadColors = listOf(
-        Color(0xFF34A853),
-        Color(0xFFE8A24B),
-        Color(0xFF4C8BF5),
-        Color(0xFFE05A47),
-        Color(0xFF9C6ADE)
-    )
+    val beadColors = remember {
+        listOf(
+            Color(0xFF34A853),
+            Color(0xFFE8A24B),
+            Color(0xFF4C8BF5),
+            Color(0xFFE05A47),
+            Color(0xFF9C6ADE)
+        )
+    }
 
     Box(modifier = Modifier.size(320.dp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val rx1 = size.width * 0.44f
-            val ry1 = size.height * 0.21f
-            val rx2 = size.width * 0.38f
-            val ry2 = size.height * 0.17f
-
-            // 外光环呼吸底盘
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        scheme.primary.copy(alpha = if (isDark) 0.26f else 0.18f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = size.minDimension * 0.38f
-                ),
-                radius = size.minDimension * 0.38f,
-                center = center
-            )
-
-            // 倾斜轨道 1
-            rotate(degrees = -18f, pivot = center) {
-                drawOval(
-                    color = scheme.primary.copy(alpha = if (isDark) 0.34f else 0.24f),
-                    topLeft = Offset(center.x - rx1, center.y - ry1),
-                    size = Size(rx1 * 2f, ry1 * 2f),
-                    style = Stroke(width = 1.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)))
-                )
-                repeat(3) { i ->
-                    val a = orbit + i * (2 * PI / 3).toFloat()
-                    val px = center.x + rx1 * cos(a)
-                    val py = center.y + ry1 * sin(a)
-                    val depth = (sin(a) + 1f) / 2f
-                    drawCircle(
-                        color = beadColors[i % beadColors.size].copy(alpha = 0.45f + 0.55f * depth),
-                        radius = (5.5f + 4.5f * depth).dp.toPx(),
-                        center = Offset(px, py)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val rx1 = size.width * 0.44f
+                    val ry1 = size.height * 0.21f
+                    val rx2 = size.width * 0.38f
+                    val ry2 = size.height * 0.17f
+                    val oval1TopLeft = Offset(center.x - rx1, center.y - ry1)
+                    val oval1Size = Size(rx1 * 2f, ry1 * 2f)
+                    val oval2TopLeft = Offset(center.x - rx2, center.y - ry2)
+                    val oval2Size = Size(rx2 * 2f, ry2 * 2f)
+                    val dashStroke = Stroke(
+                        width = 1.6.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
                     )
-                }
-            }
-
-            // 倾斜轨道 2
-            rotate(degrees = 26f, pivot = center) {
-                drawOval(
-                    color = scheme.tertiary.copy(alpha = if (isDark) 0.28f else 0.22f),
-                    topLeft = Offset(center.x - rx2, center.y - ry2),
-                    size = Size(rx2 * 2f, ry2 * 2f),
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
-                repeat(2) { i ->
-                    val a = -orbit * 1.2f + i * PI.toFloat()
-                    val px = center.x + rx2 * cos(a)
-                    val py = center.y + ry2 * sin(a)
-                    drawCircle(
-                        color = beadColors[(i + 3) % beadColors.size],
-                        radius = 7.dp.toPx(),
-                        center = Offset(px, py)
+                    val solidStroke = Stroke(width = 1.2.dp.toPx())
+                    val glowRadius = size.minDimension * 0.38f
+                    val glowBrush = Brush.radialGradient(
+                        colors = listOf(
+                            scheme.primary.copy(alpha = if (isDark) 0.26f else 0.18f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = glowRadius
                     )
+                    val orbit1Color = scheme.primary.copy(alpha = if (isDark) 0.34f else 0.24f)
+                    val orbit2Color = scheme.tertiary.copy(alpha = if (isDark) 0.28f else 0.22f)
+                    val starPath = Path()
+                    val starPositions = listOf(
+                        Offset(size.width * 0.16f, size.height * 0.20f),
+                        Offset(size.width * 0.85f, size.height * 0.24f),
+                        Offset(size.width * 0.22f, size.height * 0.82f),
+                        Offset(size.width * 0.82f, size.height * 0.78f)
+                    )
+                    val starSizes = floatArrayOf(11.dp.toPx(), 8.dp.toPx(), 7.dp.toPx(), 12.dp.toPx())
+                    val starColors = listOf(
+                        scheme.primary,
+                        scheme.tertiary,
+                        Color(0xFF4C8BF5),
+                        scheme.primary
+                    )
+
+                    onDrawBehind {
+                        val t = clock.floatValue
+                        val orbit = t * (TWO_PI / 9f)
+                        val twinkle = 0.675f + 0.325f * sin(t * (TWO_PI / 3.0f))
+
+                        // 外光环呼吸底盘（预缓存 Brush）
+                        drawCircle(brush = glowBrush, radius = glowRadius, center = center)
+
+                        // 倾斜轨道 1
+                        rotate(degrees = -18f, pivot = center) {
+                            drawOval(
+                                color = orbit1Color,
+                                topLeft = oval1TopLeft,
+                                size = oval1Size,
+                                style = dashStroke
+                            )
+                            for (i in 0 until 3) {
+                                val a = orbit + i * (TWO_PI / 3f)
+                                val px = center.x + rx1 * cos(a)
+                                val py = center.y + ry1 * sin(a)
+                                val depth = (sin(a) + 1f) * 0.5f
+                                drawCircle(
+                                    color = beadColors[i].copy(alpha = 0.45f + 0.55f * depth),
+                                    radius = (5.5f + 4.5f * depth).dp.toPx(),
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+
+                        // 倾斜轨道 2
+                        rotate(degrees = 26f, pivot = center) {
+                            drawOval(
+                                color = orbit2Color,
+                                topLeft = oval2TopLeft,
+                                size = oval2Size,
+                                style = solidStroke
+                            )
+                            for (i in 0 until 2) {
+                                val a = -orbit * 1.2f + i * PI.toFloat()
+                                val px = center.x + rx2 * cos(a)
+                                val py = center.y + ry2 * sin(a)
+                                drawCircle(
+                                    color = beadColors[i + 3],
+                                    radius = 7.dp.toPx(),
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+
+                        // 复用单个星芒 Path
+                        val altTwinkle = (1.35f - twinkle).coerceIn(0.3f, 1f)
+                        drawReusableSparkleStar(starPath, starPositions[0], starSizes[0] * twinkle, starColors[0].copy(alpha = twinkle))
+                        drawReusableSparkleStar(starPath, starPositions[1], starSizes[1] * altTwinkle, starColors[1].copy(alpha = altTwinkle))
+                        drawReusableSparkleStar(starPath, starPositions[2], starSizes[2] * altTwinkle, starColors[2].copy(alpha = 0.85f * altTwinkle))
+                        drawReusableSparkleStar(starPath, starPositions[3], starSizes[3] * twinkle, starColors[3].copy(alpha = 0.85f * twinkle))
+                    }
                 }
-            }
+        )
 
-            // 闪烁四角星芒
-            drawSparkleStar(Offset(size.width * 0.16f, size.height * 0.20f), 11.dp.toPx() * twinkle, scheme.primary.copy(alpha = twinkle))
-            drawSparkleStar(Offset(size.width * 0.85f, size.height * 0.24f), 8.dp.toPx() * (1.3f - twinkle), scheme.tertiary.copy(alpha = 1.2f - twinkle))
-            drawSparkleStar(Offset(size.width * 0.22f, size.height * 0.82f), 7.dp.toPx() * (1.3f - twinkle), Color(0xFF4C8BF5).copy(alpha = 0.85f * (1.3f - twinkle)))
-            drawSparkleStar(Offset(size.width * 0.82f, size.height * 0.78f), 12.dp.toPx() * twinkle, scheme.primary.copy(alpha = 0.85f * twinkle))
-        }
-
-        // 中央悬浮旋转完整 App 图标（背景与前景层同步旋转）
+        // 中央悬浮旋转完整 App 图标（纯 GPU 旋转与轻浮，硬件图层隔离）
         Surface(
             shape = CircleShape,
             color = scheme.surface,
@@ -523,14 +614,17 @@ private fun WelcomeOrbitStage(isDark: Boolean) {
             modifier = Modifier
                 .size(134.dp)
                 .graphicsLayer {
-                    translationY = bob
+                    translationY = sin(clock.floatValue * (TWO_PI / 5.2f)) * 9f
                 }
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .graphicsLayer { rotationZ = spin },
+                    .graphicsLayer {
+                        rotationZ = (clock.floatValue * (360f / 22f)) % 360f
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -547,52 +641,80 @@ private fun WelcomeOrbitStage(isDark: Boolean) {
             }
         }
 
-        // 四周悬浮微胶囊（错相轻浮）
-        FloatingChip("入库单号", scheme.primaryContainer, scheme.onPrimaryContainer, Modifier.align(Alignment.TopStart).offset { IntOffset(14, (bob * 0.8f).roundToInt() + 14) })
-        FloatingChip("纯离线", scheme.surface, scheme.primary, Modifier.align(Alignment.TopEnd).offset { IntOffset(-8, (-bob * 0.9f).roundToInt() + 26) })
-        FloatingChip("料盘管理", scheme.tertiaryContainer, scheme.onTertiaryContainer, Modifier.align(Alignment.BottomStart).offset { IntOffset(10, (-bob * 0.7f).roundToInt() - 18) })
-        FloatingChip("统计洞察", scheme.surface, scheme.onSurface, Modifier.align(Alignment.BottomEnd).offset { IntOffset(-10, (bob * 0.9f).roundToInt() - 14) })
+        // 四周悬浮微胶囊（纯 GPU translationY，零 layout 阶段开销）
+        val s = appStrings
+        FloatingChip(
+            s.guideS1Chips[0], scheme.primaryContainer, scheme.onPrimaryContainer,
+            Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 6.dp).graphicsLayer {
+                translationY = sin(clock.floatValue * (TWO_PI / 5.2f)) * 7f
+            }
+        )
+        FloatingChip(
+            s.guideS1Chips[1], scheme.surface, scheme.primary,
+            Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 12.dp).graphicsLayer {
+                translationY = -sin(clock.floatValue * (TWO_PI / 5.2f)) * 8f
+            }
+        )
+        FloatingChip(
+            s.guideS1Chips[2], scheme.tertiaryContainer, scheme.onTertiaryContainer,
+            Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 10.dp).graphicsLayer {
+                translationY = -sin(clock.floatValue * (TWO_PI / 5.2f)) * 6f
+            }
+        )
+        FloatingChip(
+            s.guideS1Chips[3], scheme.surface, scheme.onSurface,
+            Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).graphicsLayer {
+                translationY = sin(clock.floatValue * (TWO_PI / 5.2f)) * 7f
+            }
+        )
     }
 }
 
 /* ────────────────────────── Stage 2：扇形卡片 + 扫光编号 ────────────────────────── */
 
 @Composable
-private fun InboundFanStage(active: Boolean, isDark: Boolean) {
+private fun InboundFanStage(
+    active: Boolean,
+    running: Boolean,
+    isDark: Boolean
+) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val loop = rememberInfiniteTransition(label = "s2")
-    val fan by animateFloatAsState(
-        targetValue = if (active) 1f else 0.2f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 200f),
+    val fan = animateFloatAsState(
+        targetValue = if (active) 1f else 0.18f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 240f),
         label = "fanOpen"
     )
-    val sweep by loop.animateFloat(
-        initialValue = -0.3f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing)),
-        label = "scanSweep"
-    )
-    val bob by loop.animateFloat(
-        initialValue = -7f,
-        targetValue = 7f,
-        animationSpec = infiniteRepeatable(tween(2100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "cardBob"
-    )
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    clock.floatValue = (clock.floatValue + dt) % 100.8f
+                }
+                lastNanos = nanos
+            }
+        }
+    }
+
     val fullTicket = "261225-BAM-WH-PLA-01"
-    var charCount by remember { mutableIntStateOf(0) }
+    var charCount by remember { mutableIntStateOf(if (active) 0 else fullTicket.length) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        while (true) {
+        while (isActive) {
             for (i in 0..fullTicket.length) {
                 charCount = i
                 delay(55)
             }
-            delay(1700)
+            delay(1800)
         }
     }
 
     Box(modifier = Modifier.size(320.dp), contentAlignment = Alignment.Center) {
-        // 扇形展开的彩色耗材后景卡（用 dp 换算确保不同分辨率都清晰露出标题）
+        // 扇形展开的后景卡（纯 GPU 旋转和平移）
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = Color(0xFFE05A47).copy(alpha = if (isDark) 0.30f else 0.16f),
@@ -600,13 +722,15 @@ private fun InboundFanStage(active: Boolean, isDark: Boolean) {
             modifier = Modifier
                 .size(width = 192.dp, height = 114.dp)
                 .graphicsLayer {
-                    rotationZ = -16f * fan
-                    translationX = -46.dp.toPx() * fan
-                    translationY = -58.dp.toPx() * fan + bob * 0.5f
+                    val f = fan.value
+                    val b = sin(clock.floatValue * (TWO_PI / 4.2f)) * 5f
+                    rotationZ = -16f * f
+                    translationX = -46.dp.toPx() * f
+                    translationY = -58.dp.toPx() * f + b * 0.5f
                 }
         ) {
             Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.TopStart) {
-                Text("红 · PLA-Matte", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFFE05A47))
+                Text(s.guideS2FanLeft, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFFE05A47))
             }
         }
         Surface(
@@ -616,37 +740,56 @@ private fun InboundFanStage(active: Boolean, isDark: Boolean) {
             modifier = Modifier
                 .size(width = 192.dp, height = 114.dp)
                 .graphicsLayer {
-                    rotationZ = 15f * fan
-                    translationX = 46.dp.toPx() * fan
-                    translationY = -54.dp.toPx() * fan - bob * 0.5f
+                    val f = fan.value
+                    val b = sin(clock.floatValue * (TWO_PI / 4.2f)) * 5f
+                    rotationZ = 15f * f
+                    translationX = 46.dp.toPx() * f
+                    translationY = -54.dp.toPx() * f - b * 0.5f
                 }
         ) {
             Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.TopEnd) {
-                Text("蓝 · PETG", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF4C8BF5))
+                Text(s.guideS2FanRight, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF4C8BF5))
             }
         }
 
-        // 中央主入库卡（带流动扫光）
+        // 中央主入库卡（GPU 平移缓存扫光带）
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = scheme.surface,
             border = BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.42f)),
             modifier = Modifier
                 .width(268.dp)
-                .graphicsLayer { translationY = 18.dp.toPx() + bob * 0.7f }
-        ) {
-            Box {
-                // 扫描光带
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val x = size.width * sweep
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, scheme.primaryContainer.copy(alpha = 0.65f), Color.Transparent),
-                            startX = x - 80f,
-                            endX = x + 80f
-                        )
-                    )
+                .graphicsLayer {
+                    val b = sin(clock.floatValue * (TWO_PI / 4.2f)) * 5f
+                    translationY = 18.dp.toPx() + b * 0.7f
                 }
+        ) {
+            Box(modifier = Modifier.clip(RoundedCornerShape(26.dp))) {
+                // 预缓存扫光渐变条，逐帧仅做 GPU translationX
+                Spacer(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val progress = (clock.floatValue % 2.6f) / 2.6f
+                            val eased = FastOutSlowInEasing.transform(progress)
+                            translationX = (-0.55f + eased * 1.95f) * size.width
+                        }
+                        .drawWithCache {
+                            val bandW = size.width * 0.42f
+                            val brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    scheme.primaryContainer.copy(alpha = if (isDark) 0.36f else 0.65f),
+                                    Color.Transparent
+                                ),
+                                startX = 0f,
+                                endX = bandW
+                            )
+                            onDrawBehind {
+                                drawRect(brush = brush, size = Size(bandW, size.height))
+                            }
+                        }
+                )
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -655,8 +798,8 @@ private fun InboundFanStage(active: Boolean, isDark: Boolean) {
                         SpoolGauge(hexes = listOf("#287D4C"), percent = 100, size = 44.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("拓竹 · PLA-Basic", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("3 卷 · ¥159.00", style = MaterialTheme.typography.labelSmall.tnum(), color = scheme.primary)
+                            Text(s.guideS2SampleTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(s.guideS2SampleSub, style = MaterialTheme.typography.labelSmall.tnum(), color = scheme.primary)
                         }
                     }
                     Surface(
@@ -677,177 +820,239 @@ private fun InboundFanStage(active: Boolean, isDark: Boolean) {
             }
         }
 
-        // 右上漂浮「1 kg」徽标
         FloatingChip(
-            text = "1 kg × 3",
+            text = s.guideS2ChipWeight,
             bg = scheme.primary,
             fg = scheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(-16, 20 + (-bob * 1.1f).roundToInt()) }
+                .padding(end = 10.dp, top = 12.dp)
+                .graphicsLayer {
+                    translationY = -sin(clock.floatValue * (TWO_PI / 4.2f)) * 7f
+                }
         )
         FloatingChip(
-            text = "自动互算 ¥",
+            text = s.guideS2ChipPrice,
             bg = scheme.tertiaryContainer,
             fg = scheme.onTertiaryContainer,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .offset { IntOffset(14, -44 + (bob * 0.9f).roundToInt()) }
+                .padding(start = 8.dp, bottom = 22.dp)
+                .graphicsLayer {
+                    translationY = sin(clock.floatValue * (TWO_PI / 4.2f)) * 6f
+                }
         )
     }
 }
 
-/* ────────────────────────── Stage 3：能量轨迹与三态涟漪球 ────────────────────────── */
+/* ────────────────────────── Stage 3：能量轨迹与三态涟漪球（查表 LUT 零分配） ────────────────────────── */
 
 @Composable
-private fun SpoolEnergyStage(active: Boolean, isDark: Boolean) {
+private fun SpoolEnergyStage(
+    active: Boolean,
+    running: Boolean,
+    isDark: Boolean
+) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val loop = rememberInfiniteTransition(label = "s3")
-    val traveler by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing)),
-        label = "energyTravel"
-    )
-    val trackScale by animateFloatAsState(
-        targetValue = if (active) 1f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 240f),
+    val traveler = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    traveler.floatValue = (traveler.floatValue + dt / 3.6f) % 1f
+                }
+                lastNanos = nanos
+            }
+        }
+    }
+
+    val trackScale = animateFloatAsState(
+        targetValue = if (active) 1f else 0.9f,
+        animationSpec = MotionSprings.GentlePop,
         label = "trackScale"
     )
 
-    // 共享几何常量：保证轨道顶点、水波圆心与三个 StateOrb 圆心在任意密度下严格重合
+    // 共享几何常量：轨道顶点、水波圆心与 StateOrb 圆心在任意密度下严格重合
     val orbSize = 86.dp
     val orbRadius = orbSize / 2
     val topOrbTopY = 22.dp
     val sideInset = 16.dp
     val bottomOffset = 50.dp
+    val stageSize = 320.dp
 
-    // 统一按三角轨道三段各自真实弧长触发激活与水波，确保光点抵达圆心瞬间水波从正中心扩散
-    var seg1Frac by remember { mutableFloatStateOf(1f / 3f) }
-    var seg2Frac by remember { mutableFloatStateOf(2f / 3f) }
-    val activeNode = when {
-        traveler < seg1Frac -> 0
-        traveler < seg2Frac -> 1
-        else -> 2
+    // 在 Composition 阶段按固定尺寸预计算三段弧长比例与 LUT，杜绝在 drawWithCache 中写入状态
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val trackGeometry = remember(density) {
+        with(density) {
+            val w = stageSize.toPx()
+            val h = stageSize.toPx()
+            val rPx = orbRadius.toPx()
+            val top = Offset(w / 2f, topOrbTopY.toPx() + rPx)
+            val right = Offset(w - sideInset.toPx() - rPx, h - bottomOffset.toPx() - rPx)
+            val left = Offset(sideInset.toPx() + rPx, h - bottomOffset.toPx() - rPx)
+
+            val seg1 = Path().apply {
+                moveTo(top.x, top.y)
+                quadraticTo(w * 0.78f, h * 0.34f, right.x, right.y)
+            }
+            val seg2 = Path().apply {
+                moveTo(right.x, right.y)
+                quadraticTo(w * 0.50f, h * 0.88f, left.x, left.y)
+            }
+            val seg3 = Path().apply {
+                moveTo(left.x, left.y)
+                quadraticTo(w * 0.22f, h * 0.34f, top.x, top.y)
+            }
+            val measure = PathMeasure()
+            measure.setPath(seg1, false)
+            val len1 = measure.length
+            measure.setPath(seg2, false)
+            val len2 = measure.length
+            measure.setPath(seg3, false)
+            val len3 = measure.length
+            val totalLen = (len1 + len2 + len3).coerceAtLeast(1f)
+            val f1 = len1 / totalLen
+            val f2 = (len1 + len2) / totalLen
+
+            val track = Path().apply {
+                moveTo(top.x, top.y)
+                quadraticTo(w * 0.78f, h * 0.34f, right.x, right.y)
+                quadraticTo(w * 0.50f, h * 0.88f, left.x, left.y)
+                quadraticTo(w * 0.22f, h * 0.34f, top.x, top.y)
+                close()
+            }
+            measure.setPath(track, true)
+            val fullLen = measure.length
+            val sampleX = FloatArray(TRACK_SAMPLES)
+            val sampleY = FloatArray(TRACK_SAMPLES)
+            for (i in 0 until TRACK_SAMPLES) {
+                val pt = measure.getPosition(fullLen * i / TRACK_SAMPLES)
+                sampleX[i] = pt.x
+                sampleY[i] = pt.y
+            }
+            SpoolTrackGeometry(
+                track = track,
+                f1 = f1,
+                f2 = f2,
+                sampleX = sampleX,
+                sampleY = sampleY,
+                centers = arrayOf(top, right, left),
+                orbRadiusPx = rPx
+            )
+        }
+    }
+
+    // 仅在切换激活节点时更新（每圈仅 3 次重组，而非 216 次）
+    val activeNode by remember(trackGeometry) {
+        derivedStateOf {
+            val t = traveler.floatValue
+            when {
+                t < trackGeometry.f1 -> 0
+                t < trackGeometry.f2 -> 1
+                else -> 2
+            }
+        }
     }
 
     Box(
         modifier = Modifier
-            .size(320.dp)
+            .size(stageSize)
             .graphicsLayer {
-                scaleX = trackScale
-                scaleY = trackScale
+                val s = trackScale.value
+                scaleX = s
+                scaleY = s
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val rPx = orbRadius.toPx()
-            val top = Offset(size.width / 2f, topOrbTopY.toPx() + rPx)
-            val right = Offset(size.width - sideInset.toPx() - rPx, size.height - bottomOffset.toPx() - rPx)
-            val left = Offset(sideInset.toPx() + rPx, size.height - bottomOffset.toPx() - rPx)
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val trackStroke = Stroke(
+                        width = 3.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
+                    )
+                    val rippleStroke = Stroke(width = 2.5.dp.toPx())
+                    val trackColor = scheme.primary.copy(alpha = if (isDark) 0.32f else 0.28f)
+                    val colors = arrayOf(scheme.primary, scheme.tertiary, scheme.secondary)
+                    val headR = 7.5.dp.toPx()
+                    val haloOuterR = 20.dp.toPx()
+                    val haloMidR = 13.dp.toPx()
+                    val rippleGrow = 32.dp.toPx()
+                    val tailRadii = FloatArray(5) { idx -> (6.3f - idx * 0.75f).dp.toPx() }
+                    val f1 = trackGeometry.f1
+                    val f2 = trackGeometry.f2
+                    val rPx = trackGeometry.orbRadiusPx
+                    val sampleX = trackGeometry.sampleX
+                    val sampleY = trackGeometry.sampleY
+                    val centers = trackGeometry.centers
+                    val track = trackGeometry.track
 
-            val seg1 = Path().apply {
-                moveTo(top.x, top.y)
-                quadraticTo(size.width * 0.78f, size.height * 0.34f, right.x, right.y)
-            }
-            val seg2 = Path().apply {
-                moveTo(right.x, right.y)
-                quadraticTo(size.width * 0.50f, size.height * 0.88f, left.x, left.y)
-            }
-            val seg3 = Path().apply {
-                moveTo(left.x, left.y)
-                quadraticTo(size.width * 0.22f, size.height * 0.34f, top.x, top.y)
-            }
-            val len1 = PathMeasure().apply { setPath(seg1, false) }.length
-            val len2 = PathMeasure().apply { setPath(seg2, false) }.length
-            val len3 = PathMeasure().apply { setPath(seg3, false) }.length
-            val totalLen = (len1 + len2 + len3).coerceAtLeast(1f)
-            val f1 = len1 / totalLen
-            val f2 = (len1 + len2) / totalLen
-            if (abs(seg1Frac - f1) > 0.001f) seg1Frac = f1
-            if (abs(seg2Frac - f2) > 0.001f) seg2Frac = f2
+                    onDrawBehind {
+                        val t = traveler.floatValue
+                        drawPath(path = track, color = trackColor, style = trackStroke)
 
-            val track = Path().apply {
-                moveTo(top.x, top.y)
-                quadraticTo(size.width * 0.78f, size.height * 0.34f, right.x, right.y)
-                quadraticTo(size.width * 0.50f, size.height * 0.88f, left.x, left.y)
-                quadraticTo(size.width * 0.22f, size.height * 0.34f, top.x, top.y)
-                close()
-            }
-            drawPath(
-                path = track,
-                color = scheme.primary.copy(alpha = if (isDark) 0.32f else 0.28f),
-                style = Stroke(width = 3.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
-            )
+                        val nodeIndex = when {
+                            t < f1 -> 0
+                            t < f2 -> 1
+                            else -> 2
+                        }
+                        val nodeRipple = when (nodeIndex) {
+                            0 -> (t / f1).coerceIn(0f, 1f)
+                            1 -> ((t - f1) / (f2 - f1).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+                            else -> ((t - f2) / (1f - f2).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+                        }
+                        val activeColor = colors[nodeIndex]
 
-            val measure = PathMeasure().apply { setPath(track, true) }
-            val nodeIndex = when {
-                traveler < f1 -> 0
-                traveler < f2 -> 1
-                else -> 2
-            }
-            val nodeRipple = when (nodeIndex) {
-                0 -> (traveler / f1).coerceIn(0f, 1f)
-                1 -> ((traveler - f1) / (f2 - f1).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-                else -> ((traveler - f2) / (1f - f2).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-            }
-            val activeColor = when (nodeIndex) {
-                0 -> scheme.primary
-                1 -> scheme.tertiary
-                else -> scheme.secondary
-            }
+                        // 彗星拖尾（查表读取）
+                        for (k in 5 downTo 1) {
+                            val tailFrac = (t - k * 0.024f + 1f) % 1f
+                            val idx = (tailFrac * TRACK_SAMPLES).toInt().coerceIn(0, TRACK_SAMPLES - 1)
+                            drawCircle(
+                                color = activeColor.copy(alpha = (6 - k) * 0.11f),
+                                radius = tailRadii[k - 1],
+                                center = Offset(sampleX[idx], sampleY[idx])
+                            )
+                        }
 
-            // 彗星拖尾（5 个渐隐尾迹点，让能量路径在任意瞬间都充满动感）
-            for (t in 5 downTo 1) {
-                val tailFrac = (traveler - t * 0.028f + 1f) % 1f
-                val tailPos = measure.getPosition(measure.length * tailFrac)
-                drawCircle(
-                    color = activeColor.copy(alpha = (6 - t) * 0.11f),
-                    radius = (7f - t * 0.7f).dp.toPx(),
-                    center = tailPos
-                )
-            }
-            val pos = measure.getPosition(measure.length * traveler)
-            // 发光能量脉冲点
-            drawCircle(
-                brush = Brush.radialGradient(listOf(activeColor.copy(alpha = 0.75f), Color.Transparent), pos, 26.dp.toPx()),
-                radius = 26.dp.toPx(),
-                center = pos
-            )
-            drawCircle(color = activeColor, radius = 7.5.dp.toPx(), center = pos)
+                        // 当前光点（双层柔光环替代逐帧 radialGradient）
+                        val headIdx = (t * TRACK_SAMPLES).toInt().coerceIn(0, TRACK_SAMPLES - 1)
+                        val pos = Offset(sampleX[headIdx], sampleY[headIdx])
+                        drawCircle(color = activeColor.copy(alpha = 0.16f), radius = haloOuterR, center = pos)
+                        drawCircle(color = activeColor.copy(alpha = 0.34f), radius = haloMidR, center = pos)
+                        drawCircle(color = activeColor, radius = headR, center = pos)
 
-            // 当前激活节点的同心扩散水波（圆心严格等于 StateOrb 圆心）
-            val activeCenter = when (nodeIndex) {
-                0 -> top
-                1 -> right
-                else -> left
-            }
-            val easedRipple = FastOutSlowInEasing.transform(nodeRipple)
-            drawCircle(
-                color = activeColor.copy(alpha = (1f - easedRipple) * 0.55f),
-                radius = rPx + 32.dp.toPx() * easedRipple,
-                center = activeCenter,
-                style = Stroke(width = 2.5.dp.toPx())
-            )
-        }
+                        // 同心扩散水波（圆心严格等于 StateOrb 圆心）
+                        val easedRipple = MotionCurves.EmphasizedDecelerate.transform(nodeRipple)
+                        drawCircle(
+                            color = activeColor.copy(alpha = (1f - easedRipple) * 0.52f),
+                            radius = rPx + rippleGrow * easedRipple,
+                            center = centers[nodeIndex],
+                            style = rippleStroke
+                        )
+                    }
+                }
+        )
 
-        StateOrb("空闲", "可绑定", scheme.primaryContainer, scheme.primary, activeNode == 0, Modifier.align(Alignment.TopCenter).offset(y = topOrbTopY))
-        StateOrb("已绑定", "使用中", scheme.tertiaryContainer, scheme.tertiary, activeNode == 1, Modifier.align(Alignment.BottomEnd).offset(x = -sideInset, y = -bottomOffset))
-        StateOrb("已用尽", "不可拆", scheme.surfaceContainerHigh, scheme.onSurface, activeNode == 2, Modifier.align(Alignment.BottomStart).offset(x = sideInset, y = -bottomOffset))
+        val s = appStrings
+        StateOrb(s.guideS3OrbIdle.first, s.guideS3OrbIdle.second, scheme.primaryContainer, scheme.primary, activeNode == 0, Modifier.align(Alignment.TopCenter).offset(y = topOrbTopY))
+        StateOrb(s.guideS3OrbBound.first, s.guideS3OrbBound.second, scheme.tertiaryContainer, scheme.tertiary, activeNode == 1, Modifier.align(Alignment.BottomEnd).offset(x = -sideInset, y = -bottomOffset))
+        StateOrb(s.guideS3OrbUsedUp.first, s.guideS3OrbUsedUp.second, scheme.surfaceContainerHigh, scheme.onSurface, activeNode == 2, Modifier.align(Alignment.BottomStart).offset(x = sideInset, y = -bottomOffset))
 
-        // 中央核心提示胶囊（居中对齐三角形质心）
+        // 中央核心提示胶囊
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = scheme.surface.copy(alpha = if (isDark) 0.90f else 0.96f),
+            color = scheme.surface.copy(alpha = if (isDark) 0.92f else 0.96f),
             border = BorderStroke(1.dp, scheme.outlineVariant),
             modifier = Modifier.offset(y = 26.dp)
         ) {
             Text(
-                text = when (activeNode) {
-                    0 -> "可拆盘自动回空闲"
-                    1 -> "点击跳转耗材详情"
-                    else -> "填原因可手动启用"
-                },
+                text = s.guideS3Hints[activeNode],
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
@@ -860,32 +1065,32 @@ private fun SpoolEnergyStage(active: Boolean, isDark: Boolean) {
 /* ────────────────────────── Stage 4：动态挤出喷嘴 + 倒计时撤回条 ────────────────────────── */
 
 @Composable
-private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
+private fun ConsumeNozzleStage(
+    active: Boolean,
+    running: Boolean,
+    isDark: Boolean
+) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val loop = rememberInfiniteTransition(label = "s4")
-    val nozzleX by loop.animateFloat(
-        initialValue = -58f,
-        targetValue = 58f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "nozzleX"
-    )
-    val phase by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
-        label = "wavePhase"
-    )
-    val countdown by loop.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
-        label = "undoCountdown"
-    )
-    val puff by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing)),
-        label = "puff"
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    clock.floatValue = (clock.floatValue + dt) % 120f
+                }
+                lastNanos = nanos
+            }
+        }
+    }
+
+    val barEntrance = animateFloatAsState(
+        targetValue = if (active) 0f else 18f,
+        animationSpec = tween(MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate),
+        label = "undoBarIn"
     )
 
     Column(
@@ -893,105 +1098,129 @@ private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(175.dp)) {
-            val bedY = size.height * 0.80f
-            val centerX = size.width / 2f
-            val nx = centerX + nozzleX.dp.toPx() * 0.6f
+        Spacer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(175.dp)
+                .drawWithCache {
+                    val bedY = size.height * 0.80f
+                    val centerX = size.width / 2f
+                    val travelX = 36.dp.toPx()
+                    val bedLeft = size.width * 0.10f
+                    val bedW = size.width * 0.80f
+                    val bedH = 10.dp.toPx()
+                    val bedCorner = CornerRadius(5.dp.toPx())
+                    val tickPositions = FloatArray(7) { idx -> size.width * (0.16f + idx * 0.113f) }
+                    val startX = size.width * 0.18f
+                    val waveStroke = Stroke(
+                        width = 7.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                    val nozzleTop = bedY - 82.dp.toPx()
+                    val wavePath = Path()
+                    val tipPath = Path()
+                    val sparklePath = Path()
+                    val bedColor = scheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.92f)
+                    val tickColor = scheme.surface.copy(alpha = 0.55f)
+                    val primary = scheme.primary
+                    val primaryContainer = scheme.primaryContainer
+                    val headColor = scheme.surfaceContainerHighest
+                    val tertiary = scheme.tertiary
 
-            // 打印热床底板 + 细刻度线
-            drawRoundRect(
-                color = scheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.92f),
-                topLeft = Offset(size.width * 0.10f, bedY),
-                size = Size(size.width * 0.80f, 10.dp.toPx()),
-                cornerRadius = CornerRadius(5.dp.toPx())
-            )
-            repeat(7) { idx ->
-                val tx = size.width * (0.16f + idx * 0.113f)
-                drawLine(
-                    color = scheme.surface.copy(alpha = 0.55f),
-                    start = Offset(tx, bedY + 2.dp.toPx()),
-                    end = Offset(tx, bedY + 8.dp.toPx()),
-                    strokeWidth = 1.5.dp.toPx()
-                )
-            }
+                    onDrawBehind {
+                        val t = clock.floatValue
+                        val nx = centerX + sin(t * (TWO_PI / 4.4f)) * travelX
+                        val phase = t * (TWO_PI / 1.4f)
+                        val puff = (t % 1.8f) / 1.8f
+                        val puffEased = FastOutSlowInEasing.transform(puff)
 
-            // 挤出的鲜绿波浪耗材层
-            val wavePath = Path().apply {
-                val startX = size.width * 0.18f
-                val endX = nx
-                moveTo(startX, bedY - 6.dp.toPx())
-                val steps = 28
-                for (i in 0..steps) {
-                    val t = i.toFloat() / steps
-                    val x = startX + (endX - startX) * t
-                    val y = bedY - 6.dp.toPx() - sin(t * 8f + phase).toFloat() * 3.dp.toPx()
-                    lineTo(x, y)
+                        // 打印热床底板 + 刻度线
+                        drawRoundRect(
+                            color = bedColor,
+                            topLeft = Offset(bedLeft, bedY),
+                            size = Size(bedW, bedH),
+                            cornerRadius = bedCorner
+                        )
+                        for (tx in tickPositions) {
+                            drawLine(
+                                color = tickColor,
+                                start = Offset(tx, bedY + 2.dp.toPx()),
+                                end = Offset(tx, bedY + 8.dp.toPx()),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
+
+                        // 复用波浪耗材 Path
+                        wavePath.rewind()
+                        wavePath.moveTo(startX, bedY - 6.dp.toPx())
+                        val steps = 20
+                        val span = nx - startX
+                        val amp = 3.dp.toPx()
+                        val baseY = bedY - 6.dp.toPx()
+                        for (i in 1..steps) {
+                            val u = i.toFloat() / steps
+                            wavePath.lineTo(startX + span * u, baseY - sin(u * 8f + phase) * amp)
+                        }
+                        drawPath(path = wavePath, color = primary, style = waveStroke)
+
+                        drawRoundRect(
+                            color = primaryContainer,
+                            topLeft = Offset(startX, bedY - 2.dp.toPx()),
+                            size = Size((nx - startX).coerceAtLeast(10f), 4.dp.toPx()),
+                            cornerRadius = CornerRadius(2.dp.toPx())
+                        )
+
+                        // 移动中的 3D 喷嘴头
+                        drawRoundRect(
+                            color = headColor,
+                            topLeft = Offset(nx - 22.dp.toPx(), nozzleTop),
+                            size = Size(44.dp.toPx(), 34.dp.toPx()),
+                            cornerRadius = CornerRadius(8.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = primary,
+                            topLeft = Offset(nx - 6.dp.toPx(), nozzleTop - 22.dp.toPx()),
+                            size = Size(12.dp.toPx(), 24.dp.toPx()),
+                            cornerRadius = CornerRadius(3.dp.toPx())
+                        )
+                        tipPath.rewind()
+                        tipPath.moveTo(nx - 16.dp.toPx(), nozzleTop + 34.dp.toPx())
+                        tipPath.lineTo(nx + 16.dp.toPx(), nozzleTop + 34.dp.toPx())
+                        tipPath.lineTo(nx + 4.dp.toPx(), bedY - 12.dp.toPx())
+                        tipPath.lineTo(nx - 4.dp.toPx(), bedY - 12.dp.toPx())
+                        tipPath.close()
+                        drawPath(path = tipPath, color = tertiary)
+
+                        // 双层柔光融点（替代逐帧 Brush.radialGradient）
+                        val glowCenter = Offset(nx, bedY - 8.dp.toPx())
+                        drawCircle(color = primary.copy(alpha = 0.20f), radius = 15.dp.toPx(), center = glowCenter)
+                        drawCircle(color = primary.copy(alpha = 0.45f), radius = 8.dp.toPx(), center = glowCenter)
+
+                        // 飘升粒子
+                        drawCircle(
+                            color = primary.copy(alpha = (1f - puffEased) * 0.72f),
+                            radius = 5.dp.toPx(),
+                            center = Offset(nx - 26.dp.toPx() - 18.dp.toPx() * puffEased, bedY - 22.dp.toPx() - 56.dp.toPx() * puffEased)
+                        )
+                        drawCircle(
+                            color = tertiary.copy(alpha = (1f - puffEased) * 0.68f),
+                            radius = 4.dp.toPx(),
+                            center = Offset(nx + 28.dp.toPx() + 18.dp.toPx() * puffEased, bedY - 18.dp.toPx() - 48.dp.toPx() * puffEased)
+                        )
+                        drawReusableSparkleStar(
+                            path = sparklePath,
+                            center = Offset(nx + 38.dp.toPx(), nozzleTop + 10.dp.toPx() - 22.dp.toPx() * puffEased),
+                            radius = 6.dp.toPx() * (1f - puffEased * 0.4f),
+                            color = primary.copy(alpha = (1f - puffEased) * 0.78f)
+                        )
+                    }
                 }
-            }
-            drawPath(
-                path = wavePath,
-                color = scheme.primary,
-                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            // 下层柔和已冷却层
-            drawRoundRect(
-                color = scheme.primaryContainer,
-                topLeft = Offset(size.width * 0.18f, bedY - 2.dp.toPx()),
-                size = Size((nx - size.width * 0.18f).coerceAtLeast(10f), 4.dp.toPx()),
-                cornerRadius = CornerRadius(2.dp.toPx())
-            )
-
-            // 移动中的 3D 喷嘴头
-            val nozzleTop = bedY - 82.dp.toPx()
-            drawRoundRect(
-                color = scheme.surfaceContainerHighest,
-                topLeft = Offset(nx - 22.dp.toPx(), nozzleTop),
-                size = Size(44.dp.toPx(), 34.dp.toPx()),
-                cornerRadius = CornerRadius(8.dp.toPx())
-            )
-            drawRoundRect(
-                color = scheme.primary,
-                topLeft = Offset(nx - 6.dp.toPx(), nozzleTop - 22.dp.toPx()),
-                size = Size(12.dp.toPx(), 24.dp.toPx()),
-                cornerRadius = CornerRadius(3.dp.toPx())
-            )
-            val tip = Path().apply {
-                moveTo(nx - 16.dp.toPx(), nozzleTop + 34.dp.toPx())
-                lineTo(nx + 16.dp.toPx(), nozzleTop + 34.dp.toPx())
-                lineTo(nx + 4.dp.toPx(), bedY - 12.dp.toPx())
-                lineTo(nx - 4.dp.toPx(), bedY - 12.dp.toPx())
-                close()
-            }
-            drawPath(path = tip, color = scheme.tertiary)
-
-            // 喷嘴下方发光融点
-            drawCircle(
-                brush = Brush.radialGradient(listOf(scheme.primary.copy(alpha = 0.8f), Color.Transparent), Offset(nx, bedY - 8.dp.toPx()), 18.dp.toPx()),
-                radius = 18.dp.toPx(),
-                center = Offset(nx, bedY - 8.dp.toPx())
-            )
-
-            // 飘升的克数微粒子（始终在喷嘴轮廓外侧上升，避免遮挡喷头）
-            drawCircle(
-                color = scheme.primary.copy(alpha = (1f - puff) * 0.75f),
-                radius = 5.dp.toPx(),
-                center = Offset(nx - 26.dp.toPx() - 18.dp.toPx() * puff, bedY - 22.dp.toPx() - 56.dp.toPx() * puff)
-            )
-            drawCircle(
-                color = scheme.tertiary.copy(alpha = (1f - puff) * 0.7f),
-                radius = 4.dp.toPx(),
-                center = Offset(nx + 28.dp.toPx() + 18.dp.toPx() * puff, bedY - 18.dp.toPx() - 48.dp.toPx() * puff)
-            )
-            drawSparkleStar(
-                center = Offset(nx + 38.dp.toPx(), nozzleTop + 10.dp.toPx() - 22.dp.toPx() * puff),
-                radius = 6.dp.toPx() * (1f - puff * 0.4f),
-                color = scheme.primary.copy(alpha = (1f - puff) * 0.8f)
-            )
-        }
+        )
 
         Spacer(Modifier.height(10.dp))
 
-        // 悬浮撤销条（带实时倒计时圆环！）
+        // 悬浮撤销条（GPU 轻浮 + 零分配倒计时圆环）
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = scheme.inverseSurface,
@@ -999,7 +1228,7 @@ private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp)
                 .graphicsLayer {
-                    translationY = if (active) sin(phase * 0.5f).toFloat() * 4f else 18f
+                    translationY = barEntrance.value + sin(clock.floatValue * (TWO_PI / 2.8f)) * 3.5f
                 }
         ) {
             Row(
@@ -1007,22 +1236,33 @@ private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawArc(
-                            color = scheme.inversePrimary.copy(alpha = 0.25f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = 2.5.dp.toPx())
-                        )
-                        drawArc(
-                            color = scheme.inversePrimary,
-                            startAngle = -90f,
-                            sweepAngle = 360f * countdown,
-                            useCenter = false,
-                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val trackStroke = Stroke(width = 2.5.dp.toPx())
+                                val arcStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                val bgColor = scheme.inversePrimary.copy(alpha = 0.25f)
+                                val fgColor = scheme.inversePrimary
+                                onDrawBehind {
+                                    val countdown = 1f - (clock.floatValue % 3.2f) / 3.2f
+                                    drawArc(
+                                        color = bgColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        style = trackStroke
+                                    )
+                                    drawArc(
+                                        color = fgColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * countdown,
+                                        useCenter = false,
+                                        style = arcStroke
+                                    )
+                                }
+                            }
+                    )
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Undo,
                         contentDescription = null,
@@ -1031,12 +1271,13 @@ private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
                     )
                 }
                 Spacer(Modifier.width(10.dp))
+                val s = appStrings
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("已消耗 150 g", style = MaterialTheme.typography.titleSmall.tnum(), fontWeight = FontWeight.Bold, color = scheme.inverseOnSurface)
-                    Text("拓竹 PLA-Basic · 余 850 g", style = MaterialTheme.typography.labelSmall.tnum(), color = scheme.inverseOnSurface.copy(alpha = 0.72f))
+                    Text(s.guideS4UndoTitle, style = MaterialTheme.typography.titleSmall.tnum(), fontWeight = FontWeight.Bold, color = scheme.inverseOnSurface)
+                    Text(s.guideS4UndoSub, style = MaterialTheme.typography.labelSmall.tnum(), color = scheme.inverseOnSurface.copy(alpha = 0.72f))
                 }
                 Text(
-                    text = "撤回",
+                    text = s.undo,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.inversePrimary
@@ -1049,39 +1290,52 @@ private fun ConsumeNozzleStage(active: Boolean, isDark: Boolean) {
 /* ────────────────────────── Stage 5：自绘折线 + 弹性柱群 + 加密盾 ────────────────────────── */
 
 @Composable
-private fun StatsVaultStage(active: Boolean, isDark: Boolean) {
+private fun StatsVaultStage(
+    active: Boolean,
+    running: Boolean,
+    isDark: Boolean
+) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val loop = rememberInfiniteTransition(label = "s5")
-    val progress by animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
-        animationSpec = tween(1200, easing = ExpressiveEase),
-        label = "chartReveal"
-    )
-    val ringSpin by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
-        label = "shieldRing"
-    )
-    val bob by loop.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "vaultBob"
-    )
+    val progress = remember { Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active) {
+        if (active) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 820, easing = MotionCurves.EmphasizedDecelerate)
+            )
+        } else {
+            progress.snapTo(0.25f)
+        }
+    }
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { nanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    clock.floatValue = (clock.floatValue + dt) % 140f
+                }
+                lastNanos = nanos
+            }
+        }
+    }
 
-    val bars = listOf(0.38f, 0.62f, 0.48f, 0.88f, 0.66f, 0.94f)
-    val barColors = listOf(
-        scheme.primaryContainer,
-        scheme.primary.copy(alpha = 0.5f),
-        scheme.primaryContainer,
-        scheme.primary,
-        scheme.primary.copy(alpha = 0.65f),
-        scheme.tertiary
-    )
+    val bars = remember { floatArrayOf(0.38f, 0.62f, 0.48f, 0.88f, 0.66f, 0.94f) }
+    val barColors = remember(scheme) {
+        listOf(
+            scheme.primaryContainer,
+            scheme.primary.copy(alpha = 0.5f),
+            scheme.primaryContainer,
+            scheme.primary,
+            scheme.primary.copy(alpha = 0.65f),
+            scheme.tertiary
+        )
+    }
 
     Box(modifier = Modifier.size(320.dp), contentAlignment = Alignment.Center) {
-        // 背景分析画板（略微上提并留出底部徽章安全空间）
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surface.copy(alpha = if (isDark) 0.90f else 0.95f),
@@ -1091,70 +1345,98 @@ private fun StatsVaultStage(active: Boolean, isDark: Boolean) {
                 .height(190.dp)
                 .graphicsLayer { translationY = -18.dp.toPx() }
         ) {
-            Box(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 30.dp)) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val slot = size.width / bars.size
-                    val bw = slot * 0.54f
-                    val points = mutableListOf<Offset>()
-                    bars.forEachIndexed { idx, value ->
-                        val h = size.height * 0.76f * value * progress
-                        val cx = slot * (idx + 0.5f)
-                        drawRoundRect(
-                            color = barColors[idx],
-                            topLeft = Offset(cx - bw / 2f, size.height - h),
-                            size = Size(bw, h),
-                            cornerRadius = CornerRadius(8.dp.toPx())
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 30.dp)
+                    .drawWithCache {
+                        val slot = size.width / bars.size
+                        val bw = slot * 0.54f
+                        val corner = CornerRadius(8.dp.toPx())
+                        val lineStroke = Stroke(
+                            width = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
                         )
-                        points += Offset(cx, size.height - h - 12.dp.toPx())
-                    }
-                    // 折线下方极光渐变填充
-                    if (points.size >= 2) {
-                        val area = Path().apply {
-                            moveTo(points.first().x, size.height)
-                            points.forEach { lineTo(it.x, it.y) }
-                            lineTo(points.last().x, size.height)
-                            close()
-                        }
-                        drawPath(
-                            path = area,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f), Color.Transparent)
+                        val areaBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                scheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                Color.Transparent
                             )
                         )
-                    }
-                    // 自绘折线
-                    val line = Path().apply {
-                        points.forEachIndexed { i, pt ->
-                            if (i == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+                        val areaPath = Path()
+                        val linePath = Path()
+                        val pxArr = FloatArray(bars.size) { idx -> slot * (idx + 0.5f) }
+                        val pyArr = FloatArray(bars.size)
+                        val gap = 12.dp.toPx()
+                        val outerDotR = 6.dp.toPx()
+                        val innerDotR = 3.5.dp.toPx()
+                        val primary = scheme.primary
+                        val surface = scheme.surface
+
+                        onDrawBehind {
+                            val p = progress.value
+                            val hMax = size.height * 0.76f * p
+                            for (i in bars.indices) {
+                                val h = hMax * bars[i]
+                                val cx = pxArr[i]
+                                drawRoundRect(
+                                    color = barColors[i],
+                                    topLeft = Offset(cx - bw / 2f, size.height - h),
+                                    size = Size(bw, h),
+                                    cornerRadius = corner
+                                )
+                                pyArr[i] = size.height - h - gap
+                            }
+
+                            areaPath.rewind()
+                            areaPath.moveTo(pxArr[0], size.height)
+                            for (i in bars.indices) areaPath.lineTo(pxArr[i], pyArr[i])
+                            areaPath.lineTo(pxArr.last(), size.height)
+                            areaPath.close()
+                            drawPath(path = areaPath, brush = areaBrush)
+
+                            linePath.rewind()
+                            linePath.moveTo(pxArr[0], pyArr[0])
+                            for (i in 1 until bars.size) linePath.lineTo(pxArr[i], pyArr[i])
+                            drawPath(path = linePath, color = primary, style = lineStroke)
+
+                            for (i in bars.indices) {
+                                val pt = Offset(pxArr[i], pyArr[i])
+                                drawCircle(color = surface, radius = outerDotR, center = pt)
+                                drawCircle(color = primary, radius = innerDotR, center = pt)
+                            }
                         }
                     }
-                    drawPath(
-                        path = line,
-                        color = scheme.primary,
-                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                    points.forEach { pt ->
-                        drawCircle(color = scheme.surface, radius = 6.dp.toPx(), center = pt)
-                        drawCircle(color = scheme.primary, radius = 3.5.dp.toPx(), center = pt)
-                    }
-                }
-            }
+            )
         }
 
-        // 前景悬浮加密护盾徽章（像印章一样贴在画板下缘，不再遮挡柱子主体）
+        // 前景悬浮加密护盾徽章（纯 GPU 旋转 + 轻浮）
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset { IntOffset(0, (-2 + bob).roundToInt()) }
-                .size(100.dp),
+                .padding(bottom = 2.dp)
+                .size(100.dp)
+                .graphicsLayer {
+                    translationY = sin(clock.floatValue * (TWO_PI / 4.0f)) * 5f
+                },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = ringSpin }) {
-                drawCircle(
-                    color = scheme.primary.copy(alpha = 0.55f),
-                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
-                )
-            }
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = (clock.floatValue * (360f / 14f)) % 360f }
+                    .drawWithCache {
+                        val ringStroke = Stroke(
+                            width = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                        )
+                        val ringColor = scheme.primary.copy(alpha = 0.55f)
+                        onDrawBehind {
+                            drawCircle(color = ringColor, style = ringStroke)
+                        }
+                    }
+            )
             Surface(
                 shape = CircleShape,
                 color = scheme.primary,
@@ -1171,9 +1453,19 @@ private fun StatsVaultStage(active: Boolean, isDark: Boolean) {
             }
         }
 
-        // 漂浮彩标（与卡片留出清爽间距）
-        FloatingChip(".mmbak 离线加密", scheme.primaryContainer, scheme.onPrimaryContainer, Modifier.align(Alignment.TopStart).offset { IntOffset(6, (4 + bob * 0.8f).roundToInt()) })
-        FloatingChip("色卡墙", scheme.tertiaryContainer, scheme.onTertiaryContainer, Modifier.align(Alignment.TopEnd).offset { IntOffset(-10, (12 - bob * 0.8f).roundToInt()) })
+        val s = appStrings
+        FloatingChip(
+            s.guideS5ChipBackup, scheme.primaryContainer, scheme.onPrimaryContainer,
+            Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 4.dp).graphicsLayer {
+                translationY = sin(clock.floatValue * (TWO_PI / 4.0f)) * 4f
+            }
+        )
+        FloatingChip(
+            s.guideS5ChipWall, scheme.tertiaryContainer, scheme.onTertiaryContainer,
+            Modifier.align(Alignment.TopEnd).padding(end = 10.dp, top = 12.dp).graphicsLayer {
+                translationY = -sin(clock.floatValue * (TWO_PI / 4.0f)) * 4f
+            }
+        )
     }
 }
 
@@ -1181,6 +1473,7 @@ private fun StatsVaultStage(active: Boolean, isDark: Boolean) {
 
 @Composable
 private fun StageCopy(eyebrow: String, title: String, body: String) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1243,17 +1536,18 @@ private fun StateOrb(
     highlighted: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (highlighted) 1.12f else 0.94f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 340f),
+    val scale = animateFloatAsState(
+        targetValue = if (highlighted) 1.10f else 0.95f,
+        animationSpec = MotionSprings.GentlePop,
         label = "orbScale"
     )
     Surface(
         modifier = modifier
             .size(86.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scale.value
+                scaleX = s
+                scaleY = s
             },
         shape = CircleShape,
         color = bg,
@@ -1270,18 +1564,32 @@ private fun StateOrb(
     }
 }
 
-private fun DrawScope.drawSparkleStar(center: Offset, radius: Float, color: Color) {
+private class SpoolTrackGeometry(
+    val track: Path,
+    val f1: Float,
+    val f2: Float,
+    val sampleX: FloatArray,
+    val sampleY: FloatArray,
+    val centers: Array<Offset>,
+    val orbRadiusPx: Float
+)
+
+private fun DrawScope.drawReusableSparkleStar(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
     val inner = radius * 0.28f
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        lineTo(center.x + inner, center.y - inner)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x + inner, center.y + inner)
-        lineTo(center.x, center.y + radius)
-        lineTo(center.x - inner, center.y + inner)
-        lineTo(center.x - radius, center.y)
-        lineTo(center.x - inner, center.y - inner)
-        close()
-    }
+    path.rewind()
+    path.moveTo(center.x, center.y - radius)
+    path.lineTo(center.x + inner, center.y - inner)
+    path.lineTo(center.x + radius, center.y)
+    path.lineTo(center.x + inner, center.y + inner)
+    path.lineTo(center.x, center.y + radius)
+    path.lineTo(center.x - inner, center.y + inner)
+    path.lineTo(center.x - radius, center.y)
+    path.lineTo(center.x - inner, center.y - inner)
+    path.close()
     drawPath(path = path, color = color)
 }

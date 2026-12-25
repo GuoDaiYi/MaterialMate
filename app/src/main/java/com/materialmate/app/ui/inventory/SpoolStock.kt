@@ -92,7 +92,11 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.RequiredReasonField
 import com.materialmate.app.ui.components.SpoolTypeFields
 import com.materialmate.app.ui.components.detachabilityLabel
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
 import com.materialmate.app.ui.theme.WorkshopSearchField
+import com.materialmate.app.ui.theme.appStrings
+import com.materialmate.app.ui.theme.quickCrossfadeTransition
 import com.materialmate.app.ui.theme.tnum
 
 /**
@@ -103,6 +107,7 @@ import com.materialmate.app.ui.theme.tnum
  */
 @Composable
 fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
+    val s = appStrings
     var adding by remember { mutableStateOf(false) }
     val tab = state.spoolTab
     LaunchedEffect(Unit) { viewModel.ensureSpoolTabLoaded() }
@@ -126,7 +131,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SpoolQuickStatTile(
-                        label = "空闲",
+                        label = s.spoolIdle,
                         count = available,
                         selected = tab.statusFilter == SpoolStatusFilter.AVAILABLE,
                         activeBg = MaterialTheme.colorScheme.primaryContainer,
@@ -140,7 +145,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     SpoolQuickStatTile(
-                        label = "已绑",
+                        label = s.spoolBoundShort,
                         count = bound,
                         selected = tab.statusFilter == SpoolStatusFilter.BOUND,
                         activeBg = MaterialTheme.colorScheme.tertiaryContainer,
@@ -154,7 +159,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     SpoolQuickStatTile(
-                        label = "用尽",
+                        label = s.spoolUsedUp,
                         count = exhausted,
                         selected = tab.statusFilter == SpoolStatusFilter.EXHAUSTED,
                         activeBg = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -187,10 +192,11 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "新增",
+                                text = s.newSpoolBtn,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1
                             )
                         }
                     }
@@ -198,7 +204,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                 WorkshopSearchField(
                     value = tab.query,
                     onValueChange = viewModel::onSpoolQueryChange,
-                    placeholder = "搜索盘号 / 种类 / 绑定耗材品牌或颜色"
+                    placeholder = s.searchSpoolInvPlaceholder
                 )
             }
         }
@@ -211,14 +217,14 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterMenuChip(
-                    title = "种类",
+                    title = s.type,
                     selected = tab.typeFilter,
                     options = tab.typeOptions,
                     optionLabel = { it },
                     onSelect = viewModel::onSpoolTypeFilterChange
                 )
                 if (tab.statusFilter != null || tab.typeFilter != null) {
-                    TextButton(onClick = viewModel::clearSpoolFilters) { Text("清除筛选") }
+                    TextButton(onClick = viewModel::clearSpoolFilters) { Text(s.clearFilters) }
                 }
             }
         }
@@ -257,12 +263,12 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
                         )
                     }
                     Text(
-                        text = if (available + bound + exhausted == 0) "暂无料盘" else "没有匹配的料盘",
+                        text = if (available + bound + exhausted == 0) s.noSpoolsTitle else s.noMatchSpoolsTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = if (available + bound + exhausted == 0) "点击右上角「新增」可一次批量登记空盘" else "点按上方状态卡或清除筛选查看全部",
+                        text = if (available + bound + exhausted == 0) s.noSpoolsDesc else s.noMatchSpoolsDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -305,7 +311,7 @@ fun SpoolStock(state: InventoryUiState, viewModel: InventoryViewModel) {
         if (tab.loaded && tab.totalMatching > 0) {
             item(key = "spool-match-summary") {
                 Text(
-                    text = "匹配 ${tab.totalMatching} 个 · 已加载 ${tab.spools.size} 个 · 点按盘卡快速管理",
+                    text = appStrings.spoolMatchSummary(tab.totalMatching, tab.spools.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
@@ -425,7 +431,7 @@ private fun SpoolListCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "${record.typeName} · ${detachabilityLabel(record.spool.detachable)}",
+                            text = "${record.typeName} · ${appStrings.detachability(record.spool.detachable)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -448,7 +454,7 @@ private fun SpoolListCard(
                                     append(" ")
                                 }
                                 append(shortRollNumber(record.materialTicketNo))
-                                record.materialRemainingGrams?.let { append(" · 余 $it g") }
+                                record.materialRemainingGrams?.let { append(" · ${appStrings.remainingShort(it)}") }
                             }
                             Text(
                                 text = summary,
@@ -460,14 +466,14 @@ private fun SpoolListCard(
                         }
                     } else if (record.isAvailable) {
                         Text(
-                            text = "可立即绑定耗材",
+                            text = appStrings.readyToBind,
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.primary,
                             maxLines = 1
                         )
                     } else {
                         Text(
-                            text = "不可拆盘已用尽 · 点按可手动启用",
+                            text = appStrings.nonDetachableUsedUpHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1
@@ -499,7 +505,11 @@ private fun SpoolStatusPill(record: SpoolRecord) {
         contentColor = content
     ) {
         Text(
-            text = record.statusLabel,
+            text = when {
+                record.isAvailable -> appStrings.spoolAvailable
+                record.spool.exhausted -> appStrings.spoolExhausted
+                else -> appStrings.spoolBound
+            },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -537,7 +547,7 @@ private fun AddSpoolSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "新增料盘",
+                text = appStrings.addSpoolTitle,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -555,7 +565,7 @@ private fun AddSpoolSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "登记数量",
+                        text = appStrings.registerCount,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -603,7 +613,7 @@ private fun AddSpoolSheet(
                     .height(50.dp)
             ) {
                 Text(
-                    text = if (count == 1) "登记 1 个料盘" else "批量登记 $count 个料盘",
+                    text = appStrings.registerSpoolBtn(count),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -856,9 +866,7 @@ fun RequiredSpoolDialog(
                 }
                 AnimatedContent(
                     targetState = createNew,
-                    transitionSpec = {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                    },
+                    transitionSpec = { quickCrossfadeTransition() },
                     modifier = Modifier.fillMaxWidth(),
                     label = "spoolSourceChoice"
                 ) { usingNew ->
@@ -881,8 +889,8 @@ fun RequiredSpoolDialog(
                 }
                 AnimatedVisibility(
                     visible = prompt.error != null,
-                    enter = fadeIn(tween(160)),
-                    exit = fadeOut(tween(100))
+                    enter = fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)),
+                    exit = fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
                 ) {
                     Text(
                         text = prompt.error.orEmpty(),
@@ -1082,7 +1090,7 @@ fun SpoolDetails(record: SpoolRecord, viewModel: InventoryViewModel, onDismiss: 
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "详情",
+                            text = appStrings.boundDetails,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = scheme.primary
@@ -1136,7 +1144,7 @@ fun SpoolDetails(record: SpoolRecord, viewModel: InventoryViewModel, onDismiss: 
                     ) {
                         Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("绑定耗材", fontWeight = FontWeight.Bold)
+                        Text(appStrings.bindMaterial, fontWeight = FontWeight.Bold)
                     }
                 }
                 canRelease && record.spool.itemId != null -> {
@@ -1147,7 +1155,7 @@ fun SpoolDetails(record: SpoolRecord, viewModel: InventoryViewModel, onDismiss: 
                     ) {
                         Icon(Icons.Outlined.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("退绑料盘", fontWeight = FontWeight.Bold)
+                        Text(appStrings.releaseSpool, fontWeight = FontWeight.Bold)
                     }
                 }
                 record.spool.exhausted -> {
@@ -1158,7 +1166,7 @@ fun SpoolDetails(record: SpoolRecord, viewModel: InventoryViewModel, onDismiss: 
                     ) {
                         Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("手动启用", fontWeight = FontWeight.Bold)
+                        Text(appStrings.reactivateSpool, fontWeight = FontWeight.Bold)
                     }
                 }
             }

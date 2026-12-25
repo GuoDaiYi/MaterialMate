@@ -1,5 +1,8 @@
 package com.materialmate.app.ui.inventory
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreVert
@@ -64,8 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,10 +105,14 @@ import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
 import com.materialmate.app.ui.components.filamentDisplayColor
 import com.materialmate.app.ui.theme.EditorialUnderlineTabs
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.WorkshopInsetBlock
 import com.materialmate.app.ui.theme.WorkshopSearchField
 import com.materialmate.app.ui.theme.WorkshopSegmentedControl
+import com.materialmate.app.ui.theme.appStrings
+import com.materialmate.app.ui.theme.subTabSlideTransition
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
@@ -134,17 +140,25 @@ fun InventoryScreen(
             }
     }
 
+    val s = appStrings
     Column(Modifier.fillMaxSize()) {
         EditorialUnderlineTabs(
             options = listOf(false, true),
             selected = showSpools,
-            label = { if (it) "料盘" else "耗材" },
+            label = { if (it) s.subTabSpools else s.subTabMaterials },
             onSelect = { showSpools = it },
             modifier = Modifier.padding(horizontal = 20.dp)
         )
-        tabs.SaveableStateProvider(showSpools) {
-            if (showSpools) SpoolStock(state, viewModel)
-            else MaterialStock(state, viewModel)
+        AnimatedContent(
+            targetState = showSpools,
+            transitionSpec = { subTabSlideTransition(forward = targetState && !initialState) },
+            contentKey = { it },
+            label = "inventorySubTab"
+        ) { spoolsSelected ->
+            tabs.SaveableStateProvider(spoolsSelected) {
+                if (spoolsSelected) SpoolStock(state, viewModel)
+                else MaterialStock(state, viewModel)
+            }
         }
     }
 
@@ -270,6 +284,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
         return
     }
 
+    val s = appStrings
     val searching = state.query.isNotBlank()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -291,7 +306,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                         searchInput = it.take(50)
                         viewModel.onQueryChange(searchInput)
                     },
-                    placeholder = "搜索品牌 / 颜色 / 单号 / 料盘",
+                    placeholder = s.searchInventoryPlaceholder,
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
@@ -304,21 +319,21 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${state.totalGroups} 组 · ${state.totalRolls} 卷" +
-                            if (state.groups.size < state.totalGroups) " · 已显示 ${state.groups.size} 组" else "",
+                        text = s.groupsAndRolls(state.totalGroups, state.totalRolls) +
+                            if (state.groups.size < state.totalGroups) s.shownGroups(state.groups.size) else "",
                         style = MaterialTheme.typography.labelMedium.tnum(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
                     FilterMenuChip(
-                        title = "状态",
+                        title = s.statusFilter,
                         selected = state.filters.status,
                         options = MaterialStatus.entries.toList(),
-                        optionLabel = { it.label },
+                        optionLabel = { s.materialStatusLabel(it) },
                         onSelect = viewModel::onStatusFilterChange
                     )
                     if (state.filters.isActive) {
-                        TextButton(onClick = viewModel::clearFilters) { Text("清除") }
+                        TextButton(onClick = viewModel::clearFilters) { Text(s.clear) }
                     }
                 }
             }
@@ -633,7 +648,7 @@ private fun InventoryStatsBar(stats: InventoryStats) {
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "剩余总量",
+                    text = appStrings.remainingTotal,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = scheme.primary
@@ -648,7 +663,7 @@ private fun InventoryStatsBar(stats: InventoryStats) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "${stats.rollCount} 卷 · ${stats.typeCount} 种",
+                    text = appStrings.rollsAndTypes(stats.rollCount, stats.typeCount),
                     style = MaterialTheme.typography.labelSmall.tnum(),
                     color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
                     maxLines = 1
@@ -671,7 +686,7 @@ private fun InventoryStatsBar(stats: InventoryStats) {
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "库存估值",
+                    text = appStrings.estValue,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurfaceVariant
@@ -803,12 +818,13 @@ private fun InventoryGroupHeader(
                         )
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = listOfNotNull(
-                            group.colorName,
-                            group.subtypeName.ifBlank { null },
-                            "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
-                        ).joinToString(" · "),
+                        Text(
+                            text = listOfNotNull(
+                                group.colorName,
+                                group.subtypeName.ifBlank { null },
+                                if (appStrings.isEnglish) "${Formatters.gramsToKg(group.unitWeightGrams)} kg/roll"
+                                else "单卷 ${Formatters.gramsToKg(group.unitWeightGrams)} kg"
+                            ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
@@ -825,7 +841,9 @@ private fun InventoryGroupHeader(
                         maxLines = 1
                     )
                     Text(
-                        text = "${group.rollCount} 卷 · $percent%",
+                        text = if (appStrings.isEnglish) {
+                            "${group.rollCount} roll${if (group.rollCount == 1) "" else "s"} · $percent%"
+                        } else "${group.rollCount} 卷 · $percent%",
                         style = MaterialTheme.typography.labelSmall.tnum(),
                         color = scheme.onSurfaceVariant,
                         maxLines = 1
@@ -833,10 +851,17 @@ private fun InventoryGroupHeader(
                 }
                 if (handleToggle != null) {
                     Spacer(Modifier.width(4.dp))
+                    val chevronRotation = animateFloatAsState(
+                        targetValue = if (expanded) 180f else 0f,
+                        animationSpec = tween(MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate),
+                        label = "groupChevronRotation"
+                    )
                     Icon(
-                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        imageVector = Icons.Outlined.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation.value },
                         tint = scheme.onSurfaceVariant
                     )
                 }
@@ -858,7 +883,7 @@ private fun InventoryGroupHeader(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("删除整组", color = scheme.error) },
+                            text = { Text(appStrings.deleteGroup, color = scheme.error) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
@@ -1015,7 +1040,7 @@ internal fun StatusChip(
         contentColor = contentColor
     ) {
         Text(
-            text = status.label,
+            text = appStrings.materialStatusLabel(status),
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
@@ -1047,16 +1072,16 @@ private fun EmptyState(isEmptyInventory: Boolean, hasFilter: Boolean) {
             )
         }
         Text(
-            text = if (isEmptyInventory) "暂无库存" else "没有找到匹配的库存",
+            text = if (isEmptyInventory) appStrings.emptyInventoryTitle else appStrings.noMatchInventoryTitle,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = scheme.onSurface
         )
         Text(
             text = when {
-                isEmptyInventory -> "去「入库」登记第一份耗材吧"
-                hasFilter -> "清除筛选或换个关键词"
-                else -> "换个关键词试试"
+                isEmptyInventory -> appStrings.emptyInventoryDesc
+                hasFilter -> appStrings.noMatchInventoryDesc
+                else -> appStrings.noMatchInventoryDesc
             },
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant

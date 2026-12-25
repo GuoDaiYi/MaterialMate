@@ -24,7 +24,8 @@
 - **🎨 清植手账（Leaf & Paper）× Material 3 视觉体系**：清新叶绿主色（浅色 `#287D4C` / 深色 `#7CD69E`）配合零阴影纸感层次、Editorial 顶栏、`FloatingLeafDock` 悬浮胶囊底栏与开放式账本排版，全面启用 `tnum` 等宽数字对齐；完整支持**浅色 / 深色 / 跟随系统**、Android 12+ 可选 **Material You 动态配色**、边到边系统栏、大屏自适应与预测性返回手势预览。
 - **✨ Google One 风格 5 页动态新手引导**：纯 Compose `Canvas` + `graphicsLayer` 打造（零 Lottie/视频依赖）：流动极光背景、双轨星环与旋转完整 App 图标、扇形入库卡与扫光单号、精确同心水波的料盘三态轨道、实时挤出波浪丝的 3D 喷嘴及极光面积折线与加密盾；首次启动自动展示，也可在设置页随时重新打开。
 - **🧵 写实六窗计量料盘 & 多色丝绸支持**：手绘 Canvas 六窗同心筋条料盘，实时按角度渲染剩余比例；支持双色 / 三色 Silk 丝绸耗材与自定义 HEX 取色。
-- **📊 丝滑原生数据动效**：消耗总览支持 7 天 / 30 天 / 3 个月 / 6 个月 / 1 年与用量 / 金额切换：**时间窗口切换时仅下方图表区以 300ms 常规横向滑动进出，上方总用量、折合金额、日均与较前变化徽标保留 300ms 纵向滚轮原动画；同一窗口内切换用量 / 金额时柱形图原地直接变化高度、不横向滑动**；点击柱条、颜色或价格卡片可下钻至全屏二级详情。
+- **📊 丝滑原生数据与全应用统一动效**：基于 `Motion.kt`（M3 Expressive 曲线 + GPU 合成优先）重做全应用动效体系。消耗总览支持 7 天 / 30 天 / 3 个月 / 6 个月 / 1 年与用量 / 金额切换：**时间窗口切换时下方图表区短程视差切换，上方总用量、折合金额、日均与较前变化徽标纵向滚轮过渡；同一窗口内切换用量 / 金额时柱形图原地平滑 morph 高度与平均线、不横向滑动**；主标签采用 Material 3 Fade-Through 无叠影切换，支持「重置引导」错峰进出场动画。
+- **🌐 中英双语即时切换**：支持**跟随系统 / 中文 / English** 三档语言切换（DataStore 持久化，无需重启 Activity），针对英文界面长度完成宽度、换行与单复数适配。
 - **🛡️ 严谨的数据完整性**：Room Schema v16 完整无损迁移链（`v1 → v16`）、SQLite 触发器自动维护日汇总与修订号、不可篡改的追加式 `stock_event` 库存事件账本、SQL 下推检索与有界 Keyset 分页。
 
 ---
@@ -47,7 +48,7 @@
 |---|---|
 | **语言与界面** | Kotlin 2.0 · Jetpack Compose (BOM 2024.12) · Material 3 · 自绘 Canvas 图表与料盘 |
 | **架构模式** | MVVM + 单向数据流 (`StateFlow`) + 手动依赖注入 (`AppContainer`) |
-| **持久化与存储** | Room (Schema v16, KSP, 导出 Schema JSON) · Jetpack DataStore Preferences（`theme_mode` / `dynamic_color_enabled` / `auto_update_enabled` / `auto_update_wifi_only` / `onboarding_completed`） |
+| **持久化与存储** | Room (Schema v16, KSP, 导出 Schema JSON) · Jetpack DataStore Preferences（`theme_mode` / `app_language` / `dynamic_color_enabled` / `auto_update_enabled` / `auto_update_wifi_only` / `onboarding_completed`） |
 | **应用更新** | 公开 GitHub Releases API（匿名、无自建服务器）· `HttpURLConnection` HTTPS 流式下载与进度回报 · GitHub SHA-256 + APK 包名 / 版本 / 签名证书 / versionCode 校验 · FileProvider + 系统 Package Installer（用户确认，不静默安装） |
 | **性能与一致性** | SQLite 触发器维护 `usage_daily` / `data_revision` · Keyset 有界分页 · 乐观锁 `version` · 追加式 `stock_event` 账本 |
 | **本地加密备份** | PBKDF2-HMAC-SHA256 (120,000 轮) + AES-256-GCM (Header AAD) + SAF 文档选择器 |
@@ -68,7 +69,7 @@ app/src/main/java/com/materialmate/app/
 ├── domain/                         # 领域模型、单号/价格/重量规则、统计引擎与格式化
 └── ui/
     ├── MaterialMateApp.kt          # 顶层五标签壳层与全屏二级页导航控制
-    ├── theme/                      # Tactile Workshop 色板、等宽数字排版与通用工坊组件
+    ├── theme/                      # 清植手账色板、统一动效令牌 Motion、双语 AppStrings 与通用组件
     ├── components/                 # 写实六窗料盘、手绘图表、多色选择器、弹窗
     ├── inbound/                    # 登记入库
     ├── consume/                    # 消耗登记与调整/删除

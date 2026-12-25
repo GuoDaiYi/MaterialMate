@@ -1,8 +1,7 @@
 package com.materialmate.app.ui.theme
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,10 +43,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,9 +61,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.mutableStateMapOf
 
 /**
  * 杂志式页面大标题（无传统 TopAppBar 框体）：
@@ -120,55 +121,80 @@ fun <T> EditorialUnderlineTabs(
     if (options.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val indicatorWidthPx = with(density) { 28.dp.toPx() }
+    val tabCenters = remember(options.size) { mutableStateMapOf<Int, Float>() }
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    val targetCenter = tabCenters[selectedIndex] ?: 0f
+    val animatedCenter = animateFloatAsState(
+        targetValue = targetCenter,
+        animationSpec = MotionSprings.SlidingPill,
+        label = "underlineTabCenter"
+    )
+    val hasMeasured = targetCenter > 0f
+
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) scheme.onBackground else scheme.onSurfaceVariant,
-                    animationSpec = tween(150),
-                    label = "underlineTabText"
-                )
-                Column(
-                    modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                if (!isSelected) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                onSelect(option)
-                            }
-                        )
-                        .semantics {
-                            this.selected = isSelected
-                            role = Role.Tab
-                        },
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = label(option),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = textColor,
-                        maxLines = 1
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                options.forEachIndexed { index, option ->
+                    val isSelected = option == selected
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.onBackground else scheme.onSurfaceVariant,
+                        animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
+                        label = "underlineTabText"
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(28.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (isSelected) scheme.primary else Color.Transparent)
-                    )
+                            .heightIn(min = 44.dp)
+                            .onGloballyPositioned { coords ->
+                                tabCenters[index] = coords.positionInParent().x + coords.size.width / 2f
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    if (!isSelected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    onSelect(option)
+                                }
+                            )
+                            .semantics {
+                                this.selected = isSelected
+                                role = Role.Tab
+                            },
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = label(option),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(11.dp))
+                    }
                 }
+            }
+
+            // 共享 GPU 滑动叶绿指示线（零 relayout）
+            if (hasMeasured) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .graphicsLayer {
+                            translationX = animatedCenter.value - indicatorWidthPx / 2f
+                        }
+                        .width(28.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.primary)
+                )
             }
         }
         Box(
@@ -277,14 +303,16 @@ fun <T> WorkshopSegmentedControl(
         ) {
             val count = options.size
             val segmentWidth = maxWidth / count
-            val thumbOffset by animateDpAsState(
-                targetValue = segmentWidth * selectedIndex,
-                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                label = "segmentThumbOffset"
+            val thumbIndex = animateFloatAsState(
+                targetValue = selectedIndex.toFloat(),
+                animationSpec = MotionSprings.SlidingPill,
+                label = "segmentThumbIndex"
             )
             Surface(
                 modifier = Modifier
-                    .offset { IntOffset(thumbOffset.roundToPx(), 0) }
+                    .graphicsLayer {
+                        translationX = size.width * thumbIndex.value
+                    }
                     .width(segmentWidth)
                     .fillMaxHeight(),
                 shape = thumbShape,
@@ -295,7 +323,7 @@ fun <T> WorkshopSegmentedControl(
                     val isSelected = option == selected
                     val textColor by animateColorAsState(
                         targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 150),
+                        animationSpec = tween(durationMillis = MotionDurations.Micro, easing = MotionCurves.Standard),
                         label = "segmentTextColor"
                     )
                     Row(

@@ -50,6 +50,7 @@ import com.materialmate.app.data.update.UpdateManager
 import com.materialmate.app.data.update.UpdatePhase
 import com.materialmate.app.data.update.UpdateUiState
 import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.appStrings
 import com.materialmate.app.ui.theme.tnum
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -89,6 +90,7 @@ internal fun UpdateSection(
     onInstall: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     WorkshopCard(cornerRadius = 22.dp) {
         Column(
@@ -118,14 +120,14 @@ internal fun UpdateSection(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "自动更新",
+                        text = s.autoUpdate,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                         modifier = Modifier.semantics { heading() }
                     )
                     Text(
-                        text = "当前版本 v$currentVersionName",
+                        text = s.currentVersion(currentVersionName),
                         style = MaterialTheme.typography.bodySmall.tnum(),
                         color = scheme.onSurfaceVariant
                     )
@@ -165,13 +167,13 @@ internal fun UpdateSection(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "仅 Wi-Fi 自动下载",
+                            text = s.wifiOnlyAuto,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface
                         )
                         Text(
-                            text = if (state.wifiOnlyAutoDownload) "移动网络下仅提醒，手动确认后下载" else "任何网络下均自动下载安装包",
+                            text = if (state.wifiOnlyAutoDownload) s.wifiOnlyOn else s.wifiOnlyOff,
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant
                         )
@@ -203,7 +205,7 @@ internal fun UpdateSection(
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("检查更新", fontWeight = FontWeight.SemiBold)
+                        Text(s.checkUpdates, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 UpdatePhase.Checking -> {
@@ -213,7 +215,7 @@ internal fun UpdateSection(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("正在检查更新…")
+                        Text(s.checkingUpdates)
                     }
                 }
                 is UpdatePhase.Available -> {
@@ -230,7 +232,7 @@ internal fun UpdateSection(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (phase.awaitingCellularConfirmation) "使用流量下载" else "下载新版本",
+                            text = if (phase.awaitingCellularConfirmation) s.downloadCellular else s.downloadNew,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -241,7 +243,7 @@ internal fun UpdateSection(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("取消下载")
+                        Text(s.cancelDownload)
                     }
                 }
                 is UpdatePhase.Ready -> {
@@ -257,7 +259,7 @@ internal fun UpdateSection(
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("立即安装")
+                        Text(s.installNow)
                     }
                 }
                 is UpdatePhase.Failed -> {
@@ -267,7 +269,7 @@ internal fun UpdateSection(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Text(if (phase.release != null) "重试下载" else "重试检查")
+                        Text(if (phase.release != null) s.retryDownload else s.retryCheck)
                     }
                 }
             }
@@ -281,6 +283,7 @@ private fun UpdateStatusBody(
     state: UpdateUiState,
     currentVersionName: String
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     when (val phase = state.phase) {
         UpdatePhase.Idle -> Unit

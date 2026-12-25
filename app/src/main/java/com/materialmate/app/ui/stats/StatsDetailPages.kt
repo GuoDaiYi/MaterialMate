@@ -233,7 +233,7 @@ internal fun PriceDetailPage(
             .navigationBarsPadding()
     ) {
         DetailTopBar(
-            title = "采购记录",
+            title = com.materialmate.app.ui.theme.appStrings.priceDetailTitle,
             subtitle = route.spec?.displayName ?: route.specKey.displayName,
             scrollBehavior = scrollBehavior,
             onBack = onBack
@@ -498,7 +498,7 @@ internal fun ColorDetailPage(
             .navigationBarsPadding()
     ) {
         DetailTopBar(
-            title = "颜色库存详情",
+            title = com.materialmate.app.ui.theme.appStrings.colorDetailTitle,
             subtitle = route.name,
             scrollBehavior = scrollBehavior,
             onBack = onBack
@@ -782,7 +782,7 @@ internal fun BucketUsageSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "消耗明细",
+                        text = com.materialmate.app.ui.theme.appStrings.bucketDetailTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )

@@ -182,6 +182,28 @@ fun SpoolGauge(
     size: Dp = 48.dp,
     paintSeed: Int = 0
 ) {
+    val currentPercent by rememberUpdatedState(percent)
+    SpoolGauge(
+        hexes = hexes,
+        percentProvider = { currentPercent },
+        modifier = modifier,
+        size = size,
+        paintSeed = paintSeed
+    )
+}
+
+/**
+ * 零分配动画版 [SpoolGauge]：传入 [percentProvider] 在绘制阶段延迟读取百分比，
+ * 动画期间不触发重组、不重建 `drawWithCache`，复用单个 `Path` 对象完成扇区裁剪。
+ */
+@Composable
+fun SpoolGauge(
+    hexes: List<String>,
+    percentProvider: () -> Int,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    paintSeed: Int = 0
+) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val contrastColor = scheme.onSurfaceVariant
@@ -202,7 +224,6 @@ fun SpoolGauge(
     val bandOfRib = remember(safeHexes.size, paintSeed) {
         ribbonBands(safeHexes.size, paintSeed)
     }
-    val safePercent = percent.coerceIn(0, 100)
     // 盘面与窗底改为半透明：几何不变，只让盘面更通透，内部筋条的真实色更容易透出来
     val faceColor = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.35f else 0.25f)
         .copy(alpha = 0.55f)
@@ -225,8 +246,8 @@ fun SpoolGauge(
     Spacer(
         modifier = modifier
             .size(size)
-            // 料盘几何（六个观察窗路径、筋条路径与半径）只与尺寸、剩余量有关，
-            // 用 drawWithCache 缓存，滚动时不重复构建 Path。
+            // 料盘几何（六个观察窗路径、筋条路径与半径）与百分比完全解耦，
+            // 仅在尺寸/配色/种子变化时构建一次；剩余量扇区复用同一个 Path。
             .drawWithCache {
                 val dimension = this.size.minDimension
                 val center = Offset(dimension / 2f, dimension / 2f)
@@ -262,27 +283,15 @@ fun SpoolGauge(
                     }
                 }
 
-                // 剩余量扇区：从正上方顺时针增长，用于把「未剩余」的筋条裁回中性灰
-                val fillSlice = if (safePercent in 1..99) {
-                    val sliceRadius = radius(41f)
-                    Path().apply {
-                        moveTo(center.x, center.y)
-                        arcTo(
-                            Rect(
-                                center.x - sliceRadius,
-                                center.y - sliceRadius,
-                                center.x + sliceRadius,
-                                center.y + sliceRadius
-                            ),
-                            -90f,
-                            360f * safePercent / 100f,
-                            false
-                        )
-                        close()
-                    }
-                } else {
-                    null
-                }
+                // 复用扇区 Path 与 Rect，动画期间零分配
+                val sliceRadius = radius(41f)
+                val sliceRect = Rect(
+                    center.x - sliceRadius,
+                    center.y - sliceRadius,
+                    center.x + sliceRadius,
+                    center.y + sliceRadius
+                )
+                val fillSlice = Path()
 
                 // 笔刷 / 颜色在缓存阶段算好，onDrawBehind 每帧只提交绘制，不再分配对象。
                 val neutralRibStroke = Stroke(
@@ -311,6 +320,8 @@ fun SpoolGauge(
                 }
 
                 onDrawBehind {
+                    val safePercent = percentProvider().coerceIn(0, 100)
+
                     // 盘面
                     drawCircle(
                         color = faceColor,
@@ -327,16 +338,33 @@ fun SpoolGauge(
                     }
 
                     // 剩余部分的筋条按圈染色；未剩余部分保持中性灰
-                    fun drawColoredRibs() {
-                        ribPaths.forEachIndexed { index, path ->
-                            val color = filamentColors[ribColors[index]]
-                            drawPath(path = path, color = color, style = filledRibStroke)
-                        }
-                    }
                     if (safePercent >= 100) {
-                        drawColoredRibs()
-                    } else if (fillSlice != null) {
-                        clipPath(fillSlice) { drawColoredRibs() }
+                        ribPaths.forEachIndexed { index, path ->
+                            drawPath(
+                                path = path,
+                                color = filamentColors[ribColors[index]],
+                                style = filledRibStroke
+                            )
+                        }
+                    } else if (safePercent > 0) {
+                        fillSlice.rewind()
+                        fillSlice.moveTo(center.x, center.y)
+                        fillSlice.arcTo(
+                            sliceRect,
+                            -90f,
+                            360f * safePercent / 100f,
+                            false
+                        )
+                        fillSlice.close()
+                        clipPath(fillSlice) {
+                            ribPaths.forEachIndexed { index, path ->
+                                drawPath(
+                                    path = path,
+                                    color = filamentColors[ribColors[index]],
+                                    style = filledRibStroke
+                                )
+                            }
+                        }
                     }
 
                     // 窗框

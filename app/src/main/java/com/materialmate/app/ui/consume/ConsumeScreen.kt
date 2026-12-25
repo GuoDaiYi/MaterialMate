@@ -8,9 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -116,7 +114,10 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.TodayConsumptionCard
 import com.materialmate.app.ui.inventory.typeLabel
+import com.materialmate.app.ui.theme.MotionCurves
+import com.materialmate.app.ui.theme.MotionDurations
 import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.appStrings
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -200,6 +201,7 @@ fun ConsumeScreen(
     container: AppContainer,
     snackbarHostState: SnackbarHostState
 ) {
+    val s = appStrings
     val viewModel: ConsumeViewModel = viewModel(factory = ConsumeViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
@@ -296,7 +298,7 @@ fun ConsumeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "全部记录",
+                        text = s.allRecords,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -306,7 +308,7 @@ fun ConsumeScreen(
                     )
                     if (state.dataLoaded) {
                         Text(
-                            text = "共 ${state.totalConsumeCount} 条",
+                            text = s.totalRecordsCount(state.totalConsumeCount),
                             style = MaterialTheme.typography.labelMedium.tnum(),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -317,13 +319,13 @@ fun ConsumeScreen(
 
             if (!state.dataLoaded) {
                 item(key = "loading-records") {
-                    LoadingConsumeState(text = "正在读取消耗记录…")
+                    LoadingConsumeState(text = s.loadingRecords)
                 }
             } else if (state.consumptions.isEmpty()) {
                 item(key = "empty-records") {
                     EmptyConsumeState(
-                        title = "暂无消耗记录",
-                        description = "点击上方「添加消耗」，按颜色、品牌或种类快速选择耗材"
+                        title = s.emptyConsumeTitle,
+                        description = s.emptyConsumeDesc
                     )
                 }
             } else {
@@ -336,7 +338,7 @@ fun ConsumeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = formatConsumeDayHeader(day, today),
+                                text = formatConsumeDayHeader(day, today, s.today, s.yesterday),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground
@@ -349,7 +351,7 @@ fun ConsumeScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "${records.size} 笔",
+                                text = s.countRecords(records.size),
                                 style = MaterialTheme.typography.labelSmall.tnum(),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -397,7 +399,7 @@ fun ConsumeScreen(
                         }
                     } else {
                         Text(
-                            text = "已显示全部 ${state.totalConsumeCount} 条消耗记录",
+                            text = appStrings.allConsumesShown(state.totalConsumeCount),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -414,8 +416,10 @@ fun ConsumeScreen(
         // 向下滚动超过内联按钮后悬浮显示扩展型 FAB，确保核心「添加消耗」操作随时触手可及。
         AnimatedVisibility(
             visible = showScrollFab,
-            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.85f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(160), targetScale = 0.85f),
+            enter = fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) +
+                scaleIn(tween(MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate), initialScale = 0.88f),
+            exit = fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate)) +
+                scaleOut(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedAccelerate), targetScale = 0.9f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 16.dp)
@@ -423,7 +427,7 @@ fun ConsumeScreen(
             ExtendedFloatingActionButton(
                 onClick = viewModel::openAdd,
                 icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                text = { Text("添加消耗", fontWeight = FontWeight.SemiBold) },
+                text = { Text(s.addConsume, fontWeight = FontWeight.SemiBold) },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -493,6 +497,7 @@ private fun ConsumeBentoHero(
     onAddClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     val gramsValue = grams?.toString() ?: "—"
     val costText = costCents?.let { Formatters.centsToYuanWithSymbol(it) } ?: "—"
@@ -521,18 +526,21 @@ private fun ConsumeBentoHero(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "今日消耗",
+                        text = s.todayUsage,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (todayCount != null) {
                         Text(
-                            text = if (todayCount == 0) "暂无" else "$todayCount 笔",
+                            text = if (todayCount == 0) s.noRecordsYet else s.countRecords(todayCount),
                             style = MaterialTheme.typography.labelSmall.tnum(),
                             fontWeight = FontWeight.Bold,
                             color = scheme.onPrimaryContainer,
+                            maxLines = 1,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(scheme.surface.copy(alpha = 0.65f))
@@ -582,9 +590,11 @@ private fun ConsumeBentoHero(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "折合花费",
+                        text = s.estCost,
                         style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -619,11 +629,12 @@ private fun ConsumeBentoHero(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "添加消耗",
+                        text = s.addConsume,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -669,13 +680,13 @@ private fun ConsumptionRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${record.materialLine} · ${record.displayTime} · 余 ${record.remainingAfter} g",
-                    style = MaterialTheme.typography.labelSmall.tnum(),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    Text(
+                        text = "${record.materialLine} · ${record.displayTime} · ${appStrings.remainingShort(record.remainingAfter)}",
+                        style = MaterialTheme.typography.labelSmall.tnum(),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -717,7 +728,7 @@ private fun ConsumptionRow(
                 ) {
                     if (record.editable) {
                         DropdownMenuItem(
-                            text = { Text("调整数量") },
+                            text = { Text(appStrings.adjustAmount) },
                             leadingIcon = {
                                 Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
@@ -728,7 +739,7 @@ private fun ConsumptionRow(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("删除记录", color = scheme.error) },
+                        text = { Text(appStrings.deleteRecord, color = scheme.error) },
                         leadingIcon = {
                             Icon(
                                 Icons.Outlined.DeleteOutline,
@@ -758,9 +769,14 @@ private fun ConsumptionRow(
 private val CONSUME_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
 private val CONSUME_FULL_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
 
-private fun formatConsumeDayHeader(day: LocalDate, today: LocalDate): String = when (day) {
-    today -> "今天"
-    today.minusDays(1) -> "昨天"
+private fun formatConsumeDayHeader(
+    day: LocalDate,
+    today: LocalDate,
+    todayLabel: String = "今天",
+    yesterdayLabel: String = "昨天"
+): String = when (day) {
+    today -> todayLabel
+    today.minusDays(1) -> yesterdayLabel
     else -> if (day.year == today.year) day.format(CONSUME_DAY_FORMATTER) else day.format(CONSUME_FULL_DAY_FORMATTER)
 }
 
@@ -955,20 +971,22 @@ private fun AddConsumeSheet(
 private fun AnimatedContentTransitionScope<AddStep>.addStepTransition(): ContentTransform {
     val toAmount = targetState is AddStep.Amount && initialState is AddStep.Pick
     val toPick = targetState is AddStep.Pick && initialState is AddStep.Amount
-    val slide = tween<IntOffset>(durationMillis = 280, easing = FastOutSlowInEasing)
-    val fade = tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
+    val slideIn = tween<IntOffset>(durationMillis = MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate)
+    val slideOut = tween<IntOffset>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedAccelerate)
+    val fadeEnter = tween<Float>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)
+    val fadeExit = tween<Float>(durationMillis = MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate)
     val transition = when {
         toAmount ->
-            (slideInHorizontally(animationSpec = slide) { width -> width } + fadeIn(animationSpec = fade)) togetherWith
-                (slideOutHorizontally(animationSpec = slide) { width -> -width / 4 } + fadeOut(animationSpec = fade))
+            (slideInHorizontally(animationSpec = slideIn) { width -> width / 3 } + fadeIn(fadeEnter)) togetherWith
+                (slideOutHorizontally(animationSpec = slideOut) { width -> -width / 10 } + fadeOut(fadeExit))
         toPick ->
-            (slideInHorizontally(animationSpec = slide) { width -> -width / 4 } + fadeIn(animationSpec = fade)) togetherWith
-                (slideOutHorizontally(animationSpec = slide) { width -> width } + fadeOut(animationSpec = fade))
-        else -> fadeIn(animationSpec = fade) togetherWith fadeOut(animationSpec = fade)
+            (slideInHorizontally(animationSpec = slideIn) { width -> -width / 10 } + fadeIn(fadeEnter)) togetherWith
+                (slideOutHorizontally(animationSpec = slideOut) { width -> width / 3 } + fadeOut(fadeExit))
+        else -> fadeIn(fadeEnter) togetherWith fadeOut(fadeExit)
     }
     return transition.using(
         SizeTransform(clip = true) { _, _ ->
-            tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            tween(durationMillis = MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate)
         }
     )
 }
@@ -991,29 +1009,29 @@ private fun PickStepContent(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "添加消耗",
+                    text = appStrings.addConsume,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "选择颜色、品牌或种类，快速定位耗材",
+                    text = appStrings.quickSelectSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(onClick = onDismiss) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭添加消耗")
+                Icon(Icons.Outlined.Close, contentDescription = appStrings.close)
             }
         }
         Spacer(Modifier.height(6.dp))
         if (!view.dataLoaded) {
-            LoadingConsumeState(text = "正在读取可消耗耗材…")
+            LoadingConsumeState(text = appStrings.loading)
             return@Column
         }
         if (view.availableRollCount == 0) {
             EmptyConsumeState(
-                title = "暂无可消耗耗材",
-                description = "请先在入库页登记耗材，或确认耗材仍有剩余"
+                title = appStrings.noConsumableRollsTitle,
+                description = appStrings.noConsumableRollsDesc
             )
             return@Column
         }
@@ -1022,7 +1040,7 @@ private fun PickStepContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "快速选择",
+                text = appStrings.quickSelect,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -1030,10 +1048,11 @@ private fun PickStepContent(
             // 条件已选时「清除条件」淡入；取消后淡出，不突然顶动标题。
             AnimatedVisibility(
                 visible = view.pick.isActive,
-                enter = fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 3 },
-                exit = fadeOut(tween(120))
+                enter = fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) +
+                    slideInHorizontally(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) { it / 4 },
+                exit = fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
             ) {
-                TextButton(onClick = onClearPick) { Text("清除条件") }
+                TextButton(onClick = onClearPick) { Text(appStrings.clearPick) }
             }
         }
         QuickOptionGroup(
@@ -1058,20 +1077,19 @@ private fun PickStepContent(
             onToggle = onToggleType
         )
         Spacer(Modifier.height(8.dp))
-        // 未选择条件：引导文案；选中条件：匹配结果淡入并随数量变化平滑伸缩。
+        // 移除内层嵌套 animateContentSize，避免与外层 SizeTransform 抢占同一帧布局测量。
         AnimatedContent(
             targetState = view.pick.isActive,
             transitionSpec = {
-                fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                fadeIn(tween(MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)) togetherWith
+                    fadeOut(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate))
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(tween(220)),
+            modifier = Modifier.fillMaxWidth(),
             label = "pickResults"
         ) { active ->
             if (!active) {
                 Text(
-                    text = "选择任意颜色、品牌或种类，即可筛选出可消耗的耗材",
+                    text = appStrings.quickSelectHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 4.dp)
@@ -1079,9 +1097,8 @@ private fun PickStepContent(
             } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (view.candidatesLoading) {
-                        // 条件刚切换：旧候选立即隐藏，等 SQL 结果回来再显示新的第一页。
                         Text(
-                            text = "正在筛选…",
+                            text = appStrings.filtering,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1090,7 +1107,7 @@ private fun PickStepContent(
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "正在查询符合条件的耗材",
+                                text = appStrings.queryingRolls,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1111,9 +1128,12 @@ private fun PickStepContent(
                         } else {
                             AnimatedContent(
                                 targetState = view.candidates,
-                                contentKey = { rolls -> rolls.joinToString("|") { it.item.id } },
+                                contentKey = { rolls ->
+                                    if (rolls.isEmpty()) 0 else 31 * rolls.size + rolls.first().item.id.hashCode() + rolls.last().item.id.hashCode()
+                                },
                                 transitionSpec = {
-                                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                                    fadeIn(tween(MotionDurations.Micro, easing = MotionCurves.EmphasizedDecelerate)) togetherWith
+                                        fadeOut(tween(90, easing = MotionCurves.EmphasizedAccelerate))
                                 },
                                 label = "candidates"
                             ) { rolls ->
@@ -1272,10 +1292,10 @@ private fun AddAmountContent(
     val percent = Formatters.remainingPercent(selected.remainingGrams, selected.item.unitWeightGrams)
     val after = view.remainingAfter ?: selected.remainingGrams
     val afterPercent = Formatters.remainingPercent(after, selected.item.unitWeightGrams)
-    // 料盘圆盘从当前余量平滑过渡到「消耗后」预览
-    val animatedPercent by animateIntAsState(
-        targetValue = afterPercent,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+    // 零分配料盘百分比动画：延迟到 draw 阶段读取，避免每帧重建 drawWithCache 路径缓存。
+    val animatedPercentState = animateFloatAsState(
+        targetValue = afterPercent.toFloat(),
+        animationSpec = tween(durationMillis = MotionDurations.Standard, easing = MotionCurves.EmphasizedDecelerate),
         label = "consumeAfterPercent"
     )
     var amountField by rememberSaveable(selected.item.id, stateSaver = TextFieldValue.Saver) {
@@ -1300,10 +1320,10 @@ private fun AddAmountContent(
                 )
             }
             TextButton(onClick = onChangeMaterial, enabled = !view.addSaving) {
-                Text("更换耗材")
+                Text(appStrings.changeMaterial)
             }
             IconButton(onClick = onDismiss, enabled = !view.addSaving) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭添加消耗")
+                Icon(Icons.Outlined.Close, contentDescription = appStrings.close)
             }
         }
 
@@ -1311,14 +1331,14 @@ private fun AddAmountContent(
         Row(verticalAlignment = Alignment.CenterVertically) {
             SpoolGauge(
                 hexes = colorSpec.hexes,
-                percent = animatedPercent,
+                percentProvider = { animatedPercentState.value.toInt() },
                 size = 58.dp,
                 paintSeed = selected.item.id.hashCode()
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "剩余 ${selected.remainingGrams} g",
+                    text = appStrings.remainingGramsTitle(selected.remainingGrams),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1332,7 +1352,7 @@ private fun AddAmountContent(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "消耗后",
+                    text = appStrings.afterConsume,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1340,10 +1360,12 @@ private fun AddAmountContent(
                 AnimatedContent(
                     targetState = after,
                     transitionSpec = {
-                        val roll = tween<IntOffset>(durationMillis = 200, easing = FastOutSlowInEasing)
-                        val fade = tween<Float>(durationMillis = 160)
-                        (slideInVertically(animationSpec = roll) { height -> height / 2 } + fadeIn(fade)) togetherWith
-                            (slideOutVertically(animationSpec = roll) { height -> -height / 2 } + fadeOut(fade))
+                        val slideIn = tween<IntOffset>(durationMillis = MotionDurations.Quick, easing = MotionCurves.EmphasizedDecelerate)
+                        val slideOut = tween<IntOffset>(durationMillis = MotionDurations.Micro, easing = MotionCurves.EmphasizedAccelerate)
+                        val fadeInSpec = tween<Float>(durationMillis = MotionDurations.Micro, easing = MotionCurves.EmphasizedDecelerate)
+                        val fadeOutSpec = tween<Float>(durationMillis = 90, easing = MotionCurves.EmphasizedAccelerate)
+                        (slideInVertically(animationSpec = slideIn) { height -> height / 2 } + fadeIn(fadeInSpec)) togetherWith
+                            (slideOutVertically(animationSpec = slideOut) { height -> -height / 2 } + fadeOut(fadeOutSpec))
                     },
                     contentAlignment = Alignment.CenterEnd,
                     modifier = Modifier.clipToBounds(),
@@ -1374,7 +1396,7 @@ private fun AddAmountContent(
                 )
             }
             AmountChip(
-                label = "用尽",
+                label = appStrings.usedUpPreset,
                 selected = view.consumeGrams == selected.remainingGrams,
                 enabled = !view.addSaving,
                 onClick = {
@@ -1393,7 +1415,7 @@ private fun AddAmountContent(
                 amountField = sanitized
                 onInputChange(sanitized.text)
             },
-            label = { Text("本次消耗") },
+            label = { Text(appStrings.consumeInputLabel) },
             suffix = { Text("g") },
             singleLine = true,
             enabled = !view.addSaving,
@@ -1420,9 +1442,8 @@ private fun AddAmountContent(
             }
             Text(
                 when {
-                    view.addSaving -> "登记中…"
-                    view.consumeGrams != null -> "确认消耗 ${view.consumeGrams} g"
-                    else -> "确认消耗"
+                    view.addSaving -> appStrings.savingConsume
+                    else -> appStrings.confirmConsume(view.consumeGrams)
                 },
                 fontWeight = FontWeight.SemiBold
             )
@@ -1604,7 +1625,7 @@ private fun AmountChip(
     val scheme = MaterialTheme.colorScheme
     val background by animateColorAsState(
         targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
-        animationSpec = tween(160),
+        animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
         label = "amountChipBackground"
     )
     val content by animateColorAsState(
@@ -1613,7 +1634,7 @@ private fun AmountChip(
             selected -> scheme.primary
             else -> scheme.onSurfaceVariant
         },
-        animationSpec = tween(160),
+        animationSpec = tween(MotionDurations.Micro, easing = MotionCurves.Standard),
         label = "amountChipContent"
     )
     Box(

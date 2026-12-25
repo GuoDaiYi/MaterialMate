@@ -93,6 +93,7 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.ColorPickerSheet
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.theme.WorkshopCard
+import com.materialmate.app.ui.theme.appStrings
 import com.materialmate.app.ui.theme.tnum
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -135,6 +136,7 @@ fun InboundScreen(
             }
     }
 
+    val s = appStrings
     val density = LocalDensity.current
     // 先按内容自然高度排版；只有存在富余高度时，才把它均摊到卡片内边距与行距，
     // 让最下面的表单卡片填满至结算条上方。底部固定留 8dp 呼吸间距（计入自然高度），
@@ -202,11 +204,12 @@ fun InboundScreen(
                             .height(IntrinsicSize.Max)
                     ) {
                         LedgerPickerCell(
-                            label = "品牌",
+                            label = s.brand,
                             options = state.dictionaries.brands,
                             selectedText = state.selectedBrand?.name,
                             optionText = { it.name },
                             onSelect = { viewModel.onBrandSelected(it.id) },
+                            isEndColumn = false,
                             extraPad = infoPadding / 2,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
@@ -225,21 +228,23 @@ fun InboundScreen(
                             .height(IntrinsicSize.Max)
                     ) {
                         LedgerPickerCell(
-                            label = "种类",
+                            label = s.type,
                             options = state.dictionaries.types,
                             selectedText = state.selectedType?.name,
                             optionText = { it.name },
                             onSelect = { viewModel.onTypeSelected(it.id) },
+                            isEndColumn = false,
                             extraPad = infoPadding / 2,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         LedgerVerticalRule()
                         LedgerPickerCell(
-                            label = "子项",
+                            label = s.subtype,
                             options = state.dictionaries.subtypes,
                             selectedText = state.selectedSubtype?.name,
                             optionText = { it.name },
                             onSelect = { viewModel.onSubtypeSelected(it.id) },
+                            isEndColumn = true,
                             extraPad = infoPadding / 2,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
@@ -272,8 +277,8 @@ fun InboundScreen(
                         LedgerVerticalRule()
                         val count = state.spoolAssignments.count { it != SpoolAssignment.None }
                         LedgerSpoolCell(
-                            label = "料盘",
-                            value = if (count == 0) "无料盘" else "已选 $count 个",
+                            label = s.spool,
+                            value = if (count == 0) s.noSpool else s.selectedSpoolsCount(count),
                             onClick = if (state.rollsError == null && state.rollsInput.isNotBlank()) {
                                 {
                                     focusManager.clearFocus(force = true)
@@ -293,19 +298,21 @@ fun InboundScreen(
                             .height(IntrinsicSize.Max)
                     ) {
                         LedgerPriceCell(
-                            label = "单卷价",
+                            label = s.unitPrice,
                             value = state.unitPriceInput,
                             isError = state.unitPriceError,
                             onValueChange = viewModel::onUnitPriceChange,
+                            isEndColumn = false,
                             extraPad = pricePadding / 2,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         LedgerVerticalRule()
                         LedgerPriceCell(
-                            label = "总价",
+                            label = s.totalPrice,
                             value = state.totalPriceInput,
                             isError = state.totalPriceError,
                             onValueChange = viewModel::onTotalPriceChange,
+                            isEndColumn = true,
                             extraPad = pricePadding / 2,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
@@ -383,19 +390,19 @@ fun InboundScreen(
     state.confirmPayload?.let { payload ->
         AlertDialog(
             onDismissRequest = viewModel::dismissConfirm,
-            title = { Text("确认入库") },
+            title = { Text(s.confirmInboundTitle) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ConfirmRow("耗材品牌", payload.brandName)
-                    ConfirmRow("耗材种类", payload.typeName)
-                    ConfirmRow("耗材子项", payload.subtypeName.ifBlank { "—" })
+                    ConfirmRow(s.labelBrand, payload.brandName)
+                    ConfirmRow(s.labelType, payload.typeName)
+                    ConfirmRow(s.labelSubtype, payload.subtypeName.ifBlank { "—" })
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "耗材颜色",
-                            modifier = Modifier.width(80.dp),
+                            text = s.labelColor,
+                            modifier = Modifier.width(88.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -405,20 +412,20 @@ fun InboundScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(payload.colorName, style = MaterialTheme.typography.bodyMedium)
                     }
-                    ConfirmRow("单卷重量", Formatters.gramsToKgWithUnit(payload.unitWeightGrams))
-                    ConfirmRow("卷数", "${payload.rolls} 卷")
-                    ConfirmRow("料盘", spoolAssignmentSummary(payload.spoolAssignments))
+                    ConfirmRow(s.labelUnitWeight, Formatters.gramsToKgWithUnit(payload.unitWeightGrams))
+                    ConfirmRow(s.labelRolls, "${payload.rolls}")
+                    ConfirmRow(s.spool, spoolAssignmentSummary(payload.spoolAssignments))
                     ConfirmRow(
-                        "总重量",
+                        s.labelTotalWeight,
                         Formatters.gramsToKgWithUnit(payload.unitWeightGrams * payload.rolls)
                     )
                     ConfirmRow(
-                        if (payload.totalPriceCents % payload.rolls == 0L) "单卷价格" else "单卷均价",
+                        if (payload.totalPriceCents % payload.rolls == 0L) s.labelUnitPrice else s.labelAvgUnitPrice,
                         Formatters.centsToYuanWithSymbol(payload.unitPriceCents)
                     )
-                    ConfirmRow("总价", Formatters.centsToYuanWithSymbol(payload.totalPriceCents))
-                    ConfirmRow("入库日期", payload.inboundDate)
-                    ConfirmRow("备注", payload.note.ifBlank { "—" })
+                    ConfirmRow(s.totalPrice, Formatters.centsToYuanWithSymbol(payload.totalPriceCents))
+                    ConfirmRow(s.labelInboundDate, payload.inboundDate)
+                    ConfirmRow(s.labelNote, payload.note.ifBlank { "—" })
                 }
             },
             confirmButton = {
@@ -426,7 +433,7 @@ fun InboundScreen(
                     onClick = viewModel::confirmInbound,
                     enabled = !state.isSaving
                 ) {
-                    Text(if (state.isSaving) "入库中…" else "确认入库")
+                    Text(if (state.isSaving) s.savingInbound else s.confirmInbound)
                 }
             },
             dismissButton = {
@@ -434,7 +441,7 @@ fun InboundScreen(
                     onClick = viewModel::dismissConfirm,
                     enabled = !state.isSaving
                 ) {
-                    Text("返回修改")
+                    Text(s.returnToEdit)
                 }
             }
         )
@@ -484,7 +491,7 @@ private fun PreviewCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = buildString {
-                        append("待入库")
+                        append(appStrings.pendingInbound)
                         if (unitWeightGrams != null) {
                             append(" · ")
                             append(Formatters.gramsToKg(unitWeightGrams))
@@ -499,7 +506,7 @@ private fun PreviewCard(
                 Text(
                     text = listOfNotNull(brandName, typeName)
                         .joinToString(" · ")
-                        .ifBlank { "选择耗材规格" },
+                        .ifBlank { appStrings.selectSpec },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onPrimaryContainer,
@@ -519,7 +526,7 @@ private fun PreviewCard(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = colorSpec?.displayName ?: "未选颜色",
+                        text = colorSpec?.displayName ?: appStrings.noColorSelected,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
@@ -575,6 +582,7 @@ private fun WeightQuickSelector(
     onCustomClick: () -> Unit,
     extraPad: Dp = 0.dp
 ) {
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -583,7 +591,7 @@ private fun WeightQuickSelector(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "单卷",
+            text = s.perRollWeight,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = scheme.onSurfaceVariant,
@@ -607,7 +615,7 @@ private fun WeightQuickSelector(
                 label = if (customSelected) {
                     Formatters.gramsToKgWithUnit(customWeightGrams!!)
                 } else {
-                    "自定义…"
+                    s.customWeight
                 },
                 selected = customSelected,
                 onClick = onCustomClick
@@ -681,7 +689,7 @@ private fun CompactNoteField(
         ) {
             if (value.isEmpty()) {
                 Text(
-                    text = "备注（可选，如采购批次或来源）",
+                    text = appStrings.notePlaceholder,
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
                     maxLines = 1,
@@ -729,7 +737,7 @@ private fun LedgerRollsCell(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "卷数",
+            text = appStrings.rolls,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = if (isError) scheme.error else scheme.onSurfaceVariant,
@@ -803,6 +811,7 @@ private fun LedgerPriceCell(
     value: String,
     isError: Boolean,
     onValueChange: (String) -> Unit,
+    isEndColumn: Boolean,
     extraPad: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -811,8 +820,8 @@ private fun LedgerPriceCell(
         modifier = modifier
             .background(if (isError) scheme.errorContainer.copy(alpha = 0.25f) else Color.Transparent)
             .padding(
-                start = if (label == "总价") 14.dp else 0.dp,
-                end = if (label == "单卷价") 14.dp else 0.dp,
+                start = if (isEndColumn) 14.dp else 0.dp,
+                end = if (isEndColumn) 0.dp else 14.dp,
                 top = 10.dp + extraPad,
                 bottom = 10.dp + extraPad
             ),
@@ -942,9 +951,11 @@ private fun InboundSummaryBar(
                 color = scheme.onBackground
             )
             Text(
-                text = "共 $rolls 卷 · ${Formatters.gramsToKgWithUnit(totalWeightGrams)}",
+                text = appStrings.summaryRollsWeight(rolls, Formatters.gramsToKg(totalWeightGrams)),
                 style = MaterialTheme.typography.labelMedium.tnum(),
-                color = scheme.onSurfaceVariant
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Spacer(Modifier.width(14.dp))
@@ -958,9 +969,10 @@ private fun InboundSummaryBar(
             modifier = Modifier.height(50.dp)
         ) {
             Text(
-                text = "确认入库",
+                text = appStrings.confirmInbound,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
         }
@@ -974,13 +986,15 @@ private fun <T> LedgerPickerCell(
     selectedText: String?,
     optionText: (T) -> String,
     onSelect: (T) -> Unit,
+    isEndColumn: Boolean,
     extraPad: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val s = appStrings
     val scheme = MaterialTheme.colorScheme
-    val startPad = if (label == "子项") 14.dp else 0.dp
-    val endPad = if (label == "子项") 0.dp else 14.dp
+    val startPad = if (isEndColumn) 14.dp else 0.dp
+    val endPad = if (isEndColumn) 0.dp else 14.dp
 
     Box(modifier = modifier) {
         Column(
@@ -1003,7 +1017,7 @@ private fun <T> LedgerPickerCell(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = selectedText?.ifBlank { "请选择" } ?: "请选择",
+                    text = selectedText?.ifBlank { s.selectPlaceholder } ?: s.selectPlaceholder,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (selectedText.isNullOrBlank()) FontWeight.Normal else FontWeight.Bold,
                     color = if (selectedText.isNullOrBlank()) {
@@ -1102,7 +1116,7 @@ private fun LedgerColorCell(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = "颜色",
+            text = appStrings.color,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = scheme.onSurfaceVariant,
@@ -1118,7 +1132,7 @@ private fun LedgerColorCell(
                 Spacer(Modifier.width(6.dp))
             }
             Text(
-                text = spec?.displayName ?: "请选择",
+                text = spec?.displayName ?: appStrings.selectPlaceholder,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (spec == null) FontWeight.Normal else FontWeight.Bold,
                 color = if (spec == null) {
@@ -1145,7 +1159,7 @@ private fun ConfirmRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = label,
-            modifier = Modifier.width(80.dp),
+            modifier = Modifier.width(88.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
