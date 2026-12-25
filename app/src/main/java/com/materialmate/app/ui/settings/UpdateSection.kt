@@ -9,21 +9,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +68,7 @@ internal fun UpdateSection(
         state = state,
         currentVersionName = currentVersionName,
         onAutoUpdateEnabledChange = manager::setAutoUpdateEnabled,
+        onWifiOnlyChange = manager::setWifiOnlyAutoDownload,
         onCheck = manager::checkForUpdates,
         onDownload = manager::downloadUpdate,
         onCancelDownload = manager::cancelDownload,
@@ -73,6 +82,7 @@ internal fun UpdateSection(
     state: UpdateUiState,
     currentVersionName: String,
     onAutoUpdateEnabledChange: (Boolean) -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit = {},
     onCheck: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -93,9 +103,9 @@ internal fun UpdateSection(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(scheme.surfaceContainer),
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.secondaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -128,13 +138,63 @@ internal fun UpdateSection(
                 )
             }
 
+            if (state.autoUpdateEnabled) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.65f)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = state.wifiOnlyAutoDownload,
+                            role = Role.Switch,
+                            onValueChange = onWifiOnlyChange
+                        )
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Wifi,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "仅 Wi-Fi 自动下载",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
+                        )
+                        Text(
+                            text = if (state.wifiOnlyAutoDownload) "移动网络下仅提醒，手动确认后下载" else "任何网络下均自动下载安装包",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = state.wifiOnlyAutoDownload,
+                        onCheckedChange = null
+                    )
+                }
+            }
+
             UpdateStatusBody(state = state, currentVersionName = currentVersionName)
 
             when (val phase = state.phase) {
                 UpdatePhase.Idle, is UpdatePhase.UpToDate -> {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onCheck,
                         shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.primary
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -143,7 +203,7 @@ internal fun UpdateSection(
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("检查更新")
+                        Text("检查更新", fontWeight = FontWeight.SemiBold)
                     }
                 }
                 UpdatePhase.Checking -> {
@@ -159,8 +219,8 @@ internal fun UpdateSection(
                 is UpdatePhase.Available -> {
                     Button(
                         onClick = onDownload,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                     ) {
                         Icon(
@@ -169,7 +229,10 @@ internal fun UpdateSection(
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("下载新版本")
+                        Text(
+                            text = if (phase.awaitingCellularConfirmation) "使用流量下载" else "下载新版本",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
                 is UpdatePhase.Downloading -> {
@@ -235,12 +298,27 @@ private fun UpdateStatusBody(
             style = MaterialTheme.typography.bodySmall,
             color = scheme.primary
         )
-        is UpdatePhase.Available -> Text(
-            text = "发现新版本 v${phase.release.versionName}",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurface
-        )
+        is UpdatePhase.Available -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "发现新版本 v${phase.release.versionName}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface
+            )
+            if (phase.awaitingCellularConfirmation) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = scheme.tertiaryContainer
+                ) {
+                    Text(
+                        text = "当前为移动网络，已暂停自动下载，确认后可使用流量下载",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
         is UpdatePhase.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val progress = if (phase.totalBytes > 0L) {
                 (phase.downloadedBytes.toDouble() / phase.totalBytes.toDouble()).coerceIn(0.0, 1.0).toFloat()

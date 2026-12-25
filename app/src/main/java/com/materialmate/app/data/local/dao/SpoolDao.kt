@@ -15,7 +15,10 @@ import kotlinx.coroutines.flow.Flow
 interface SpoolDao {
     @Query(
         "SELECT s.*, t.name AS typeName, t.code AS typeCode, i.ticketNo AS materialTicketNo, " +
-            "i.status AS materialStatus, i.remainingGrams AS materialRemainingGrams FROM spool s " +
+            "i.status AS materialStatus, i.remainingGrams AS materialRemainingGrams, " +
+            "i.brandName AS materialBrandName, i.typeName AS materialTypeName, " +
+            "i.colorName AS materialColorName, i.colorHexes AS materialColorHexes, " +
+            "i.colorHex AS materialColorHex FROM spool s " +
             "JOIN spool_type t ON t.id = s.typeId LEFT JOIN inventory_item i ON i.id = s.itemId " +
             "ORDER BY s.id DESC"
     )

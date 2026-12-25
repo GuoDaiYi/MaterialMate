@@ -309,6 +309,15 @@ class InventoryRepository(
 
     suspend fun loadSpoolDetail(spoolId: Long): SpoolRecord? = inventoryDao.findSpoolRecord(spoolId)
 
+    suspend fun loadItem(itemId: String): InventoryItemEntity? = inventoryDao.find(itemId)
+
+    suspend fun loadBindableUnboundItems(query: String, limit: Int = 40): List<InventoryItemEntity> {
+        val pattern = query.trim().takeIf { it.isNotEmpty() }?.let {
+            com.materialmate.app.domain.InventoryQueryRules.likePattern(it)
+        }
+        return inventoryDao.bindableUnboundItems(pattern, limit)
+    }
+
     suspend fun addBatch(
         brandName: String,
         brandCode: String,

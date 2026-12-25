@@ -198,7 +198,9 @@ data class InventoryUiState(
     val spoolTab: SpoolTabState = SpoolTabState(),
     val spoolPicker: SpoolPickerState = SpoolPickerState(),
     /** The single spool shown in the details dialog, fetched by id on demand. */
-    val spoolDetail: SpoolRecord? = null
+    val spoolDetail: SpoolRecord? = null,
+    /** Reverse-jump: material opened from spool details. */
+    val jumpedMaterialDetail: InventoryItemEntity? = null
 ) {
     val isEmpty: Boolean get() = stats.rollCount == 0
     val hasMoreGroups: Boolean get() = groups.size < totalGroups
@@ -1023,8 +1025,48 @@ class InventoryViewModel(
         }
     }
 
+    fun openBoundMaterial(itemId: String) {
+        viewModelScope.launch {
+            try {
+                val item = inventoryRepository.loadItem(itemId)
+                if (item == null) {
+                    _state.update { it.copy(message = "该耗材已不存在") }
+                } else {
+                    _state.update { it.copy(spoolDetail = null, jumpedMaterialDetail = item) }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _state.update { it.copy(message = error.message ?: "读取耗材详情失败") }
+            }
+        }
+    }
+
+    fun closeJumpedMaterial() {
+        _state.update { it.copy(jumpedMaterialDetail = null) }
+    }
+
+    suspend fun loadBindableItems(query: String): List<InventoryItemEntity> =
+        runCatching { inventoryRepository.loadBindableUnboundItems(query) }
+            .getOrDefault(emptyList())
+
     fun addSpool(typeId: Long, detachable: Boolean) = write {
         "已登记料盘 ${spoolRepository.addSpool(typeId, detachable)}"
+    }
+
+    fun addSpools(typeId: Long, detachable: Boolean, count: Int) = write {
+        val numbers = spoolRepository.addSpools(typeId, detachable, count)
+        if (numbers.size == 1) "已登记料盘 ${numbers.first()}"
+        else "已批量登记 ${numbers.size} 个料盘（${numbers.first()} ～ ${numbers.last()}）"
+    }
+
+    fun updateSpoolDetachable(record: SpoolRecord, detachable: Boolean) = write {
+        spoolRepository.updateDetachable(record.spool.id, detachable)
+        "已将 ${record.number} 设为${if (detachable) "可拆" else "不可拆"}"
+    }
+
+    fun bindSpoolById(spool: SpoolRecord, itemId: String, ticketNo: String) = write {
+        spoolRepository.bind(itemId, spool.spool.id)
+        "已将 ${spool.number} 绑定到 $ticketNo"
     }
 
     fun bindSpool(item: InventoryItemEntity, spoolId: Long) = write {

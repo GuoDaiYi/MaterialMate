@@ -31,6 +31,8 @@ class SettingsRepository(private val context: Context) : UpdatePreferences {
     private val themeKey = stringPreferencesKey("theme_mode")
     private val dynamicColorKey = booleanPreferencesKey("dynamic_color_enabled")
     private val autoUpdateKey = booleanPreferencesKey("auto_update_enabled")
+    private val wifiOnlyAutoDownloadKey = booleanPreferencesKey("auto_update_wifi_only")
+    private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
 
     private val safePreferences = context.settingsDataStore.data.catch { error ->
         if (error is IOException) {
@@ -70,6 +72,28 @@ class SettingsRepository(private val context: Context) : UpdatePreferences {
     override suspend fun setAutoUpdateEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[autoUpdateKey] = enabled
+        }
+    }
+
+    /** Defaults to true so automatic downloads never surprise users on cellular data. */
+    override val wifiOnlyAutoDownload: Flow<Boolean> = safePreferences
+        .map { preferences -> preferences[wifiOnlyAutoDownloadKey] ?: true }
+        .distinctUntilChanged()
+
+    override suspend fun setWifiOnlyAutoDownload(enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[wifiOnlyAutoDownloadKey] = enabled
+        }
+    }
+
+    /** First-run tutorial flag: defaults to false so new installs see the guide once. */
+    val onboardingCompleted: Flow<Boolean> = safePreferences
+        .map { preferences -> preferences[onboardingCompletedKey] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[onboardingCompletedKey] = completed
         }
     }
 }

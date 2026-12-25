@@ -291,8 +291,8 @@ private fun StatsHome(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item { ColorStockCard(stocks = trend.colorStocks, onColorClick = onColorClick) }
         item {
@@ -321,75 +321,74 @@ private fun StatsHome(
 /* ────────────────────────── 颜色库存 ────────────────────────── */
 
 private const val COLOR_STOCK_COLUMNS = 5
-private val COLOR_STOCK_BAR_HEIGHT = 28.dp
-private val COLOR_STOCK_BAR_WIDTH = 8.dp
+private val COLOR_STOCK_BAR_HEIGHT = 38.dp
+private val COLOR_STOCK_BAR_WIDTH = 12.dp
 
 /**
- * 颜色库存看板：每个颜色一个竖条，一行 5 个，颜色多时自动换行。
+ * 颜色库存色卡墙：Pantone 色卡风格，每个颜色独立一张小卡片，一行 5 个。
  */
 @Composable
 private fun ColorStockCard(stocks: List<ColorStock>, onColorClick: (String) -> Unit) {
-    WorkshopCard(cornerRadius = 22.dp) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "颜色库存",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { heading() }
-                )
-                Text(
-                    text = if (stocks.isEmpty()) "暂无库存" else "${stocks.size} 种颜色",
-                    style = MaterialTheme.typography.labelMedium.tnum(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (stocks.isEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "还没有带余量的耗材，入库后这里会按颜色显示库存。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                return@Column
-            }
-            val maxGrams = remember(stocks) { stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L) }
-            val rows = remember(stocks) { stocks.chunked(COLOR_STOCK_COLUMNS) }
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                rows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        row.forEach { stock ->
-                            ColorStockColumn(
-                                stock = stock,
-                                fraction = (stock.remainingGrams.toFloat() / maxGrams).coerceIn(0f, 1f),
-                                onClick = { onColorClick(stock.name) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        repeat(COLOR_STOCK_COLUMNS - row.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "颜色库存",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onBackground,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() }
+            )
+            Text(
+                text = if (stocks.isEmpty()) "暂无库存" else "${stocks.size} 种颜色",
+                style = MaterialTheme.typography.labelMedium.tnum(),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary
+            )
+        }
+        if (stocks.isEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "还没有带余量的耗材，入库后这里会按颜色显示库存。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+            return@Column
+        }
+        val maxGrams = remember(stocks) { stocks.maxOf { it.remainingGrams }.coerceAtLeast(1L) }
+        val rows = remember(stocks) { stocks.chunked(COLOR_STOCK_COLUMNS) }
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    row.forEach { stock ->
+                        ColorStockColumn(
+                            stock = stock,
+                            fraction = (stock.remainingGrams.toFloat() / maxGrams).coerceIn(0f, 1f),
+                            onClick = { onColorClick(stock.name) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(COLOR_STOCK_COLUMNS - row.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "竖条以库存最多的颜色为 100% · 点按颜色查看详情",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "多色卷不计入颜色库存",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "竖条以最多颜色为 100% · 点按查看详情 · 多色卷不计入",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant
+        )
     }
 }
 
@@ -400,74 +399,79 @@ private fun ColorStockColumn(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription =
-                    "${stock.name}色，${stock.rolls} 卷，剩余 ${Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams)}，点击查看颜色库存详情"
-            }
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        val isDark = scheme.surface.luminance() < 0.5f
-        val barColor = remember(stock.hex, isDark, scheme.onSurface, scheme.onSurfaceVariant) {
-            filamentDisplayColor(
-                hex = stock.hex,
-                isDark = isDark,
-                onSurface = scheme.onSurface,
-                onSurfaceVariant = scheme.onSurfaceVariant
-            )
+    val isDark = scheme.surface.luminance() < 0.5f
+    val barColor = remember(stock.hex, isDark, scheme.onSurface, scheme.onSurfaceVariant) {
+        filamentDisplayColor(
+            hex = stock.hex,
+            isDark = isDark,
+            onSurface = scheme.onSurface,
+            onSurfaceVariant = scheme.onSurfaceVariant
+        )
+    }
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = scheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = modifier.semantics {
+            contentDescription =
+                "${stock.name}色，${stock.rolls} 卷，剩余 ${Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams)}，点击查看颜色库存详情"
         }
-        Box(
+    ) {
+        Column(
             modifier = Modifier
-                .width(COLOR_STOCK_BAR_WIDTH)
-                .height(COLOR_STOCK_BAR_HEIGHT)
-                .clip(RoundedCornerShape(4.dp))
-                .background(scheme.surfaceContainerHigh)
-                .border(
-                    width = 0.75.dp,
-                    color = scheme.outlineVariant,
-                    shape = RoundedCornerShape(4.dp)
-                ),
-            contentAlignment = Alignment.BottomCenter
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(fraction)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(barColor)
-                    .border(
-                        width = 0.75.dp,
-                        color = scheme.outline.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(3.dp)
+                    .width(COLOR_STOCK_BAR_WIDTH)
+                    .height(COLOR_STOCK_BAR_HEIGHT)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(scheme.surfaceContainer),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(fraction.coerceAtLeast(0.10f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barColor)
+                            .border(
+                                width = 0.5.dp,
+                                color = scheme.outline.copy(alpha = if (isDark) 0.35f else 0.25f),
+                                shape = RoundedCornerShape(999.dp)
+                            )
                     )
+                }
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                text = stock.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${stock.rolls}卷",
+                style = MaterialTheme.typography.labelSmall.tnum(),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams),
+                style = MaterialTheme.typography.labelSmall.tnum(),
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary,
+                maxLines = 1
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = stock.name,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "${stock.rolls} 卷",
-            style = MaterialTheme.typography.labelSmall.tnum(),
-            color = scheme.onSurfaceVariant,
-            maxLines = 1
-        )
-        Text(
-            text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(stock.remainingGrams),
-            style = MaterialTheme.typography.labelSmall.tnum(),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
     }
 }
 
@@ -545,6 +549,12 @@ private fun PriceSpecCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     WorkshopCard(modifier = modifier, cornerRadius = 22.dp) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(color)
+        )
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = spec.displayName,

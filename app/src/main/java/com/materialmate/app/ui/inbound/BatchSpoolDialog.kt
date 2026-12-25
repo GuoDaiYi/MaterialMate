@@ -60,6 +60,7 @@ private enum class SpoolMode(val label: String) {
  * this draft are looked up in [knownSpools], a lightweight id -> row map that
  * survives page and search changes and is refreshed from the database.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BatchSpoolDialog(
     initial: List<SpoolAssignment>,
@@ -111,12 +112,59 @@ fun BatchSpoolDialog(
         onDismissRequest = onDismiss,
         title = { Text("配置料盘") },
         text = {
-            Column {
-                Text("每卷可选择无料盘、登记新料盘，或绑定一个已有空盘。")
-                if (draft.size > 1) {
-                    TextButton(onClick = { editingIndex = -1 }) { Text("应用到全部") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "每卷可单独设置，或使用快捷预设一键配置：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                // 快捷预设胶囊：解决多卷入库逐卷点击的繁琐问题
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = draft.all { it == SpoolAssignment.None },
+                        onClick = { draft = List(draft.size) { SpoolAssignment.None } },
+                        label = { Text("全部无料盘", maxLines = 1) }
+                    )
+                    if (defaultNewType != null) {
+                        FilterChip(
+                            selected = draft.all {
+                                it is SpoolAssignment.New && it.typeId == defaultNewType.id
+                            },
+                            onClick = {
+                                draft = List(draft.size) {
+                                    SpoolAssignment.New(defaultNewType.id, defaultNewType.detachableByDefault)
+                                }
+                            },
+                            label = { Text("全用新原厂盘", maxLines = 1) }
+                        )
+                    }
+                    if (available.spools.isNotEmpty()) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val pool = available.spools
+                                pool.take(draft.size).forEach { onExistingSelected(it) }
+                                draft = List(draft.size) { idx ->
+                                    pool.getOrNull(idx)?.let { SpoolAssignment.Existing(it.id) }
+                                        ?: SpoolAssignment.None
+                                }
+                            },
+                            label = { Text("自动选空盘", maxLines = 1) }
+                        )
+                    }
+                    if (draft.size > 1) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { editingIndex = -1 },
+                            label = { Text("统一新盘…", maxLines = 1) }
+                        )
+                    }
                 }
-                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                HorizontalDivider()
+                LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                     itemsIndexed(draft) { roll, assignment ->
                         Column(
                             modifier = Modifier.fillMaxWidth().clickable { editingIndex = roll }

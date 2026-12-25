@@ -1,6 +1,7 @@
 package com.materialmate.app.data.update
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 
 data class AppVersion(
@@ -10,6 +11,17 @@ data class AppVersion(
 
 fun interface AppVersionProvider {
     fun current(): AppVersion
+}
+
+enum class UpdateNetworkType {
+    WIFI,
+    CELLULAR,
+    OTHER,
+    NONE
+}
+
+fun interface UpdateNetworkChecker {
+    fun currentNetwork(): UpdateNetworkType
 }
 
 fun interface UpdateSource {
@@ -49,4 +61,6 @@ interface UpdateInstaller {
 interface UpdatePreferences {
     val autoUpdateEnabled: Flow<Boolean>
     suspend fun setAutoUpdateEnabled(enabled: Boolean)
+    val wifiOnlyAutoDownload: Flow<Boolean> get() = flowOf(true)
+    suspend fun setWifiOnlyAutoDownload(enabled: Boolean) {}
 }

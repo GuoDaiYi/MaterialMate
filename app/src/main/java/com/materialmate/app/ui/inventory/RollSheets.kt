@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -195,17 +196,17 @@ internal fun RollDetailsSheet(
                 ) {
                     Text(
                         text = shortRollNumber(item.ticketNo),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${item.brandName} · ${item.typeLabel}",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -222,99 +223,121 @@ internal fun RollDetailsSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SpoolGauge(
-                    hexes = colorSpec.hexes,
-                    percent = percent,
-                    size = 64.dp,
-                    paintSeed = item.id.hashCode()
-                )
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "剩余 ${item.remainingGrams} g",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "占 ${percent}% · 共 ${item.unitWeightGrams} g",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
+            // 嫩绿海报式余量预览块
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 6.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "完整入库单号",
+                            text = "当前余量 · ${percent}%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${item.remainingGrams} g",
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = item.ticketNo,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            text = "单卷共 ${item.unitWeightGrams} g",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                         )
                     }
-                    TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(item.ticketNo))
-                        copied = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (copied) "已复制" else "复制")
+                    Spacer(Modifier.width(12.dp))
+                    SpoolGauge(
+                        hexes = colorSpec.hexes,
+                        percent = percent,
+                        size = 68.dp,
+                        paintSeed = item.id.hashCode()
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // 瑞士细线属性表
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "完整入库单号",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = item.ticketNo,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(item.ticketNo))
+                            copied = true
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (copied) "已复制" else "复制")
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    DetailLine("单卷价", Formatters.centsToYuanWithSymbol(item.unitPriceCents))
+                    DetailLine("入库日期", item.inboundDate)
+                    DetailLine("备注", item.note.ifBlank { "—" })
+                    DetailLine(
+                        label = "料盘",
+                        value = spoolText,
+                        action = onSpool?.let { openSpool ->
+                            {
+                                onDismiss()
+                                openSpool()
+                            }
+                        },
+                        actionLabel = if (spool == null) "绑定" else "查看"
+                    )
+                    if (status == MaterialStatus.DISCARDED && item.discardReason.isNotBlank()) {
+                        DetailLine("废弃原因", item.discardReason, valueColor = MaterialTheme.colorScheme.error)
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            DetailLine("单卷价", Formatters.centsToYuanWithSymbol(item.unitPriceCents))
-            DetailLine("入库日期", item.inboundDate)
-            DetailLine("备注", item.note.ifBlank { "—" })
-            DetailLine(
-                label = "料盘",
-                value = spoolText,
-                action = onSpool?.let { openSpool ->
-                    {
-                        onDismiss()
-                        openSpool()
-                    }
-                },
-                actionLabel = if (spool == null) "绑定" else "查看"
-            )
-            if (status == MaterialStatus.DISCARDED && item.discardReason.isNotBlank()) {
-                DetailLine("废弃原因", item.discardReason, valueColor = MaterialTheme.colorScheme.error)
-            }
-
             Spacer(Modifier.height(14.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // v3.3 起库存页不再提供手动调整剩余量，消耗只从「消耗」页登记（会写流水）
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (status == MaterialStatus.LOOSE) {
                     Button(
                         onClick = {
                             onDismiss()
                             onAdjust(item)
                         },
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
-                        Text("恢复散盘")
+                        Text("恢复散盘", fontWeight = FontWeight.Bold)
                     }
                 }
                 OutlinedButton(
@@ -322,19 +345,21 @@ internal fun RollDetailsSheet(
                         onDismiss()
                         onEditInfo(item)
                     },
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
                 ) {
                     Text("编辑信息")
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
                         onDismiss()
                         onChangeStatus(item)
                     },
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
                 ) {
                     Text("调整状态")
                 }
@@ -343,7 +368,8 @@ internal fun RollDetailsSheet(
                         onDismiss()
                         onDelete(item)
                     },
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     ),

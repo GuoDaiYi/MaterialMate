@@ -41,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -53,47 +52,159 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.materialmate.app.data.settings.ThemeMode
+import androidx.compose.ui.unit.sp
 
 /**
- * 工坊卡片：浅色模式依靠背景与纯白卡面的微色差 + 极细 0.5dp 描边 + 轻阴影浮出，
- * 深色模式依靠抬升灰阶 + 克制边框区分，告别满屏 1dp 粗线框。
+ * 杂志式页面大标题（无传统 TopAppBar 框体）：
+ * 小号鲜叶绿眉题 + 醒目左对齐大字标题，直接呼吸在宣纸白背景之上。
+ */
+@Composable
+fun EditorialHeader(
+    eyebrow: String,
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall.tnum(),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = scheme.primary
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onBackground,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
+    }
+}
+
+/**
+ * 瑞士细线选项卡（Underline Tabs）：告别厚重胶囊轨道，用粗细鲜明的叶绿底线指示当前项。
+ */
+@Composable
+fun <T> EditorialUnderlineTabs(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (options.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) scheme.onBackground else scheme.onSurfaceVariant,
+                    animationSpec = tween(150),
+                    label = "underlineTabText"
+                )
+                Column(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelect(option)
+                            }
+                        )
+                        .semantics {
+                            this.selected = isSelected
+                            role = Role.Tab
+                        },
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = label(option),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (isSelected) scheme.primary else Color.Transparent)
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(scheme.outlineVariant.copy(alpha = 0.8f))
+        )
+    }
+}
+
+/**
+ * 扁平手账容器（零阴影，1dp 利落描边或纯色块填充）。
  */
 @Composable
 fun WorkshopCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    borderColor: Color? = null,
+    borderWidth: Dp = 1.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
+    val resolvedBorder = borderColor ?: scheme.outlineVariant.copy(alpha = 0.85f)
+    val border = if (borderWidth > 0.dp) BorderStroke(borderWidth, resolvedBorder) else null
     val shape = RoundedCornerShape(cornerRadius)
-    val borderColor = if (isDark) {
-        scheme.outlineVariant.copy(alpha = 0.85f)
-    } else {
-        scheme.outlineVariant.copy(alpha = 0.55f)
-    }
-    val elevation = if (isDark) 0.dp else 1.dp
 
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = scheme.surface,
-            shadowElevation = elevation,
-            border = BorderStroke(0.5.dp, borderColor)
+            color = containerColor,
+            border = border
         ) {
             Column(content = content)
         }
@@ -101,9 +212,8 @@ fun WorkshopCard(
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = scheme.surface,
-            shadowElevation = elevation,
-            border = BorderStroke(0.5.dp, borderColor)
+            color = containerColor,
+            border = border
         ) {
             Column(content = content)
         }
@@ -111,12 +221,12 @@ fun WorkshopCard(
 }
 
 /**
- * 工坊内嵌区块：无边框色调底块，用于统计条、指标汇总与分组内衬。
+ * 无边框纯色块内衬（用于 Bento 指标格与轻量信息底衬）。
  */
 @Composable
 fun WorkshopInsetBlock(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 18.dp,
     color: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -130,10 +240,7 @@ fun WorkshopInsetBlock(
 }
 
 /**
- * 一体化滑动分段选择器（Sliding Pill Segmented Control）。
- *
- * 视觉轨道高度 [trackHeight]（默认 38dp），外部容器保证至少 48dp 可点热区；
- * 选中滑块使用纯净卡片面 + 轻微投影在色调轨道内平滑滑动，减少多枚独立描边按钮的割裂感。
+ * 紧凑下划线 / 胶囊分段选择器（零阴影，用于时间窗口、主题等）。
  */
 @Composable
 fun <T> WorkshopSegmentedControl(
@@ -149,7 +256,6 @@ fun <T> WorkshopSegmentedControl(
     if (options.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val isDark = scheme.surface.luminance() < 0.5f
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
     val trackShape = RoundedCornerShape(12.dp)
     val thumbShape = RoundedCornerShape(9.dp)
@@ -173,30 +279,23 @@ fun <T> WorkshopSegmentedControl(
             val segmentWidth = maxWidth / count
             val thumbOffset by animateDpAsState(
                 targetValue = segmentWidth * selectedIndex,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
                 label = "segmentThumbOffset"
             )
-            // 滑动胶囊底板
-            Box(
+            Surface(
                 modifier = Modifier
                     .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                     .width(segmentWidth)
-                    .fillMaxHeight()
-                    .shadow(
-                        elevation = if (isDark) 0.dp else 1.5.dp,
-                        shape = thumbShape,
-                        ambientColor = Color.Black.copy(alpha = 0.14f),
-                        spotColor = Color.Black.copy(alpha = 0.14f)
-                    )
-                    .clip(thumbShape)
-                    .background(if (isDark) scheme.surfaceContainerHighest else scheme.surface)
-            )
+                    .fillMaxHeight(),
+                shape = thumbShape,
+                color = scheme.primary
+            ) {}
             Row(modifier = Modifier.fillMaxSize()) {
                 options.forEach { option ->
                     val isSelected = option == selected
                     val textColor by animateColorAsState(
-                        targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 180),
+                        targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                        animationSpec = tween(durationMillis = 150),
                         label = "segmentTextColor"
                     )
                     Row(
@@ -246,7 +345,7 @@ fun <T> WorkshopSegmentedControl(
 }
 
 /**
- * 紧凑型工坊胶囊搜索框：最小 48dp 无障碍触控高度，无外层浮动 Label 空白，适合列表顶部高频过滤。
+ * 宣纸白细线搜索框：白底 + 1dp 柔和细边，利落清爽，最小 48dp 热区。
  */
 @Composable
 fun WorkshopSearchField(
@@ -260,21 +359,22 @@ fun WorkshopSearchField(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
-        shape = RoundedCornerShape(999.dp),
-        color = scheme.surfaceContainerHigh
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.9f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(start = 16.dp, end = 4.dp),
+                .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                tint = scheme.primary,
+                modifier = Modifier.size(19.dp)
             )
             Spacer(Modifier.width(8.dp))
             Box(
@@ -285,7 +385,7 @@ fun WorkshopSearchField(
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -320,7 +420,7 @@ fun WorkshopSearchField(
 }
 
 /**
- * 材小管专属矢量图标：3D 打印挤出喷嘴 + 挤出耗材丝，替代原先容易误解的「水滴」图标。
+ * 材小管专属矢量图标：3D 打印挤出喷嘴 + 挤出耗材丝。
  */
 object WorkshopIcons {
     val FilamentNozzleOutlined: ImageVector by lazy {
@@ -331,7 +431,6 @@ object WorkshopIcons {
             viewportWidth = 24f,
             viewportHeight = 24f
         ).apply {
-            // 上部耗材进料管
             path(
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = 1.9f,
@@ -344,7 +443,6 @@ object WorkshopIcons {
                 lineTo(9f, 7f)
                 close()
             }
-            // 加热块 + 锥形喷嘴
             path(
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = 1.9f,
@@ -359,7 +457,6 @@ object WorkshopIcons {
                 lineTo(6.5f, 11.5f)
                 close()
             }
-            // 挤出的线材弧线
             path(
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = 1.9f,
@@ -385,7 +482,6 @@ object WorkshopIcons {
             viewportWidth = 24f,
             viewportHeight = 24f
         ).apply {
-            // 实心进料管
             path(fill = SolidColor(Color.Black)) {
                 moveTo(9f, 2.5f)
                 lineTo(15f, 2.5f)
@@ -393,7 +489,6 @@ object WorkshopIcons {
                 lineTo(9f, 6.2f)
                 close()
             }
-            // 实心加热块 + 喷嘴
             path(fill = SolidColor(Color.Black)) {
                 moveTo(6f, 7.2f)
                 lineTo(18f, 7.2f)
@@ -403,7 +498,6 @@ object WorkshopIcons {
                 lineTo(6f, 11.7f)
                 close()
             }
-            // 挤出的线材底线
             path(
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = 2.1f,
@@ -419,64 +513,5 @@ object WorkshopIcons {
                 lineTo(18f, 21f)
             }
         }.build()
-    }
-}
-
-@Preview(showBackground = true, name = "Workshop Components Light")
-@Composable
-private fun WorkshopPrimitivesLightPreview() {
-    MaterialMateTheme(mode = ThemeMode.LIGHT) {
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.background)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            WorkshopSegmentedControl(
-                options = listOf("耗材", "料盘"),
-                selected = "耗材",
-                label = { it },
-                onSelect = {}
-            )
-            WorkshopSearchField(
-                value = "",
-                onValueChange = {},
-                placeholder = "品牌 / 颜色 / 单号 / 料盘"
-            )
-            WorkshopCard {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Tactile Workshop Card", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text("6.42 kg · ¥164.79", style = MaterialTheme.typography.headlineMedium)
-                }
-            }
-        }
-    }
-}
-
-@Preview(showBackground = true, name = "Workshop Components Dark")
-@Composable
-private fun WorkshopPrimitivesDarkPreview() {
-    MaterialMateTheme(mode = ThemeMode.DARK) {
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.background)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            WorkshopSegmentedControl(
-                options = listOf("7 天", "30 天", "3 个月", "6 个月", "1 年"),
-                selected = "30 天",
-                label = { it },
-                onSelect = {}
-            )
-            WorkshopCard {
-                Column(Modifier.padding(16.dp)) {
-                    Text("深色工坊卡片", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text("330 g · ¥10.90", style = MaterialTheme.typography.headlineMedium)
-                }
-            }
-        }
     }
 }

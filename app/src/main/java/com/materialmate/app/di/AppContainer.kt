@@ -12,6 +12,7 @@ import com.materialmate.app.data.repository.StatsRepository
 import com.materialmate.app.data.settings.SettingsRepository
 import com.materialmate.app.data.update.AndroidAppVersionProvider
 import com.materialmate.app.data.update.AndroidUpdateInstaller
+import com.materialmate.app.data.update.AndroidUpdateNetworkChecker
 import com.materialmate.app.data.update.AndroidUpdateVerifier
 import com.materialmate.app.data.update.GitHubUpdateSource
 import com.materialmate.app.data.update.HttpUpdateDownloader
@@ -68,6 +69,7 @@ class AppContainer(context: Context) {
         installer = AndroidUpdateInstaller(applicationContext),
         preferences = settingsRepository,
         appVersionProvider = AndroidAppVersionProvider(applicationContext),
-        updateDirectory = File(applicationContext.cacheDir, "updates")
+        updateDirectory = File(applicationContext.cacheDir, "updates"),
+        networkChecker = AndroidUpdateNetworkChecker(applicationContext)
     )
 }

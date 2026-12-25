@@ -61,11 +61,17 @@ private const val SPOOL_FILTER_SQL =
         "AND (:pattern IS NULL OR (s.number || ' · ' || t.name) LIKE :pattern ESCAPE '!' " +
         "OR t.code LIKE :pattern ESCAPE '!' " +
         "OR (CASE WHEN s.exhausted = 1 THEN '已用尽' WHEN s.itemId IS NOT NULL THEN '已绑定' ELSE '空闲' END) LIKE :pattern ESCAPE '!' " +
-        "OR COALESCE(i.ticketNo, '') LIKE :pattern ESCAPE '!'))"
+        "OR COALESCE(i.ticketNo, '') LIKE :pattern ESCAPE '!' " +
+        "OR COALESCE(i.brandName, '') LIKE :pattern ESCAPE '!' " +
+        "OR COALESCE(i.typeName, '') LIKE :pattern ESCAPE '!' " +
+        "OR COALESCE(i.colorName, '') LIKE :pattern ESCAPE '!'))"
 
 private const val SPOOL_RECORD_SELECT =
     "SELECT s.*, t.name AS typeName, t.code AS typeCode, i.ticketNo AS materialTicketNo, " +
-        "i.status AS materialStatus, i.remainingGrams AS materialRemainingGrams FROM spool s " +
+        "i.status AS materialStatus, i.remainingGrams AS materialRemainingGrams, " +
+        "i.brandName AS materialBrandName, i.typeName AS materialTypeName, " +
+        "i.colorName AS materialColorName, i.colorHexes AS materialColorHexes, " +
+        "i.colorHex AS materialColorHex FROM spool s " +
         "JOIN spool_type t ON t.id = s.typeId LEFT JOIN inventory_item i ON i.id = s.itemId"
 
 @Dao
@@ -447,4 +453,22 @@ interface InventoryDao {
             "OR t.code LIKE :pattern ESCAPE '!')"
     )
     suspend fun availableSpoolCount(pattern: String?): Int
+
+    /**
+     * Bounded list of unbound rolls that can legally be attached to an idle spool:
+     * remaining > 0, status UNOPENED or IN_USE, and not currently linked by any spool.
+     */
+    @Query(
+        "SELECT i.* FROM inventory_item i " +
+            "LEFT JOIN spool s ON s.itemId = i.id " +
+            "WHERE s.id IS NULL AND i.remainingGrams > 0 " +
+            "AND i.status IN ('UNOPENED', 'IN_USE') " +
+            "AND (:pattern IS NULL OR i.ticketNo LIKE :pattern ESCAPE '!' " +
+            "OR i.brandName LIKE :pattern ESCAPE '!' " +
+            "OR i.typeName LIKE :pattern ESCAPE '!' " +
+            "OR i.colorName LIKE :pattern ESCAPE '!') " +
+            "ORDER BY CASE i.status WHEN 'IN_USE' THEN 0 ELSE 1 END, i.createdAt DESC " +
+            "LIMIT :limit"
+    )
+    suspend fun bindableUnboundItems(pattern: String?, limit: Int): List<InventoryItemEntity>
 }

@@ -104,6 +104,46 @@ class UpdateManagerTest {
     }
 
     @Test
+    fun wifiOnlyAutoDownloadPausesOnCellularAndPromptsUserConfirmation() {
+        val harness = Harness(networkType = UpdateNetworkType.CELLULAR)
+        harness.preferences.wifiOnlyAutoDownload.value = true
+        harness.preferences.autoUpdateEnabled.value = true
+
+        val state = harness.manager.state.value
+        assertEquals(1, harness.source.calls)
+        assertEquals(0, harness.downloader.calls)
+        assertEquals(UpdatePhase.Available(harness.release, awaitingCellularConfirmation = true), state.phase)
+        assertEquals(UpdateDialog.NewVersion(harness.release, onCellular = true), state.dialog)
+
+        // Manual confirmation downloads even on cellular
+        harness.manager.downloadUpdate()
+        assertEquals(1, harness.downloader.calls)
+        assertTrue(harness.manager.state.value.phase is UpdatePhase.Ready)
+    }
+
+    @Test
+    fun disablingWifiOnlyAllowsAutoDownloadOnCellular() {
+        val harness = Harness(networkType = UpdateNetworkType.CELLULAR)
+        harness.preferences.wifiOnlyAutoDownload.value = false
+        harness.preferences.autoUpdateEnabled.value = true
+
+        assertEquals(1, harness.source.calls)
+        assertEquals(1, harness.downloader.calls)
+        assertTrue(harness.manager.state.value.phase is UpdatePhase.Ready)
+    }
+
+    @Test
+    fun wifiNetworkAutoDownloadsNormallyWhenWifiOnlyEnabled() {
+        val harness = Harness(networkType = UpdateNetworkType.WIFI)
+        harness.preferences.wifiOnlyAutoDownload.value = true
+        harness.preferences.autoUpdateEnabled.value = true
+
+        assertEquals(1, harness.source.calls)
+        assertEquals(1, harness.downloader.calls)
+        assertTrue(harness.manager.state.value.phase is UpdatePhase.Ready)
+    }
+
+    @Test
     fun staleReadyFileIsReplacedBeforeDownloading() {
         val directory = tempFolder.newFolder("updates")
         val release = release("5.7")
@@ -324,7 +364,8 @@ class UpdateManagerTest {
         currentVersionName: String = "5.6",
         currentVersionCode: Long = 56,
         val release: UpdateRelease = release("5.7"),
-        directory: File? = null
+        directory: File? = null,
+        networkType: UpdateNetworkType = UpdateNetworkType.WIFI
     ) {
         val downloadDirectory: File = directory ?: tempFolder.newFolder()
         val preferences = FakePreferences(autoUpdateEnabled)
@@ -343,7 +384,8 @@ class UpdateManagerTest {
             appVersionProvider = versionProvider,
             updateDirectory = downloadDirectory,
             ioDispatcher = Dispatchers.Unconfined,
-            scope = scope
+            scope = scope,
+            networkChecker = UpdateNetworkChecker { networkType }
         )
 
         fun partialFile(versionName: String): File =
@@ -352,8 +394,12 @@ class UpdateManagerTest {
 
     private class FakePreferences(initial: Boolean) : UpdatePreferences {
         override val autoUpdateEnabled = MutableStateFlow(initial)
+        override val wifiOnlyAutoDownload = MutableStateFlow(true)
         override suspend fun setAutoUpdateEnabled(enabled: Boolean) {
             autoUpdateEnabled.value = enabled
+        }
+        override suspend fun setWifiOnlyAutoDownload(enabled: Boolean) {
+            wifiOnlyAutoDownload.value = enabled
         }
     }
 

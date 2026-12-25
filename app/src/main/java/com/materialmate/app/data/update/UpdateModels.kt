@@ -39,8 +39,11 @@ sealed interface UpdatePhase {
     data object Checking : UpdatePhase
     data class UpToDate(val remoteVersionName: String) : UpdatePhase
 
-    /** Newer release found while auto-update is off; waiting for the user to confirm download. */
-    data class Available(val release: UpdateRelease) : UpdatePhase
+    /** Newer release waiting for confirmation (either auto-update off or cellular with Wi-Fi-only on). */
+    data class Available(
+        val release: UpdateRelease,
+        val awaitingCellularConfirmation: Boolean = false
+    ) : UpdatePhase
 
     data class Downloading(
         val release: UpdateRelease,
@@ -63,7 +66,10 @@ sealed interface UpdatePhase {
 
 /** Modal questions shown above the app shell; dismissal never deletes a verified APK. */
 sealed interface UpdateDialog {
-    data class NewVersion(val release: UpdateRelease) : UpdateDialog
+    data class NewVersion(
+        val release: UpdateRelease,
+        val onCellular: Boolean = false
+    ) : UpdateDialog
     data class ReadyToInstall(val release: UpdateRelease, val sizeBytes: Long) : UpdateDialog
     data class DownloadFailed(val release: UpdateRelease, val message: String) : UpdateDialog
     data class InstallFailed(val release: UpdateRelease, val message: String) : UpdateDialog
@@ -71,6 +77,7 @@ sealed interface UpdateDialog {
 
 data class UpdateUiState(
     val autoUpdateEnabled: Boolean = false,
+    val wifiOnlyAutoDownload: Boolean = true,
     val phase: UpdatePhase = UpdatePhase.Idle,
     val dialog: UpdateDialog? = null
 )

@@ -25,6 +25,8 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val dynamicColorEnabled by container.settingsRepository.dynamicColorEnabled
                 .collectAsStateWithLifecycle(initialValue = false)
+            val onboardingCompleted by container.settingsRepository.onboardingCompleted
+                .collectAsStateWithLifecycle(initialValue = null)
 
             MaterialMateTheme(
                 mode = themeMode,
@@ -42,6 +44,12 @@ class MainActivity : ComponentActivity() {
                     onDynamicColorChange = { enabled ->
                         lifecycleScope.launch {
                             container.settingsRepository.setDynamicColorEnabled(enabled)
+                        }
+                    },
+                    onboardingCompleted = onboardingCompleted,
+                    onCompleteOnboarding = {
+                        lifecycleScope.launch {
+                            container.settingsRepository.setOnboardingCompleted(true)
                         }
                     }
                 )

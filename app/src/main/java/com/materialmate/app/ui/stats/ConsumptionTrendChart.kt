@@ -205,7 +205,7 @@ private fun DrawScope.trendPlotLayout(
     model: TrendChartModel,
     text: TrendChartTextLayouts
 ): TrendPlotLayout {
-    val labelGap = 6.dp.toPx()
+    val labelGap = 12.dp.toPx()
     val plotLeft = text.axisWidth.toFloat() + labelGap
     val plotRight = size.width - 4.dp.toPx()
     val plotTop = text.totalLabelHeight + 8.dp.toPx()
@@ -260,7 +260,7 @@ private fun DrawScope.drawTrendChart(
         )
     }
 
-    val corner = CornerRadius(4.dp.toPx())
+    val corner = CornerRadius(5.dp.toPx())
     val plotHeight = layout.plotBottom - layout.plotTop
     val span = (model.scaleMax - model.scaleMin).coerceAtLeast(0.0001)
     model.values.forEachIndexed { index, value ->
@@ -300,10 +300,10 @@ private fun DrawScope.drawYAxis(
     model.ticks.forEachIndexed { index, value ->
         val y = layout.plotBottom - ((value - model.scaleMin) / span).toFloat() * plotHeight
         drawLine(
-            color = gridColor,
+            color = gridColor.copy(alpha = 0.55f),
             start = Offset(layout.plotLeft, y),
             end = Offset(layout.plotRight, y),
-            strokeWidth = 1.dp.toPx()
+            strokeWidth = 0.75.dp.toPx()
         )
         val text = tickLayouts[index]
         drawText(
@@ -376,23 +376,23 @@ private fun DrawScope.drawAverageAtY(
     surfaceColor: Color
 ) {
     drawLine(
-        color = mutedColor,
+        color = mutedColor.copy(alpha = 0.65f),
         start = Offset(layout.plotLeft, y),
         end = Offset(layout.plotRight, y),
         strokeWidth = 1.dp.toPx(),
         pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
     )
-    val padH = 4.dp.toPx()
+    val padH = 5.dp.toPx()
     val padV = 1.5.dp.toPx()
     val pillW = averageLayout.size.width + padH * 2f
     val pillH = averageLayout.size.height + padV * 2f
     val pillX = (layout.plotRight - pillW).coerceAtLeast(layout.plotLeft)
     val pillY = (y - pillH - 2.dp.toPx()).coerceAtLeast(layout.plotTop)
     drawRoundRect(
-        color = surfaceColor.copy(alpha = 0.92f),
+        color = surfaceColor,
         topLeft = Offset(pillX, pillY),
         size = Size(pillW, pillH),
-        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+        cornerRadius = CornerRadius(999f, 999f)
     )
     drawText(
         textLayoutResult = averageLayout,

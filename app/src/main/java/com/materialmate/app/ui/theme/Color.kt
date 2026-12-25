@@ -3,98 +3,98 @@ package com.materialmate.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * 材小管「精致工坊工具风（Tactile Workshop）」统一色板。
+ * 材小管「清植手账（Leaf & Paper）」全新色板。
  *
- * 设计原则：
- * - 延续「松绿主色 + 暖赭辅色 + 微暖石墨中性底」品牌基因；
- * - 浅色模式以极淡工坊灰画布 (#F3F6F5) 托起纯净白卡 (#FFFFFF)，减少满屏 1dp 线框感；
- * - 深色模式以阶梯式深岩灰 (surfaceContainerLowest..Highest) 建立克制层级；
- * - 浅色 / 深色两套色板的全部 Material 3 角色显式赋值，禁止回退基线紫。
+ * 视觉定位：
+ * - 告别旧版偏青蓝的松绿，转为纯粹、明朗、有呼吸感的「鲜叶浅绿」主色系；
+ * - 浅色模式以微暖宣纸白 (#F6F8F4) 搭配清透嫩绿大色块 (#DCF2E2) 与 1dp 瑞士细线；
+ * - 深色模式以沉静苔墨黑 (#0E130F) 搭配柔光薄荷绿 (#7CD69E)，护眼且对比清晰；
+ * - 全应用零模糊阴影（Zero-elevation flat），所有文字对比度满足 WCAG AA+。
  */
 
-// ── 品牌主色：松绿（浅色）────────────────────────────────────────
-val BrandPrimaryLight = Color(0xFF00676B)
+// ── 品牌主色：鲜叶浅绿（浅色）────────────────────────────────────
+val BrandPrimaryLight = Color(0xFF287D4C)
 val BrandOnPrimaryLight = Color(0xFFFFFFFF)
-val BrandPrimaryContainerLight = Color(0xFFC4EAE7)
-val BrandOnPrimaryContainerLight = Color(0xFF002021)
+val BrandPrimaryContainerLight = Color(0xFFDCF2E2)
+val BrandOnPrimaryContainerLight = Color(0xFF0E351F)
 
-val BrandSecondaryLight = Color(0xFF476262)
+val BrandSecondaryLight = Color(0xFF476350)
 val BrandOnSecondaryLight = Color(0xFFFFFFFF)
-val BrandSecondaryContainerLight = Color(0xFFD2ECEA)
-val BrandOnSecondaryContainerLight = Color(0xFF052020)
+val BrandSecondaryContainerLight = Color(0xFFE3EFE5)
+val BrandOnSecondaryContainerLight = Color(0xFF132D1B)
 
-// ── 品牌辅色：暖赭（浅色，用于趋势警示 / 纸盘暖调点缀）──────────
-val BrandTertiaryLight = Color(0xFF8C4E22)
+// ── 品牌辅色：暖陶赭（浅色，与鲜叶绿自然互补，用于趋势上升/警示）──
+val BrandTertiaryLight = Color(0xFFB55D26)
 val BrandOnTertiaryLight = Color(0xFFFFFFFF)
-val BrandTertiaryContainerLight = Color(0xFFFDE4D0)
-val BrandOnTertiaryContainerLight = Color(0xFF331800)
+val BrandTertiaryContainerLight = Color(0xFFFDE9D8)
+val BrandOnTertiaryContainerLight = Color(0xFF3E1C04)
 
-// ── 中性色：工坊灰（浅色）────────────────────────────────────────
-val NeutralBackgroundLight = Color(0xFFF3F6F5)
-val NeutralOnBackgroundLight = Color(0xFF141B1A)
+// ── 中性色：微暖宣纸白（浅色）────────────────────────────────────
+val NeutralBackgroundLight = Color(0xFFF6F8F4)
+val NeutralOnBackgroundLight = Color(0xFF172119)
 val NeutralSurfaceLight = Color(0xFFFFFFFF)
-val NeutralOnSurfaceLight = Color(0xFF141B1A)
-val NeutralSurfaceVariantLight = Color(0xFFE7EEED)
-val NeutralOnSurfaceVariantLight = Color(0xFF4B5857)
-val NeutralOutlineLight = Color(0xFF73807F)
-val NeutralOutlineVariantLight = Color(0xFFD4DFDE)
-val NeutralSurfaceTintLight = Color(0xFF00676B)
-val NeutralInverseSurfaceLight = Color(0xFF212A29)
-val NeutralInverseOnSurfaceLight = Color(0xFFF0F4F3)
-val NeutralInversePrimaryLight = Color(0xFF73DCE0)
+val NeutralOnSurfaceLight = Color(0xFF172119)
+val NeutralSurfaceVariantLight = Color(0xFFEBF0E9)
+val NeutralOnSurfaceVariantLight = Color(0xFF536357)
+val NeutralOutlineLight = Color(0xFF7B8C7E)
+val NeutralOutlineVariantLight = Color(0xFFDDE4DA)
+val NeutralSurfaceTintLight = Color(0xFF287D4C)
+val NeutralInverseSurfaceLight = Color(0xFF1B261E)
+val NeutralInverseOnSurfaceLight = Color(0xFFF1F5EF)
+val NeutralInversePrimaryLight = Color(0xFF8BE0A9)
 
 val NeutralSurfaceContainerLowestLight = Color(0xFFFFFFFF)
-val NeutralSurfaceContainerLowLight = Color(0xFFF7FAF9)
-val NeutralSurfaceContainerLight = Color(0xFFEDF2F1)
-val NeutralSurfaceContainerHighLight = Color(0xFFE6ECEB)
-val NeutralSurfaceContainerHighestLight = Color(0xFFDFE6E5)
-val NeutralSurfaceDimLight = Color(0xFFD6DDDC)
-val NeutralSurfaceBrightLight = Color(0xFFF7FAF9)
+val NeutralSurfaceContainerLowLight = Color(0xFFFAFBF8)
+val NeutralSurfaceContainerLight = Color(0xFFEFF3EC)
+val NeutralSurfaceContainerHighLight = Color(0xFFE6ECE3)
+val NeutralSurfaceContainerHighestLight = Color(0xFFDDE5DA)
+val NeutralSurfaceDimLight = Color(0xFFD8E0D5)
+val NeutralSurfaceBrightLight = Color(0xFFFCFDFA)
 
-val ErrorLight = Color(0xFFC62828)
+val ErrorLight = Color(0xFFC2382B)
 val ErrorOnLight = Color(0xFFFFFFFF)
-val ErrorContainerLight = Color(0xFFFFDAD6)
-val ErrorOnContainerLight = Color(0xFF410002)
+val ErrorContainerLight = Color(0xFFFFE2DE)
+val ErrorOnContainerLight = Color(0xFF470803)
 val ScrimLight = Color(0xFF000000)
 
-// ── 品牌主色：松绿（深色）────────────────────────────────────────
-val BrandPrimaryDark = Color(0xFF6EDAE0)
-val BrandOnPrimaryDark = Color(0xFF00373A)
-val BrandPrimaryContainerDark = Color(0xFF064F54)
-val BrandOnPrimaryContainerDark = Color(0xFFC4EAE7)
+// ── 品牌主色：柔光薄荷绿（深色）──────────────────────────────────
+val BrandPrimaryDark = Color(0xFF7CD69E)
+val BrandOnPrimaryDark = Color(0xFF0B381E)
+val BrandPrimaryContainerDark = Color(0xFF19422A)
+val BrandOnPrimaryContainerDark = Color(0xFFC9F2D7)
 
-val BrandSecondaryDark = Color(0xFFB0CCCB)
-val BrandOnSecondaryDark = Color(0xFF1A3535)
-val BrandSecondaryContainerDark = Color(0xFF274242)
-val BrandOnSecondaryContainerDark = Color(0xFFD2ECEA)
+val BrandSecondaryDark = Color(0xFFADC9B4)
+val BrandOnSecondaryDark = Color(0xFF1A3321)
+val BrandSecondaryContainerDark = Color(0xFF223326)
+val BrandOnSecondaryContainerDark = Color(0xFFD5EEDB)
 
-// ── 品牌辅色：暖赭（深色）────────────────────────────────────────
-val BrandTertiaryDark = Color(0xFFF5B87F)
-val BrandOnTertiaryDark = Color(0xFF492403)
-val BrandTertiaryContainerDark = Color(0xFF5D320E)
-val BrandOnTertiaryContainerDark = Color(0xFFFDE4D0)
+// ── 品牌辅色：暖陶赭（深色）──────────────────────────────────────
+val BrandTertiaryDark = Color(0xFFF5BA85)
+val BrandOnTertiaryDark = Color(0xFF492405)
+val BrandTertiaryContainerDark = Color(0xFF5A3110)
+val BrandOnTertiaryContainerDark = Color(0xFFFDE9D8)
 
-// ── 中性色：深岩灰（深色）────────────────────────────────────────
-val NeutralBackgroundDark = Color(0xFF0E1312)
-val NeutralOnBackgroundDark = Color(0xFFE2E8E7)
-val NeutralSurfaceDark = Color(0xFF161D1C)
-val NeutralOnSurfaceDark = Color(0xFFE2E8E7)
-val NeutralSurfaceVariantDark = Color(0xFF252F2E)
-val NeutralOnSurfaceVariantDark = Color(0xFFAAB8B7)
-val NeutralOutlineDark = Color(0xFF7E8D8C)
-val NeutralOutlineVariantDark = Color(0xFF2C3635)
-val NeutralSurfaceTintDark = Color(0xFF6EDAE0)
-val NeutralInverseSurfaceDark = Color(0xFFE2E8E7)
-val NeutralInverseOnSurfaceDark = Color(0xFF1A2221)
-val NeutralInversePrimaryDark = Color(0xFF00676B)
+// ── 中性色：苔墨黑（深色）────────────────────────────────────────
+val NeutralBackgroundDark = Color(0xFF0E130F)
+val NeutralOnBackgroundDark = Color(0xFFE4ECE4)
+val NeutralSurfaceDark = Color(0xFF151C16)
+val NeutralOnSurfaceDark = Color(0xFFE4ECE4)
+val NeutralSurfaceVariantDark = Color(0xFF222C24)
+val NeutralOnSurfaceVariantDark = Color(0xFF9FB0A2)
+val NeutralOutlineDark = Color(0xFF738577)
+val NeutralOutlineVariantDark = Color(0xFF29342B)
+val NeutralSurfaceTintDark = Color(0xFF7CD69E)
+val NeutralInverseSurfaceDark = Color(0xFFE4ECE4)
+val NeutralInverseOnSurfaceDark = Color(0xFF151D17)
+val NeutralInversePrimaryDark = Color(0xFF287D4C)
 
-val NeutralSurfaceContainerLowestDark = Color(0xFF0A0E0D)
-val NeutralSurfaceContainerLowDark = Color(0xFF141B1A)
-val NeutralSurfaceContainerDark = Color(0xFF1B2322)
-val NeutralSurfaceContainerHighDark = Color(0xFF232C2B)
-val NeutralSurfaceContainerHighestDark = Color(0xFF2C3635)
-val NeutralSurfaceDimDark = Color(0xFF0E1312)
-val NeutralSurfaceBrightDark = Color(0xFF343F3E)
+val NeutralSurfaceContainerLowestDark = Color(0xFF0A0E0B)
+val NeutralSurfaceContainerLowDark = Color(0xFF121813)
+val NeutralSurfaceContainerDark = Color(0xFF1B241D)
+val NeutralSurfaceContainerHighDark = Color(0xFF232E25)
+val NeutralSurfaceContainerHighestDark = Color(0xFF2B382E)
+val NeutralSurfaceDimDark = Color(0xFF0E130F)
+val NeutralSurfaceBrightDark = Color(0xFF334136)
 
 val ErrorDark = Color(0xFFFFB4AB)
 val ErrorOnDark = Color(0xFF690005)

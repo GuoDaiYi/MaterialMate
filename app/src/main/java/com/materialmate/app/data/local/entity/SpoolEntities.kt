@@ -49,7 +49,12 @@ data class SpoolRecord(
     val typeCode: String,
     val materialTicketNo: String?,
     val materialStatus: String?,
-    val materialRemainingGrams: Int?
+    val materialRemainingGrams: Int?,
+    val materialBrandName: String? = null,
+    val materialTypeName: String? = null,
+    val materialColorName: String? = null,
+    val materialColorHexes: String? = null,
+    val materialColorHex: String? = null
 ) {
     val number: String get() = spool.number
     val isAvailable: Boolean get() = spool.itemId == null && !spool.exhausted
@@ -59,4 +64,10 @@ data class SpoolRecord(
         else -> "空闲"
     }
     val displayName: String get() = "$number · $typeName"
+    val materialColorHexList: List<String>
+        get() = materialColorHexes
+            ?.split("|")
+            ?.filter { it.isNotBlank() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(materialColorHex?.takeIf { it.isNotBlank() })
 }

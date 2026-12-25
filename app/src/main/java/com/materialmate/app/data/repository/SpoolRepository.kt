@@ -54,6 +54,21 @@ class SpoolRepository(private val database: AppDatabase) {
         createSpool(SpoolAssignment.New(typeId, detachable), itemId = null)
     }
 
+    /** 批量登记 1–20 个同种类同属性的空料盘，编号按序递增并在同一事务内写入。 */
+    suspend fun addSpools(typeId: Long, detachable: Boolean, count: Int): List<String> = database.withTransaction {
+        require(count in 1..20) { "单次登记数量需在 1–20 之间" }
+        List(count) { createSpool(SpoolAssignment.New(typeId, detachable), itemId = null) }
+    }
+
+    /** 允许修正空闲料盘的可拆/不可拆属性，避免手滑选错只能删除重登。 */
+    suspend fun updateDetachable(spoolId: Long, detachable: Boolean) = database.withTransaction {
+        val spool = requireSpool(spoolId)
+        require(spool.itemId == null && !spool.exhausted) { "仅空闲料盘可修改可拆属性" }
+        if (spool.detachable != detachable) {
+            dao.updateSpool(spool.copy(detachable = detachable))
+        }
+    }
+
     // 由耗材入库事务调用；任一盘失效时，整批耗材、料盘及流水号一并回滚。
     internal suspend fun assignInbound(item: InventoryItemEntity, assignment: SpoolAssignment) {
         when (assignment) {

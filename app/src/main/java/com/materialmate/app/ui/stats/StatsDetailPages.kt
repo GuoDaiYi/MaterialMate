@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -35,8 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -84,7 +86,7 @@ import java.time.format.DateTimeFormatter
 /* ────────────────────────── 二级详情：共用骨架 ────────────────────────── */
 
 /**
- * 独立二级页顶栏：接管顶部状态栏安全区与返回操作，消除「双顶栏 + 底栏常驻」割裂感。
+ * 清植手账风格二级页头部：圆润返回按钮 + 鲜叶绿眉题 + 左对齐大标题，直接呼吸在宣纸白背景上。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,44 +97,54 @@ private fun DetailTopBar(
     onBack: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    TopAppBar(
-        title = {
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(scheme.background)
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "返回数据统计"
+                    contentDescription = "返回数据统计",
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-        },
-        scrollBehavior = scrollBehavior,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = scheme.background,
-            scrolledContainerColor = scheme.surfaceContainer,
-            titleContentColor = scheme.onBackground,
-            navigationIconContentColor = scheme.onBackground
-        )
-    )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+    }
 }
 
 @Composable
@@ -164,8 +176,8 @@ private fun AdaptiveDetailBody(
 
 @Composable
 private fun DetailCard(content: @Composable () -> Unit) {
-    WorkshopCard(cornerRadius = 20.dp) {
-        Column(modifier = Modifier.padding(16.dp)) { content() }
+    WorkshopCard(cornerRadius = 22.dp) {
+        Column(modifier = Modifier.padding(18.dp)) { content() }
     }
 }
 
@@ -263,60 +275,72 @@ internal fun PriceDetailPage(
 @Composable
 private fun PriceDetailSummary(spec: SpecPrice) {
     val scheme = MaterialTheme.colorScheme
-    DetailCard {
-        Text(
-            text = "最新采购价",
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.primaryContainer
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = "${money(spec.latestCentsPerKg)}/kg",
-                style = MaterialTheme.typography.headlineSmall.tnum(),
-                fontWeight = FontWeight.Bold
+                text = "最新采购价",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary
             )
-            Spacer(Modifier.width(10.dp))
-            PriceChangeLabel(
-                changePercent = spec.changePercent,
-                hasChange = spec.points.size >= 2
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(thickness = 0.5.dp, color = scheme.outlineVariant)
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DetailMetric(
-                label = "加权均价",
-                value = "${money(spec.averageCentsPerKg)}/kg",
-                modifier = Modifier.weight(1f)
-            )
-            DetailMetric(
-                label = "首次采购",
-                value = "${money(spec.firstCentsPerKg)}/kg",
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DetailMetric(
-                label = "累计采购",
-                value = "${spec.purchases.size} 笔 · ${spec.purchaseRolls} 卷",
-                modifier = Modifier.weight(1f)
-            )
-            DetailMetric(
-                label = "累计金额",
-                value = money(spec.purchaseAmountCents),
-                modifier = Modifier.weight(1f)
-            )
-        }
-        if (spec.purchaseGrams > 0) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "累计重量 ${Formatters.gramsToKgWithUnit(spec.purchaseGrams)}",
-                style = MaterialTheme.typography.labelSmall.tnum(),
-                color = scheme.onSurfaceVariant
-            )
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${money(spec.latestCentsPerKg)}/kg",
+                    style = MaterialTheme.typography.headlineMedium.tnum(),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onPrimaryContainer
+                )
+                Spacer(Modifier.width(10.dp))
+                PriceChangeLabel(
+                    changePercent = spec.changePercent,
+                    hasChange = spec.points.size >= 2
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surface.copy(alpha = 0.72f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DetailMetric(
+                            label = "加权均价",
+                            value = "${money(spec.averageCentsPerKg)}/kg",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DetailMetric(
+                            label = "首次采购",
+                            value = "${money(spec.firstCentsPerKg)}/kg",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DetailMetric(
+                            label = "累计采购",
+                            value = "${spec.purchases.size} 笔 · ${spec.purchaseRolls} 卷",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DetailMetric(
+                            label = "累计金额",
+                            value = money(spec.purchaseAmountCents),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (spec.purchaseGrams > 0) {
+                        Text(
+                            text = "累计重量 ${Formatters.gramsToKgWithUnit(spec.purchaseGrams)}",
+                            style = MaterialTheme.typography.labelSmall.tnum(),
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -528,43 +552,51 @@ internal fun ColorDetailPage(
 @Composable
 private fun ColorDetailHero(detail: ColorStockDetail, displayColor: Color) {
     val scheme = MaterialTheme.colorScheme
-    DetailCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.primaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .width(20.dp)
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(scheme.surfaceContainerHigh)
-                    .border(0.75.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
-                    .padding(3.dp)
+                    .width(24.dp)
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.surface.copy(alpha = 0.85f))
+                    .padding(4.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(displayColor)
-                        .border(0.75.dp, scheme.outline.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .border(0.5.dp, scheme.outline.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "剩余总量",
                     style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = Formatters.gramsToKgUpToTwoDecimalsWithUnit(detail.remainingGrams),
-                    style = MaterialTheme.typography.headlineSmall.tnum(),
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.displaySmall.tnum(),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onPrimaryContainer
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "${detail.rolls} 卷 · 估值 ${money(detail.valueCents)}",
                     style = MaterialTheme.typography.bodySmall.tnum(),
-                    color = scheme.onSurfaceVariant
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
             }
         }
@@ -892,11 +924,17 @@ private fun UsageDetailRow(row: UsageDetail) {
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = "${row.grams} g",
-                style = MaterialTheme.typography.titleSmall.tnum(),
+                text = "-${row.grams} g",
+                style = MaterialTheme.typography.labelLarge.tnum(),
                 fontWeight = FontWeight.Bold,
-                maxLines = 1
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = Formatters.centsToYuanWithSymbol(row.costCents),
                 style = MaterialTheme.typography.labelSmall.tnum(),

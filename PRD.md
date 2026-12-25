@@ -1,5 +1,7 @@
 # 材小管（MaterialMate）产品需求文档（PRD）
 
+> **v6.1（2026-12-25）发布说明**：本次推出「清植手账（Leaf & Paper）」全新视觉体系、料盘系统全链路优化、Google One 风格 5 页动态新手引导与仅 Wi-Fi 自动下载更新，`versionCode 61 / versionName "6.1"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **「清植手账」全新 UI**：保持浅绿品牌主色（浅色 `#287D4C` / 深色 `#7CD69E`），全应用改用零阴影纸感层次、Editorial 顶栏、`FloatingLeafDock` 悬浮胶囊底栏、下划线分段标签、Pantone 色卡式颜色库存网格与开放式账本排版；同步更新入库单、消耗 Bento 看板、库存树形展开、数据详情二级页、单卷详情与「关于」弹窗等二级界面视觉。② **料盘系统交互与逻辑升级**：`SpoolRecord` 新增已绑耗材摘要（品牌 / 种类 / 颜色 / 短单号 / 剩余克数）；库存页「料盘」支持点击顶部状态卡片快筛（空闲 / 已绑定 / 已用尽）、状态色左侧竖条、单页 `SpoolDetails` 抽屉直接绑定耗材 / 跳转耗材详情 / 空闲盘切换可拆属性、单页效果预览退绑抽屉与 1–20 批量新增料盘；批量入库料盘弹窗新增快捷预设（全部无料盘 / 全用新原厂盘 / 自动选空盘 / 统一新盘）。③ **Google One 风格动态新手引导**：首次启动自动展示 5 页沉浸式动态舞台（流动极光背景、双轨星环与**完整旋转 App 图标**、扇形展开扫光入库卡、精确同心水波与彗星尾迹的料盘三态轨、挤出波浪丝的 3D 喷嘴与倒计时撤回条、极光面积折线图与旋转加密盾），支持跳过及在设置页随时重新打开。④ **仅 Wi-Fi 自动下载更新**：新增 `ACCESS_NETWORK_STATE` 与 `AndroidUpdateNetworkChecker`；设置页「自动更新」下新增「仅 Wi-Fi 自动下载」（默认开启），蜂窝网络下暂停自动下载并弹出提醒，用户手动确认「使用流量下载」后可继续下载。⑤ 自动化：JVM **245 / 245**（35 套件）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 源码告警、`assembleDebug` 与 R8 `assembleRelease` 成功；模拟器完成欢迎页图标与三态水波、深浅主题、1.3× 字体与五标签冒烟验证（`logcat` 0 FATAL / ANR）。
+>
 > **v5.8（2026-12-24）发布说明**：本次参照 Google 官方 Android 设计指南（`developer.android.google.cn/design`）对全应用体验做系统对齐，`versionCode 58 / versionName "5.8"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **边到边与系统栏**：`enableEdgeToEdge` 随应用浅/深色主题动态同步透明状态栏与导航栏，API 29+ 关闭底部三按钮导航对比度薄纱层；冷启动窗口背景色与 Compose 画布一致；主壳层与数据二级页 `TopAppBar` 接入 `pinnedScrollBehavior()`，滚动时平滑过渡至 `surfaceContainer`；正文尊重横向 `displayCutout` 安全区，`MainActivity` 配置 `adjustResize` 并为入库页与全部底部抽屉补齐 `imePadding()` / `navigationBarsPadding()`。② **自适应布局与导航**：按官方窗口宽度断点（Compact `< 600dp` / Medium `600–839dp` / Expanded `≥ 840dp`）自动切换底部 `NavigationBar`（M3 `surfaceContainer` 色调容器 + `labelMedium` 标签）与大屏侧边 `NavigationRail`，并在中/大屏对表单、设置与列表内容施加最大可读宽度约束（`640–840dp` 居中）。③ **预测性返回**：Manifest 启用 `enableOnBackInvokedCallback`，数据二级详情页（采购记录 / 颜色库存详情）升级为 `PredictiveBackHandler`，支持边缘侧滑实时缩放（`100% → 90%`）、圆角（`0 → 24dp`）与位移预览及取消回弹。④ **主题与形状令牌**：新增统一 `WorkshopShapes` 接入 `MaterialTheme.shapes`；Android 12+ 设置页「外观主题」新增可选「动态配色」（Material You 壁纸取色，默认关闭保留品牌松绿配色，API `< 31` 自动回退静态品牌色）；全应用 `ModalBottomSheet` 统一 `surfaceContainerLow` 表面层级，`SpoolStock` 统一 `WorkshopCard`。⑤ **无障碍与交互可达性**：全应用交互按钮、搜索框、分段器、步进器、备注框、入库确认、分组/消耗/字典操作与采购记录入口触控目标统一 `≥ 48dp`；移除 `10.sp` 微缩字号并提升副标题对比度；补齐分组 `heading()`、折叠 `stateDescription` 与卡片 `mergeDescendants` 语义及轻微触感反馈；消耗页列表向下滚动超过内联按钮后悬浮显示扩展型「添加消耗」FAB。⑥ 自动化：JVM **242 / 242**（35 套件，新增 `AdaptiveLayoutTest` 3 项、`PredictiveBackMotionTest` 2 项）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 问题、`assembleDebug` 与 R8 `assembleRelease` 成功。
 >
 > **v5.7（2026-12-22）发布说明**：本次新增可选的「应用自动更新」，`versionCode 57 / versionName "5.7"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **无需自建服务器**：直接使用项目公开的 GitHub Releases 作为更新源，匿名读取最新稳定版并流式下载 APK；不依赖自建下载服务或第三方 SDK。② **用户可选、默认关闭**：设置页「外观主题」下方新增精简的「自动更新」卡片，仅保留图标、标题、当前版本、开关、必要动态状态与按钮；开启后启动/打开开关即自动检查、下载并在校验通过后弹窗提示安装，关闭开关立即停止自动任务并清理临时下载文件；关闭状态仍可手动检查，发现新版本先展示说明与「下载并安装 / 暂不更新」，确认后才下载。③ **安全校验与系统安装**：只接受 HTTPS；下载后校验附件大小、GitHub SHA-256（发布提供时）、包名、版本名、签名证书连续性与严格递增的 `versionCode`，通过后才经 FileProvider 交给系统安装器，用户确认安装、不静默安装；处理未知来源授权返回、失败重试、取消清理与缓存复用。④ **验收与文档**：JVM **237 / 237**（33 套件）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 问题、`assembleDebug` 与 R8 `assembleRelease` 成功；API 35 模拟器完成自动更新真实升级流程、五标签核心烟测、深浅主题与 1.3× 字体抽查，`logcat` 0 FATAL / ANR；同步更新 PRD / README。详见第 5.7 节。
@@ -24,8 +26,8 @@
 | 产品形态 | 原生 Android 应用（APK） |
 | 目标用户 | 学校兴趣社团 3D 打印室耗材管理人员 |
 | 核心定位 | 极简、以离线为核心、开箱即用的打印耗材库存登记与管理工具 |
-| 版本 | v5.8 |
-| 更新日期 | 2026-12-24 |
+| 版本 | v6.1 |
+| 更新日期 | 2026-12-25 |
 
 ## 2. 产品概述
 

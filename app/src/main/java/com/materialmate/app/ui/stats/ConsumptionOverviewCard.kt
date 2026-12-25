@@ -78,53 +78,61 @@ internal fun ConsumptionOverviewCard(
     onMetricChange: (TrendMetric) -> Unit,
     onSelectBucket: (Int) -> Unit
 ) {
-    WorkshopCard(cornerRadius = 22.dp) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "消耗总览",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { heading() }
-                )
-                Text(
-                    text = "用量 · 花费",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            TrendRangeSelector(range = range, onRangeChange = onRangeChange)
+    WorkshopCard(cornerRadius = 24.dp) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 双色调杂志卡头：上半段鲜嫩浅绿承托大数字，下半段纯白承托柱图
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "消耗总览",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() }
+                    )
+                    Text(
+                        text = "用量 · 花费",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+                TrendRangeSelector(range = range, onRangeChange = onRangeChange)
 
-            // 上方数值区保留 v5.2 的原动画：仅时间窗口变化时整组数字纵向滚轮；
-            // 口径切换不重播，同窗口数据刷新通过 contentKey = range 不重播。
-            AnimatedContent(
-                targetState = trend,
-                transitionSpec = { trendOverviewTotalTransition() },
-                contentKey = { it.range },
-                modifier = Modifier.fillMaxWidth().clipToBounds(),
-                label = "trendOverviewHero"
-            ) { animatedTrend ->
-                TrendHero(trend = animatedTrend)
+                AnimatedContent(
+                    targetState = trend,
+                    transitionSpec = { trendOverviewTotalTransition() },
+                    contentKey = { it.range },
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    label = "trendOverviewHero"
+                ) { animatedTrend ->
+                    TrendHero(trend = animatedTrend)
+                }
             }
 
-            // 只有下方图表区在「时间窗口」变化时横向滑入 / 滑出，方向跟随分段顺序
-            // （左→右为前进，右→左为返回）；同一窗口内切换「用量 / 金额」只更新
-            // 目标态数据，柱形图原地直接变化高度，不触发横向滑动；上方数值区不参与横移。
             AnimatedContent(
                 targetState = TrendChartPage(trend = trend, metric = metric),
                 transitionSpec = { trendChartPageTransition() },
                 contentKey = { it.trend.range },
-                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clipToBounds(),
                 label = "trendOverviewChart"
             ) { page ->
                 val pageTrend = page.trend
                 val pageMetric = page.metric
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -135,7 +143,7 @@ internal fun ConsumptionOverviewCard(
                                 useKg = pageMetric == TrendMetric.USAGE && pageTrend.totalUsageGrams >= 1000
                             ),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
@@ -178,15 +186,47 @@ private fun TrendRangeSelector(
     range: StatsRange,
     onRangeChange: (StatsRange) -> Unit
 ) {
-    WorkshopSegmentedControl(
-        options = StatsRange.consumptionTrendRanges,
-        selected = range,
-        label = { it.label },
-        onSelect = onRangeChange,
-        trackHeight = 34.dp,
-        touchHeight = 48.dp,
-        modifier = Modifier.padding(top = 4.dp)
-    )
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surface.copy(alpha = 0.62f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        StatsRange.consumptionTrendRanges.forEach { option ->
+            val isSelected = option == range
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isSelected) scheme.primary else Color.Transparent)
+                    .clickable {
+                        if (!isSelected) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onRangeChange(option)
+                    }
+                    .semantics {
+                        selected = isSelected
+                        role = Role.Tab
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) scheme.onPrimary else scheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 /** 主数字区：总量（kg）+ 折合金额 + 日均（克 / 元）与较前一等长窗口的暖赭 / 松绿变化徽标。 */
@@ -195,23 +235,25 @@ private fun TrendRangeSelector(
 private fun TrendHero(trend: DataStats) {
     val overview = trend.overview
     val scheme = MaterialTheme.colorScheme
-    Column(modifier = Modifier.padding(top = 8.dp)) {
+    Column(modifier = Modifier.padding(top = 12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text(
                 text = Formatters.gramsToKgWithUnit(trend.totalUsageGrams),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
+                color = scheme.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "折合 ${money(trend.totalUsageCostCents)}",
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = scheme.primary,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 5.dp)
             )
         }
         FlowRow(
@@ -222,7 +264,7 @@ private fun TrendHero(trend: DataStats) {
             Text(
                 text = "日均 ${overview.averageDailyGrams} g · 折合 ${money(overview.averageDailyCostCents)}/天",
                 style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant
+                color = scheme.onPrimaryContainer.copy(alpha = 0.78f)
             )
             // 完全空数据（本期与上期都没有消耗）时不显示「上期无消耗」，避免新装用户误以为漏记。
             overview.comparison
@@ -318,8 +360,8 @@ private fun TrendMetricToggle(
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .height(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(scheme.surfaceVariant)
+                .clip(RoundedCornerShape(10.dp))
+                .background(scheme.surfaceContainer)
         )
         Row(modifier = Modifier.fillMaxSize()) {
             TrendMetric.entries.forEach { option ->

@@ -44,7 +44,8 @@ class UpdateManager(
     private val appVersionProvider: AppVersionProvider,
     private val updateDirectory: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val networkChecker: UpdateNetworkChecker = UpdateNetworkChecker { UpdateNetworkType.WIFI }
 ) {
     private val _state = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
@@ -58,6 +59,13 @@ class UpdateManager(
 
     init {
         scope.launch {
+            preferences.wifiOnlyAutoDownload
+                .distinctUntilChanged()
+                .collect { wifiOnly ->
+                    _state.update { it.copy(wifiOnlyAutoDownload = wifiOnly) }
+                }
+        }
+        scope.launch {
             preferences.autoUpdateEnabled
                 .distinctUntilChanged()
                 .collect { enabled -> applyPreference(enabled) }
@@ -67,6 +75,11 @@ class UpdateManager(
     /** Persists the opt-in switch. The active state updates when DataStore emits the new value. */
     fun setAutoUpdateEnabled(enabled: Boolean) {
         scope.launch { preferences.setAutoUpdateEnabled(enabled) }
+    }
+
+    /** Persists whether auto-downloads require Wi-Fi (cellular shows a confirmation prompt). */
+    fun setWifiOnlyAutoDownload(enabled: Boolean) {
+        scope.launch { preferences.setWifiOnlyAutoDownload(enabled) }
     }
 
     /** Explicit user request: always allowed, even when auto-update is off. */
@@ -306,6 +319,18 @@ class UpdateManager(
         val readyFile = readyFile(release.versionName)
         if (isUsableReadyFile(readyFile, release)) {
             showReady(release, readyFile)
+            return
+        }
+
+        val onCellular = networkChecker.currentNetwork() == UpdateNetworkType.CELLULAR
+        if (_state.value.wifiOnlyAutoDownload && onCellular) {
+            _state.update {
+                it.copy(
+                    phase = UpdatePhase.Available(release, awaitingCellularConfirmation = true),
+                    dialog = UpdateDialog.NewVersion(release, onCellular = true)
+                )
+            }
+            emitMessage("检测到移动网络，已暂停自动下载，确认后可使用流量下载")
             return
         }
         downloadAndPrepare(release)

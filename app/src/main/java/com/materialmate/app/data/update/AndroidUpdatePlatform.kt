@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -156,5 +158,27 @@ class AndroidAppVersionProvider(context: Context) : AppVersionProvider {
             versionName = packageInfo.versionName.orEmpty(),
             versionCode = versionCode
         )
+    }
+}
+
+/**
+ * Classifies active connectivity so automatic APK downloads stay on Wi-Fi/unmetered
+ * networks when the user enables "仅 Wi-Fi 自动下载".
+ */
+class AndroidUpdateNetworkChecker(context: Context) : UpdateNetworkChecker {
+    private val appContext = context.applicationContext
+
+    override fun currentNetwork(): UpdateNetworkType {
+        val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return UpdateNetworkType.OTHER
+        val network = manager.activeNetwork ?: return UpdateNetworkType.NONE
+        val capabilities = manager.getNetworkCapabilities(network) ?: return UpdateNetworkType.NONE
+        return when {
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> UpdateNetworkType.CELLULAR
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> UpdateNetworkType.WIFI
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> UpdateNetworkType.OTHER
+            else -> UpdateNetworkType.NONE
+        }
     }
 }

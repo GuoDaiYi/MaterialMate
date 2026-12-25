@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -269,50 +271,35 @@ fun ConsumeScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 6.dp,
-                end = 16.dp,
+                start = 20.dp,
+                top = 4.dp,
+                end = 20.dp,
                 bottom = if (showScrollFab) 84.dp else 20.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            item(key = "today-card") {
-                TodayConsumptionCard(
+            item(key = "today-bento") {
+                ConsumeBentoHero(
                     grams = state.todayGrams.takeIf { state.dataLoaded },
                     costCents = state.todayCostCents.takeIf { state.dataLoaded },
-                    todayCount = todayRecordCount
+                    todayCount = todayRecordCount,
+                    onAddClick = viewModel::openAdd,
+                    modifier = Modifier.padding(bottom = 18.dp)
                 )
-            }
-
-            item(key = "add-action") {
-                Button(
-                    onClick = viewModel::openAdd,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "添加消耗",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
             }
 
             item(key = "records-header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp, start = 2.dp, end = 2.dp),
+                        .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "全部消耗",
+                        text = "全部记录",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier
                             .weight(1f)
                             .semantics { heading() }
@@ -321,7 +308,8 @@ fun ConsumeScreen(
                         Text(
                             text = "共 ${state.totalConsumeCount} 条",
                             style = MaterialTheme.typography.labelMedium.tnum(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -341,17 +329,38 @@ fun ConsumeScreen(
             } else {
                 groupedConsumptions.forEach { (day, records) ->
                     item(key = "day-$day") {
-                        Text(
-                            text = formatConsumeDayHeader(day, today),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatConsumeDayHeader(day, today),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${records.size} 笔",
+                                style = MaterialTheme.typography.labelSmall.tnum(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                    items(records, key = { it.id }) { record ->
+                    itemsIndexed(records, key = { _, it -> it.id }) { index, record ->
                         ConsumptionRow(
                             record = record,
+                            isFirst = index == 0,
+                            isLast = index == records.lastIndex,
                             onAdjust = { viewModel.openAdjust(record.id) },
                             onDelete = { viewModel.openDelete(record.id) }
                         )
@@ -474,50 +483,194 @@ fun ConsumeScreen(
 }
 
 /**
- * 一级菜单里的一条消耗记录（v5.2 起不再有单独的只读「全部消耗」抽屉）。
- *
- * 左：色标 + 品牌 · 种类 + 短卷号 / 颜色 / 料盘 + 时间与事件后剩余快照；右：本次克数与
- * 「调整」入口。行尾的删除图标始终可点，打开二次确认弹窗；不可调整的记录（耗材已删除 /
- * 已废弃 / 已散盘）只显示原因，但仍可删除——仓库会只删流水，不改动这些卷的库存。
+ * 不对称 Bento Hero：左侧大块鲜嫩浅绿今日克数卡，右侧上下叠放「折合花费」白卡与「+ 添加消耗」实心行动块。
+ */
+@Composable
+private fun ConsumeBentoHero(
+    grams: Long?,
+    costCents: Long?,
+    todayCount: Int?,
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val gramsValue = grams?.toString() ?: "—"
+    val costText = costCents?.let { Formatters.centsToYuanWithSymbol(it) } ?: "—"
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(1.25f)
+                .fillMaxHeight()
+                .semantics(mergeDescendants = true) {},
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.primaryContainer
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "今日消耗",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (todayCount != null) {
+                        Text(
+                            text = if (todayCount == 0) "暂无" else "$todayCount 笔",
+                            style = MaterialTheme.typography.labelSmall.tnum(),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.surface.copy(alpha = 0.65f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = gramsValue,
+                        style = MaterialTheme.typography.displaySmall.tnum(),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onPrimaryContainer,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "g",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(bottom = 5.dp)
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "折合花费",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = costText,
+                        style = MaterialTheme.typography.titleLarge.tnum(),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
+            Surface(
+                onClick = onAddClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primary
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "添加消耗",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 开放式手账流水行：直接排布在宣纸白背景上，零卡片套框，右侧以浅绿数值徽标凸显消耗克数。
  */
 @Composable
 private fun ConsumptionRow(
     record: ConsumptionRecord,
+    isFirst: Boolean,
+    isLast: Boolean,
     onAdjust: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
-    WorkshopCard(
-        cornerRadius = 16.dp,
-        onClick = if (record.editable) onAdjust else null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (record.editable) Modifier.clickable(onClick = onAdjust) else Modifier
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, top = 11.dp, bottom = 11.dp, end = 4.dp),
+                .padding(top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 18.dp)
+            ColorDots(hexes = record.hexes.ifEmpty { FALLBACK_DOT }, size = 22.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${record.brandName} · ${record.typeName}",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(1.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = record.materialLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${record.displayTime} · 余 ${record.remainingAfter} g",
+                    text = "${record.materialLine} · ${record.displayTime} · 余 ${record.remainingAfter} g",
                     style = MaterialTheme.typography.labelSmall.tnum(),
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
@@ -527,24 +680,21 @@ private fun ConsumptionRow(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "${record.grams} g",
-                    style = MaterialTheme.typography.titleMedium.tnum(),
+                    text = "-${record.grams} g",
+                    style = MaterialTheme.typography.labelLarge.tnum(),
                     fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                    maxLines = 1
+                    color = scheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(scheme.primaryContainer.copy(alpha = 0.72f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
                 if (!record.editable) {
                     Text(
                         text = record.uneditableReason ?: "不可调整",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                } else {
-                    Text(
-                        text = "点按调整",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.primary.copy(alpha = 0.85f),
                         maxLines = 1
                     )
                 }
@@ -594,6 +744,13 @@ private fun ConsumptionRow(
                     )
                 }
             }
+        }
+        if (!isLast) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 34.dp),
+                thickness = 1.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.65f)
+            )
         }
     }
 }
@@ -1446,22 +1603,17 @@ private fun AmountChip(
     val shape = RoundedCornerShape(999.dp)
     val scheme = MaterialTheme.colorScheme
     val background by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else scheme.surface,
-        animationSpec = tween(180),
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
+        animationSpec = tween(160),
         label = "amountChipBackground"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary else scheme.outlineVariant,
-        animationSpec = tween(180),
-        label = "amountChipBorder"
     )
     val content by animateColorAsState(
         targetValue = when {
             !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
-            selected -> scheme.onPrimaryContainer
+            selected -> scheme.primary
             else -> scheme.onSurfaceVariant
         },
-        animationSpec = tween(180),
+        animationSpec = tween(160),
         label = "amountChipContent"
     )
     Box(
@@ -1469,15 +1621,14 @@ private fun AmountChip(
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(background)
-            .border(1.dp, borderColor, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            style = MaterialTheme.typography.labelLarge.tnum(),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = content,
             maxLines = 1
         )
@@ -1508,37 +1659,40 @@ private fun EmptyConsumeState(
     title: String,
     description: String
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 32.dp, bottom = 24.dp),
+            .padding(top = 40.dp, bottom = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .size(64.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(scheme.primaryContainer.copy(alpha = 0.55f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.History,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp)
+                tint = scheme.primary,
+                modifier = Modifier.size(30.dp)
             )
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface
         )
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
+            modifier = Modifier.padding(horizontal = 24.dp)
         )
     }
 }

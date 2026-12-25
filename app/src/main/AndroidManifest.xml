@@ -4,6 +4,8 @@
 
     <!-- Used only for GitHub Releases update checks/downloads when enabled or explicitly requested. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Used to detect Wi-Fi vs cellular before automatic update downloads. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Lets the user hand a verified update APK to the system package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

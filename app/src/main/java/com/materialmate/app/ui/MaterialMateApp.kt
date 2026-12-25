@@ -1,16 +1,26 @@
 package com.materialmate.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -18,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.BarChart
@@ -30,9 +41,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -40,11 +48,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,9 +60,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -67,8 +77,10 @@ import com.materialmate.app.ui.consume.ConsumeScreen
 import com.materialmate.app.ui.inbound.InboundScreen
 import com.materialmate.app.ui.inbound.InboundViewModel
 import com.materialmate.app.ui.inventory.InventoryScreen
+import com.materialmate.app.ui.onboarding.OnboardingOverlay
 import com.materialmate.app.ui.settings.SettingsScreen
 import com.materialmate.app.ui.stats.StatsScreen
+import com.materialmate.app.ui.theme.EditorialHeader
 import com.materialmate.app.ui.theme.WindowWidthClass
 import com.materialmate.app.ui.theme.WorkshopIcons
 import com.materialmate.app.ui.theme.adaptiveContentMaxWidth
@@ -76,6 +88,7 @@ import com.materialmate.app.ui.update.GlobalUpdateDialogHost
 
 private enum class AppDestination(
     val label: String,
+    val eyebrow: String,
     val title: String,
     val outlinedIcon: ImageVector,
     val filledIcon: ImageVector,
@@ -83,6 +96,7 @@ private enum class AppDestination(
 ) {
     Inbound(
         label = "入库",
+        eyebrow = "NEW SPOOL",
         title = "登记入库",
         outlinedIcon = Icons.Outlined.AddCircleOutline,
         filledIcon = Icons.Filled.AddCircle,
@@ -90,25 +104,29 @@ private enum class AppDestination(
     ),
     Consume(
         label = "消耗",
-        title = "登记消耗",
+        eyebrow = "PRINT LOG",
+        title = "消耗台账",
         outlinedIcon = WorkshopIcons.FilamentNozzleOutlined,
         filledIcon = WorkshopIcons.FilamentNozzleFilled
     ),
     Inventory(
         label = "库存",
-        title = "库存管理",
+        eyebrow = "STOCK ROOM",
+        title = "耗材仓库",
         outlinedIcon = Icons.Outlined.Inventory2,
         filledIcon = Icons.Filled.Inventory2
     ),
     Stats(
         label = "数据",
-        title = "数据统计",
+        eyebrow = "INSIGHTS",
+        title = "统计洞察",
         outlinedIcon = Icons.Outlined.BarChart,
         filledIcon = Icons.Filled.BarChart
     ),
     Settings(
         label = "设置",
-        title = "设置",
+        eyebrow = "WORKSHOP",
+        title = "工坊设置",
         outlinedIcon = Icons.Outlined.Settings,
         filledIcon = Icons.Filled.Settings,
         isFormOrSettings = true
@@ -122,22 +140,19 @@ fun MaterialMateApp(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     dynamicColorEnabled: Boolean = false,
-    onDynamicColorChange: (Boolean) -> Unit = {}
+    onDynamicColorChange: (Boolean) -> Unit = {},
+    onboardingCompleted: Boolean? = true,
+    onCompleteOnboarding: () -> Unit = {}
 ) {
     val inboundViewModel: InboundViewModel = viewModel(factory = InboundViewModel.factory(container))
     val snackbarHostState = remember { SnackbarHostState() }
     var currentScreen by rememberSaveable { mutableStateOf(AppDestination.Inbound) }
     var statsDetailOpen by rememberSaveable { mutableStateOf(false) }
+    var replayingOnboarding by rememberSaveable { mutableStateOf(false) }
     val pageState = rememberSaveableStateHolder()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val showOnboarding = replayingOnboarding || onboardingCompleted == false
 
-    LaunchedEffect(currentScreen) {
-        // 切换一级页面时重置顶栏滚动位移，避免上一个页面的滚动状态带到新页面。
-        scrollBehavior.state.contentOffset = 0f
-    }
-
-    // 进入数据页二级详情（采购记录 / 颜色详情）时，隐藏全局顶栏与导航组件，
-    // 让二级页接管完整返回顶栏，彻底消除「双顶栏 + 导航常驻」的层级割裂。
+    // 进入数据页二级详情（采购记录 / 颜色详情）时，隐藏全局标题与悬浮坞。
     val hideGlobalChrome = currentScreen == AppDestination.Stats && statsDetailOpen
 
     BackHandler(enabled = currentScreen != AppDestination.Inbound && !hideGlobalChrome) {
@@ -155,129 +170,100 @@ fun MaterialMateApp(
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useRail && !hideGlobalChrome) {
-                NavigationRail(
-                    containerColor = scheme.surfaceContainer,
-                    contentColor = scheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .windowInsetsPadding(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.Start)
-                        )
-                ) {
-                    Box(
+                Row(modifier = Modifier.fillMaxHeight()) {
+                    NavigationRail(
+                        containerColor = scheme.surfaceContainerLow,
+                        contentColor = scheme.onSurface,
                         modifier = Modifier
                             .fillMaxHeight()
-                            .statusBarsPadding()
-                            .navigationBarsPadding(),
-                        contentAlignment = Alignment.Center
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Start)
+                            )
                     ) {
-                        androidx.compose.foundation.layout.Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .navigationBarsPadding(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            AppDestination.entries.forEach { destination ->
-                                val isSelected = destination == currentScreen
-                                NavigationRailItem(
-                                    selected = isSelected,
-                                    onClick = {
-                                        if (destination != currentScreen) {
-                                            currentScreen = destination
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
-                                            contentDescription = destination.label,
-                                            modifier = Modifier.size(22.dp)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AppDestination.entries.forEach { destination ->
+                                    val isSelected = destination == currentScreen
+                                    NavigationRailItem(
+                                        selected = isSelected,
+                                        onClick = {
+                                            if (destination != currentScreen) {
+                                                currentScreen = destination
+                                            }
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
+                                                contentDescription = destination.label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = destination.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = scheme.onPrimary,
+                                            selectedTextColor = scheme.primary,
+                                            indicatorColor = scheme.primary,
+                                            unselectedIconColor = scheme.onSurfaceVariant,
+                                            unselectedTextColor = scheme.onSurfaceVariant
                                         )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = destination.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = scheme.onSecondaryContainer,
-                                        selectedTextColor = scheme.onSurface,
-                                        indicatorColor = scheme.secondaryContainer,
-                                        unselectedIconColor = scheme.onSurfaceVariant,
-                                        unselectedTextColor = scheme.onSurfaceVariant
                                     )
-                                )
+                                }
                             }
                         }
                     }
+                    VerticalDivider(
+                        thickness = 1.dp,
+                        color = scheme.outlineVariant.copy(alpha = 0.7f)
+                    )
                 }
             }
 
             Scaffold(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    .fillMaxHeight(),
                 containerColor = scheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     if (!hideGlobalChrome) {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    text = currentScreen.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.semantics { heading() }
-                                )
-                            },
-                            scrollBehavior = scrollBehavior,
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = scheme.background,
-                                scrolledContainerColor = scheme.surfaceContainer,
-                                titleContentColor = scheme.onBackground
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(scheme.background)
+                                .statusBarsPadding()
+                        ) {
+                            EditorialHeader(
+                                eyebrow = currentScreen.eyebrow,
+                                title = currentScreen.title
                             )
-                        )
+                        }
                     }
                 },
                 bottomBar = {
                     if (!hideGlobalChrome && !useRail) {
-                        NavigationBar(
-                            containerColor = scheme.surfaceContainer,
-                            tonalElevation = 0.dp
-                        ) {
-                            AppDestination.entries.forEach { destination ->
-                                val isSelected = destination == currentScreen
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = {
-                                        if (destination != currentScreen) {
-                                            currentScreen = destination
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
-                                            contentDescription = destination.label,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = destination.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = scheme.onSecondaryContainer,
-                                        selectedTextColor = scheme.onSurface,
-                                        indicatorColor = scheme.secondaryContainer,
-                                        unselectedIconColor = scheme.onSurfaceVariant,
-                                        unselectedTextColor = scheme.onSurfaceVariant
-                                    )
-                                )
+                        FloatingLeafDock(
+                            current = currentScreen,
+                            onSelect = { destination ->
+                                if (destination != currentScreen) {
+                                    currentScreen = destination
+                                }
                             }
-                        }
+                        )
                     }
                 },
                 snackbarHost = {
@@ -289,6 +275,7 @@ fun MaterialMateApp(
                     ) { data ->
                         Snackbar(
                             snackbarData = data,
+                            shape = RoundedCornerShape(16.dp),
                             containerColor = scheme.inverseSurface,
                             contentColor = scheme.inverseOnSurface,
                             actionColor = scheme.inversePrimary,
@@ -338,7 +325,8 @@ fun MaterialMateApp(
                                     themeMode = themeMode,
                                     onThemeModeChange = onThemeModeChange,
                                     dynamicColorEnabled = dynamicColorEnabled,
-                                    onDynamicColorChange = onDynamicColorChange
+                                    onDynamicColorChange = onDynamicColorChange,
+                                    onOpenOnboarding = { replayingOnboarding = true }
                                 )
                             }
                         }
@@ -348,6 +336,101 @@ fun MaterialMateApp(
         }
     }
 
+    if (showOnboarding) {
+        OnboardingOverlay(
+            onFinish = {
+                replayingOnboarding = false
+                if (onboardingCompleted == false) {
+                    onCompleteOnboarding()
+                }
+            }
+        )
+    }
+
     // Update prompts are application-level and must appear regardless of the selected tab.
     GlobalUpdateDialogHost(manager = container.updateManager)
+}
+
+/**
+ * 悬浮胶囊底坞（Floating Leaf Dock）：
+ * 完全取代传统通栏 M3 NavigationBar。零阴影纯平白胶囊 + 1dp 细线框，
+ * 选中项以鲜叶绿实心胶囊反白高亮，轻量利落、辨识度极高。
+ */
+@Composable
+private fun FloatingLeafDock(
+    current: AppDestination,
+    onSelect: (AppDestination) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(scheme.background)
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(999.dp),
+            color = scheme.surface,
+            border = BorderStroke(1.dp, scheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppDestination.entries.forEach { destination ->
+                    val isSelected = destination == current
+                    val bgColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.primary else Color.Transparent,
+                        animationSpec = tween(160),
+                        label = "dockBg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                        animationSpec = tween(160),
+                        label = "dockContent"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(bgColor)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelect(destination) }
+                            )
+                            .semantics {
+                                selected = isSelected
+                                role = Role.Tab
+                            }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) destination.filledIcon else destination.outlinedIcon,
+                            contentDescription = destination.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = destination.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = contentColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

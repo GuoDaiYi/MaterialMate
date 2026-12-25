@@ -7,9 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -99,6 +101,8 @@ import com.materialmate.app.ui.components.FilterMenuChip
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.SpoolPickerField
 import com.materialmate.app.ui.components.StatusDialog
+import com.materialmate.app.ui.components.filamentDisplayColor
+import com.materialmate.app.ui.theme.EditorialUnderlineTabs
 import com.materialmate.app.ui.theme.WorkshopCard
 import com.materialmate.app.ui.theme.WorkshopInsetBlock
 import com.materialmate.app.ui.theme.WorkshopSearchField
@@ -131,19 +135,111 @@ fun InventoryScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        WorkshopSegmentedControl(
+        EditorialUnderlineTabs(
             options = listOf(false, true),
             selected = showSpools,
             label = { if (it) "料盘" else "耗材" },
             onSelect = { showSpools = it },
-            trackHeight = 36.dp,
-            touchHeight = 48.dp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 20.dp)
         )
         tabs.SaveableStateProvider(showSpools) {
             if (showSpools) SpoolStock(state, viewModel)
             else MaterialStock(state, viewModel)
         }
+    }
+
+    // 反向跳转：从「料盘详情」点按绑定耗材卡直接打开该卷详情，并完整支持维护操作。
+    var jumpedEditing by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var jumpedStatus by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var jumpedDeleting by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    var jumpedRestoring by remember { mutableStateOf<InventoryItemEntity?>(null) }
+    state.jumpedMaterialDetail?.let { item ->
+        val spool = state.spoolByItemId[item.id]
+            ?: state.spoolTab.spools.firstOrNull { it.spool.itemId == item.id }
+        RollDetailsSheet(
+            item = item,
+            spool = spool,
+            onDismiss = viewModel::closeJumpedMaterial,
+            onAdjust = {
+                viewModel.closeJumpedMaterial()
+                jumpedRestoring = it
+            },
+            onEditInfo = {
+                viewModel.closeJumpedMaterial()
+                jumpedEditing = it
+            },
+            onChangeStatus = {
+                viewModel.closeJumpedMaterial()
+                jumpedStatus = it
+            },
+            onDelete = {
+                viewModel.closeJumpedMaterial()
+                jumpedDeleting = it
+            },
+            onSpool = spool?.let { s -> { viewModel.openSpool(s.spool.id) } }
+        )
+    }
+    jumpedRestoring?.let { item ->
+        AlertDialog(
+            onDismissRequest = { jumpedRestoring = null },
+            title = { Text("恢复散盘") },
+            text = {
+                Text(
+                    if (item.remainingGrams == 0) "将 ${item.ticketNo} 恢复为「已用尽」并保留 0 g。"
+                    else "将 ${item.ticketNo} 恢复为「已使用」并保留 ${item.remainingGrams} g，需要绑定一个料盘。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.restoreLooseMaterial(item)
+                    jumpedRestoring = null
+                }) { Text("恢复") }
+            },
+            dismissButton = { TextButton(onClick = { jumpedRestoring = null }) { Text("取消") } }
+        )
+    }
+    jumpedEditing?.let { item ->
+        MaterialInfoDialog(
+            item = item,
+            dictionaries = state.dictionaries,
+            spoolText = materialSpoolText(item, state.spoolByItemId[item.id] ?: state.spoolTab.spools.firstOrNull { it.spool.itemId == item.id }),
+            onDismiss = { jumpedEditing = null },
+            onConfirm = { info ->
+                viewModel.updateMaterial(item, info)
+                jumpedEditing = null
+            }
+        )
+    }
+    jumpedStatus?.let { item ->
+        val spool = state.spoolByItemId[item.id] ?: state.spoolTab.spools.firstOrNull { it.spool.itemId == item.id }
+        StatusDialog(
+            ticketNo = item.ticketNo,
+            initialStatus = MaterialStatus.fromStorage(item.status),
+            initialReason = item.discardReason,
+            spoolNumber = spool?.number,
+            onDismiss = { jumpedStatus = null },
+            onConfirm = { status, reason ->
+                viewModel.updateStatus(item, status, reason)
+                jumpedStatus = null
+            }
+        )
+    }
+    jumpedDeleting?.let { item ->
+        val spool = state.spoolByItemId[item.id] ?: state.spoolTab.spools.firstOrNull { it.spool.itemId == item.id }
+        LinkedDeletionDialog(
+            title = "删除耗材",
+            message = "确定删除 ${item.ticketNo} 吗？",
+            keepLabel = spool?.let { "仅删除耗材，保留料盘 ${it.number}" },
+            deleteBothLabel = "同时删除关联料盘",
+            keepExplanation = spool?.let {
+                if (it.spool.detachable) "料盘将回到空闲。" else "料盘将变为已用尽。"
+            }.orEmpty(),
+            onDismissRequest = { jumpedDeleting = null },
+            onConfirm = { deleteSpool ->
+                viewModel.delete(item, spool, deleteSpool)
+                jumpedDeleting = null
+            }
+        )
     }
 }
 
@@ -182,7 +278,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
     ) {
             item {
                 Box(
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 ) {
                     InventoryStatsBar(state.stats)
                 }
@@ -196,7 +292,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                         viewModel.onQueryChange(searchInput)
                     },
                     placeholder = "搜索品牌 / 颜色 / 单号 / 料盘",
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
 
@@ -204,7 +300,7 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -255,22 +351,36 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
                     items = group.items,
                     key = { it.id }
                 ) { item ->
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        val spool = state.spoolByItemId[item.id]
-                        RollCard(
-                            item = item,
-                            spool = spool,
-                            onOpenDetails = { detailsItem = it },
-                            onChangeStatus = { statusItem = it },
-                            onSpool = when {
-                                spool != null -> { { viewModel.openSpool(spool.spool.id) } }
-                                canBindSpool(item) -> { {
-                                    bindingItem = item
-                                    viewModel.openSpoolPicker()
-                                } }
-                                else -> null
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max)
+                            .padding(horizontal = 20.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 14.dp, end = 12.dp)
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                         )
+                        Box(modifier = Modifier.weight(1f)) {
+                            val spool = state.spoolByItemId[item.id]
+                            RollCard(
+                                item = item,
+                                spool = spool,
+                                onOpenDetails = { detailsItem = it },
+                                onChangeStatus = { statusItem = it },
+                                onSpool = when {
+                                    spool != null -> { { viewModel.openSpool(spool.spool.id) } }
+                                    canBindSpool(item) -> { {
+                                        bindingItem = item
+                                        viewModel.openSpoolPicker()
+                                    } }
+                                    else -> null
+                                }
+                            )
+                        }
                     }
                 }
                 if (group.hasMoreItems) {
@@ -501,73 +611,82 @@ private fun MaterialStock(state: InventoryUiState, viewModel: InventoryViewModel
 
 @Composable
 private fun InventoryStatsBar(stats: InventoryStats) {
-    WorkshopInsetBlock(cornerRadius = 16.dp) {
-        Row(
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .weight(1.35f)
+                .fillMaxHeight()
+                .semantics(mergeDescendants = true) {},
+            shape = RoundedCornerShape(22.dp),
+            color = scheme.primaryContainer
         ) {
-            SummaryCell(
-                label = "卷数",
-                value = "${stats.rollCount}",
-                modifier = Modifier.weight(1f)
-            )
-            SummaryDivider()
-            SummaryCell(
-                label = "剩余",
-                value = Formatters.gramsToKgWithUnit(stats.remainingGrams.toLong()),
-                modifier = Modifier.weight(1f)
-            )
-            SummaryDivider()
-            SummaryCell(
-                label = "估值",
-                value = Formatters.centsToYuanWithSymbol(stats.estimatedValueCents),
-                modifier = Modifier.weight(1f)
-            )
-            SummaryDivider()
-            SummaryCell(
-                label = "种类",
-                value = "${stats.typeCount}",
-                modifier = Modifier.weight(1f)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "剩余总量",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = Formatters.gramsToKgWithUnit(stats.remainingGrams.toLong()),
+                    style = MaterialTheme.typography.headlineSmall.tnum(),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${stats.rollCount} 卷 · ${stats.typeCount} 种",
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                    maxLines = 1
+                )
+            }
+        }
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .semantics(mergeDescendants = true) {},
+            shape = RoundedCornerShape(22.dp),
+            color = scheme.surface,
+            border = BorderStroke(1.dp, scheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "库存估值",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurfaceVariant
+                )
+                Text(
+                    text = Formatters.centsToYuanWithSymbol(stats.estimatedValueCents),
+                    style = MaterialTheme.typography.titleLarge.tnum(),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
-}
-
-@Composable
-private fun SummaryCell(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.semantics(mergeDescendants = true) {},
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.tnum(),
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun SummaryDivider() {
-    Box(
-        modifier = Modifier
-            .height(22.dp)
-            .width(0.5.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant)
-    )
 }
 
 internal val InventoryItemEntity.typeLabel: String
@@ -592,27 +711,36 @@ private fun InventoryGroupHeader(
         }
     }
 
-    // 折叠态为干净圆角工坊卡片；展开吸顶时底部圆角 + 轻色差背景，清晰承托滚动单卷。
+    // 折叠态为扁平圆角白卡；展开吸顶时采用微色差底色 + 底部细边线承托滚动单卷，零阴影开销。
     val headerShape = if (expanded) {
         RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
     } else {
-        RoundedCornerShape(18.dp)
+        RoundedCornerShape(20.dp)
     }
     val containerColor = if (expanded) {
         if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
     } else {
         scheme.surface
     }
-    val borderColor = if (isDark) {
-        scheme.outlineVariant.copy(alpha = 0.85f)
-    } else {
-        scheme.outlineVariant.copy(alpha = 0.6f)
+    val borderColor = scheme.outlineVariant.copy(
+        alpha = if (isDark) 0.65f else 0.45f
+    )
+
+    val accentColor = remember(group.colorHexes, isDark, scheme.onSurface, scheme.onSurfaceVariant, scheme.primary) {
+        val hex = group.colorHexes.firstOrNull()
+        if (hex.isNullOrBlank()) scheme.primary
+        else filamentDisplayColor(
+            hex = hex,
+            isDark = isDark,
+            onSurface = scheme.onSurface,
+            onSurfaceVariant = scheme.onSurfaceVariant
+        )
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (expanded) Modifier else Modifier.padding(horizontal = 16.dp))
+            .then(if (expanded) Modifier else Modifier.padding(horizontal = 20.dp))
     ) {
         Surface(
             modifier = Modifier
@@ -631,42 +759,45 @@ private fun InventoryGroupHeader(
                 ),
             shape = headerShape,
             color = containerColor,
-            shadowElevation = when {
-                isDark -> 0.dp
-                expanded -> 2.dp
-                else -> 1.dp
-            },
-            border = BorderStroke(0.5.dp, borderColor)
+            border = BorderStroke(1.dp, borderColor)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
+                    .height(IntrinsicSize.Max),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 左侧色标条：一眼按真实线材色扫视货架
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(scheme.surfaceContainer),
-                    contentAlignment = Alignment.Center
+                        .width(5.dp)
+                        .fillMaxHeight()
+                        .background(accentColor)
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SpoolGauge(
-                        hexes = group.colorHexes,
-                        percent = percent,
-                        size = 42.dp,
-                        paintSeed = group.storageKey.hashCode()
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
+                SpoolGauge(
+                    hexes = group.colorHexes,
+                    percent = percent,
+                    size = 44.dp,
+                    paintSeed = group.storageKey.hashCode()
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ColorDots(hexes = group.colorHexes, size = 10.dp)
-                        Spacer(Modifier.width(5.dp))
+                        if (group.colorHexes.size > 1) {
+                            ColorDots(hexes = group.colorHexes, size = 11.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(
                             text = "${group.brandName} · ${group.typeName}",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -684,7 +815,7 @@ private fun InventoryGroupHeader(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = "${group.remainingGrams} g",
@@ -701,19 +832,15 @@ private fun InventoryGroupHeader(
                     )
                 }
                 if (handleToggle != null) {
-                    IconButton(
-                        onClick = handleToggle,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = if (expanded) "收起" else "展开",
-                            modifier = Modifier.size(20.dp),
-                            tint = scheme.onSurfaceVariant
-                        )
-                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = scheme.onSurfaceVariant
+                    )
                 }
-                // 整组删除收进更多菜单，避免与展开箭头紧邻导致误触 99 卷整组删除
+                // 整组删除收进更多菜单，避免与展开手势紧邻误触
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
@@ -746,6 +873,7 @@ private fun InventoryGroupHeader(
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -807,14 +935,14 @@ private fun RollCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(4.dp)
+                            .height(5.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(MaterialTheme.colorScheme.outlineVariant)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(percent / 100f)
-                                .height(4.dp)
+                                .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(MaterialTheme.colorScheme.primary)
                         )
@@ -896,22 +1024,33 @@ internal fun StatusChip(
 
 @Composable
 private fun EmptyState(isEmptyInventory: Boolean, hasFilter: Boolean) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 48.dp),
+            .padding(top = 44.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Inventory2,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(48.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(scheme.primaryContainer.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Inventory2,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(30.dp)
+            )
+        }
         Text(
             text = if (isEmptyInventory) "暂无库存" else "没有找到匹配的库存",
-            style = MaterialTheme.typography.titleMedium
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface
         )
         Text(
             text = when {
@@ -920,7 +1059,7 @@ private fun EmptyState(isEmptyInventory: Boolean, hasFilter: Boolean) {
                 else -> "换个关键词试试"
             },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = scheme.onSurfaceVariant
         )
     }
 }
