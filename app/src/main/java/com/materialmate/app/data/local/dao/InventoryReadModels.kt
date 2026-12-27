@@ -52,3 +52,25 @@ data class SpoolTotalsRow(
     val bound: Int,
     val exhausted: Int
 )
+
+/**
+ * Bounded roll projection for the in-app AI assistant's read-only search tool.
+ * Uses id-authoritative dictionary names and joins the bound spool number so
+ * the assistant never triggers N+1 queries or full-table loads.
+ */
+data class AiRollLookupRow(
+    val id: String,
+    val ticketNo: String,
+    val brandName: String,
+    val typeName: String,
+    val subtypeName: String,
+    val colorName: String,
+    val unitWeightGrams: Int,
+    val remainingGrams: Int,
+    val unitPriceCents: Int,
+    val inboundDate: String,
+    val note: String,
+    val status: String,
+    val discardReason: String,
+    val boundSpoolNumber: String?
+)

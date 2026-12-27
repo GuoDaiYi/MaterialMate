@@ -86,6 +86,32 @@ interface InventoryDao {
     @Query("SELECT * FROM inventory_item WHERE ticketNo = :ticketNo")
     suspend fun findByTicket(ticketNo: String): InventoryItemEntity
 
+    @Query("SELECT * FROM inventory_item WHERE ticketNo = :ticketNo COLLATE NOCASE LIMIT 1")
+    suspend fun findByTicketOrNull(ticketNo: String): InventoryItemEntity?
+
+    /**
+     * Bounded read-only search projection for the in-app AI assistant. Reuses
+     * the same id-authoritative dictionary names and literal LIKE predicate as
+     * the inventory page while joining the bound spool number in one statement.
+     */
+    @Query(
+        "SELECT i.id AS id, i.ticketNo AS ticketNo, $EFFECTIVE_BRAND AS brandName, " +
+            "$EFFECTIVE_TYPE AS typeName, $EFFECTIVE_SUBTYPE AS subtypeName, " +
+            "i.colorName AS colorName, i.unitWeightGrams AS unitWeightGrams, " +
+            "i.remainingGrams AS remainingGrams, i.unitPriceCents AS unitPriceCents, " +
+            "i.inboundDate AS inboundDate, i.note AS note, i.status AS status, " +
+            "i.discardReason AS discardReason, s.number AS boundSpoolNumber " +
+            "FROM inventory_item i LEFT JOIN spool s ON s.itemId = i.id " +
+            "WHERE $ROLL_MATCH_SQL " +
+            "ORDER BY CASE i.status WHEN 'IN_USE' THEN 0 WHEN 'UNOPENED' THEN 1 ELSE 2 END, " +
+            "i.createdAt DESC LIMIT :limit"
+    )
+    suspend fun searchRollsForAi(
+        statusFilter: String?,
+        pattern: String?,
+        limit: Int
+    ): List<AiRollLookupRow>
+
     @Query("UPDATE inventory_item SET spoolRegistered = 1, version = version + 1 WHERE id = :id")
     suspend fun markSpoolRegistered(id: String)
 

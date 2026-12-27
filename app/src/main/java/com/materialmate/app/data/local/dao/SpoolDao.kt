@@ -27,6 +27,9 @@ interface SpoolDao {
     @Query("SELECT * FROM spool_type ORDER BY id")
     fun observeTypes(): Flow<List<SpoolTypeEntity>>
 
+    @Query("SELECT * FROM spool_type ORDER BY id")
+    suspend fun getTypes(): List<SpoolTypeEntity>
+
     @Query("SELECT * FROM spool_type WHERE id = :id")
     suspend fun findType(id: Long): SpoolTypeEntity?
 
@@ -62,6 +65,9 @@ interface SpoolDao {
 
     @Query("SELECT * FROM spool WHERE id = :id")
     suspend fun findSpool(id: Long): SpoolEntity?
+
+    @Query("SELECT * FROM spool WHERE number = :number COLLATE NOCASE LIMIT 1")
+    suspend fun findByNumber(number: String): SpoolEntity?
 
     @Query("SELECT * FROM spool WHERE itemId = :itemId")
     suspend fun findByItem(itemId: String): SpoolEntity?

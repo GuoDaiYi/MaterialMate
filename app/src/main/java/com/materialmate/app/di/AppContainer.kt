@@ -1,6 +1,13 @@
 package com.materialmate.app.di
 
 import android.content.Context
+import com.materialmate.app.data.ai.AiAgentEngine
+import com.materialmate.app.data.ai.AiClient
+import com.materialmate.app.data.ai.AiConfigRepository
+import com.materialmate.app.data.ai.AiSecretStore
+import com.materialmate.app.data.ai.AiWarehouseToolbox
+import com.materialmate.app.data.ai.AndroidKeystoreSecretCipher
+import com.materialmate.app.data.ai.OpenAiCompatibleClient
 import com.materialmate.app.data.backup.BackupManager
 import com.materialmate.app.data.local.AppDatabase
 import com.materialmate.app.data.repository.ConsumeQueryRepository
@@ -56,6 +63,36 @@ class AppContainer(context: Context) {
 
     /** Local password-encrypted backup/restore; owns no Activity/UI references. */
     val backupManager: BackupManager = BackupManager(applicationContext, database)
+
+    /**
+     * Encrypted API key store in app-private storage (AndroidKeyStore AES-256-GCM).
+     * Never persisted in Room DB, `.mmbak` backups, or cloud backups.
+     */
+    val aiSecretStore: AiSecretStore = AiSecretStore(
+        secretFile = File(applicationContext.filesDir, "ai_secret.bin"),
+        cipher = AndroidKeystoreSecretCipher()
+    )
+
+    val aiConfigRepository: AiConfigRepository = AiConfigRepository(
+        context = applicationContext,
+        secretStore = aiSecretStore
+    )
+
+    val aiClient: AiClient = OpenAiCompatibleClient()
+
+    val aiWarehouseToolbox: AiWarehouseToolbox = AiWarehouseToolbox(
+        database = database,
+        inventoryRepository = inventoryRepository,
+        spoolRepository = spoolRepository,
+        dictionaryRepository = dictionaryRepository,
+        statsRepository = statsRepository,
+        consumeQueryRepository = consumeQueryRepository
+    )
+
+    val aiAgentEngine: AiAgentEngine = AiAgentEngine(
+        aiClient = aiClient,
+        toolbox = aiWarehouseToolbox
+    )
 
     /**
      * GitHub Releases updater. Kept on the application container so automatic

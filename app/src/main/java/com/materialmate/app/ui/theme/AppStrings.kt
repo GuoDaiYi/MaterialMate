@@ -361,6 +361,72 @@ interface AppStrings {
     val guideS5Body: String
     val guideS5ChipBackup: String
     val guideS5ChipWall: String
+    // ── AI Assistant ──
+    val aiButtonLabel: String
+    val aiTitle: String
+    val aiSubtitleUnconfigured: String
+    val aiUnconfiguredTitle: String
+    val aiUnconfiguredBody: String
+    val aiConfigureNow: String
+    val aiWelcomeTitle: String
+    val aiWelcomeBody: String
+    val aiPromptSummaryTitle: String
+    val aiPromptSummaryText: String
+    val aiPromptRestockTitle: String
+    val aiPromptRestockText: String
+    val aiPromptConsumeTitle: String
+    val aiPromptConsumeText: String
+    val aiPromptInboundTitle: String
+    val aiPromptInboundText: String
+    val aiInputPlaceholder: String
+    val aiSend: String
+    val aiStop: String
+    val aiClearChatTitle: String
+    val aiClearChatBody: String
+    val aiConfirmAction: String
+    val aiCancelAction: String
+    val aiRiskNormal: String
+    val aiRiskDestructive: String
+    val aiActionExecuted: String
+    val aiActionCancelled: String
+    val aiActionFailed: String
+    val aiActionExecuting: String
+    fun aiBatchPendingHeader(count: Int): String
+    val aiConfirmAll: String
+    val aiCancelAll: String
+    val aiBatchRunning: String
+    val aiNewChat: String
+    val aiHistoryTitle: String
+    val aiHistoryEmpty: String
+    val aiClearAllHistory: String
+    val aiClearAllHistoryTitle: String
+    val aiClearAllHistoryBody: String
+    fun aiMessageCount(count: Int): String
+    val aiCurrentSessionTag: String
+    val aiDefaultSessionTitle: String
+    val aiFetchModels: String
+    val aiFetchingModels: String
+    val aiSuggestedModelsLabel: String
+    val aiSettingsTitle: String
+    val aiSettingsSubtitleUnconfigured: String
+    val aiSettingsSecurityNote: String
+    val aiOpenAssistant: String
+    val aiConfigure: String
+    val aiProviderLabel: String
+    val aiBaseUrlLabel: String
+    val aiModelLabel: String
+    val aiApiKeyLabel: String
+    val aiApiKeyKeepHint: String
+    val aiApiKeyPlaceholder: String
+    val aiCustomInstructionLabel: String
+    val aiCustomInstructionPlaceholder: String
+    val aiTestConnection: String
+    val aiTestingConnection: String
+    val aiTestSuccess: String
+    val aiSaveConfig: String
+    val aiClearKey: String
+    val aiKeyCleared: String
+    val aiConfigSaved: String
 
     fun materialStatusLabel(status: MaterialStatus): String = when (status) {
         MaterialStatus.UNOPENED -> statusUnopened
@@ -718,6 +784,71 @@ object ZhStrings : AppStrings {
     override val guideS5Body = "色卡墙、消耗总览与采购折线一目了然；支持离线加密备份 .mmbak，设置页可随时重新打开本指南。"
     override val guideS5ChipBackup = ".mmbak 离线加密"
     override val guideS5ChipWall = "色卡墙"
+    override val aiButtonLabel = "AI 助手"
+    override val aiTitle = "AI 仓库助手"
+    override val aiSubtitleUnconfigured = "未配置 API Key"
+    override val aiUnconfiguredTitle = "请先配置你的 AI API Key"
+    override val aiUnconfiguredBody = "支持 DeepSeek、OpenAI、通义千问、Gemini、硅基流动、智谱及任何 OpenAI 兼容 HTTPS 接口。密钥仅使用 Android 系统 Keystore 加密保存在本机，不会上传至仓库或写入 .mmbak 备份。"
+    override val aiConfigureNow = "去配置 API Key"
+    override val aiWelcomeTitle = "有什么可以帮你？"
+    override val aiWelcomeBody = "我可以查阅库存、消耗与价格数据并给出备货建议；执行入库、消耗、删除等写操作前，一定会先弹窗请你确认。"
+    override val aiPromptSummaryTitle = "库存与消耗总结"
+    override val aiPromptSummaryText = "请帮我总结当前仓库库存情况，以及近 30 天的消耗趋势和花费。"
+    override val aiPromptRestockTitle = "未来备货建议"
+    override val aiPromptRestockText = "请结合我近 30 天消耗速度、当前库存余量和历史采购单价，给我接下来的备货购买建议和预算估算。"
+    override val aiPromptConsumeTitle = "登记一次消耗"
+    override val aiPromptConsumeText = "帮我查一下目前在用的料卷，我要登记一次耗材消耗。"
+    override val aiPromptInboundTitle = "新增批量入库"
+    override val aiPromptInboundText = "帮我准备一次新耗材入库，请先问我规格、颜色、卷数和价格，然后弹出确认卡片。"
+    override val aiInputPlaceholder = "问库存、要备货建议，或让助手准备操作…"
+    override val aiSend = "发送"
+    override val aiStop = "停止"
+    override val aiClearChatTitle = "清空对话记录"
+    override val aiClearChatBody = "这会清除本机保存的 AI 聊天记录，不会影响仓库库存数据或已保存的 API Key。"
+    override val aiConfirmAction = "确认执行"
+    override val aiCancelAction = "取消"
+    override val aiRiskNormal = "需人工确认"
+    override val aiRiskDestructive = "敏感操作"
+    override val aiActionExecuted = "已确认执行"
+    override val aiActionCancelled = "已取消"
+    override val aiActionFailed = "执行失败"
+    override val aiActionExecuting = "执行中…"
+    override fun aiBatchPendingHeader(count: Int) = "共 $count 项待确认操作"
+    override val aiConfirmAll = "全部确认执行"
+    override val aiCancelAll = "全部取消"
+    override val aiBatchRunning = "正在批量执行…"
+    override val aiNewChat = "新建对话"
+    override val aiHistoryTitle = "历史对话"
+    override val aiHistoryEmpty = "暂无历史对话"
+    override val aiClearAllHistory = "清空全部"
+    override val aiClearAllHistoryTitle = "清空全部历史对话"
+    override val aiClearAllHistoryBody = "将删除本机保存的全部 AI 历史对话记录，不影响仓库数据与已保存的 API Key。"
+    override fun aiMessageCount(count: Int) = "$count 条消息"
+    override val aiCurrentSessionTag = "当前"
+    override val aiDefaultSessionTitle = "新对话"
+    override val aiFetchModels = "拉取可用模型"
+    override val aiFetchingModels = "拉取中…"
+    override val aiSuggestedModelsLabel = "推荐模型（点击填入）"
+    override val aiSettingsTitle = "AI 助手配置"
+    override val aiSettingsSubtitleUnconfigured = "自带 API Key · 本机加密保存"
+    override val aiSettingsSecurityNote = "API Key 仅通过 Android Keystore 加密存储在本机私有目录，不包含在源码、APK、.mmbak 备份或云备份中。"
+    override val aiOpenAssistant = "打开 AI 助手"
+    override val aiConfigure = "配置"
+    override val aiProviderLabel = "服务商预设"
+    override val aiBaseUrlLabel = "API 地址（仅限 HTTPS）"
+    override val aiModelLabel = "模型名称"
+    override val aiApiKeyLabel = "API Key"
+    override val aiApiKeyKeepHint = "留空则保留当前已加密保存的 Key"
+    override val aiApiKeyPlaceholder = "粘贴你的 API Key"
+    override val aiCustomInstructionLabel = "自定义偏好（可选）"
+    override val aiCustomInstructionPlaceholder = "例如：优先推荐性价比高的国产品牌、备货周期按 45 天算…"
+    override val aiTestConnection = "测试连接"
+    override val aiTestingConnection = "测试中…"
+    override val aiTestSuccess = "连接成功"
+    override val aiSaveConfig = "保存配置"
+    override val aiClearKey = "清除 Key"
+    override val aiKeyCleared = "已清除本机保存的 API Key"
+    override val aiConfigSaved = "AI 配置已保存"
 }
 
 object EnStrings : AppStrings {
@@ -1078,6 +1209,71 @@ object EnStrings : AppStrings {
     override val guideS5Body = "Explore color walls, usage trends, and price history. Keep data safe with offline .mmbak backups—replay this guide anytime."
     override val guideS5ChipBackup = ".mmbak backup"
     override val guideS5ChipWall = "Color Wall"
+    override val aiButtonLabel = "AI"
+    override val aiTitle = "AI Assistant"
+    override val aiSubtitleUnconfigured = "API Key not set"
+    override val aiUnconfiguredTitle = "Configure your AI API Key"
+    override val aiUnconfiguredBody = "Works with DeepSeek, OpenAI, Qwen, Gemini, SiliconFlow, Zhipu, or any OpenAI-compatible HTTPS endpoint. Your key is encrypted locally via Android Keystore and never committed or exported to .mmbak backups."
+    override val aiConfigureNow = "Configure API Key"
+    override val aiWelcomeTitle = "How can I help?"
+    override val aiWelcomeBody = "I can inspect your stock, consumption, and prices for summaries or restocking advice. Any write action always asks for your confirmation first."
+    override val aiPromptSummaryTitle = "Stock & Usage Summary"
+    override val aiPromptSummaryText = "Summarize my current inventory and my consumption and cost over the last 30 days."
+    override val aiPromptRestockTitle = "Restocking Advice"
+    override val aiPromptRestockText = "Based on my 30-day usage rate, current stock, and purchase prices, recommend what to restock next and estimate the budget."
+    override val aiPromptConsumeTitle = "Log Consumption"
+    override val aiPromptConsumeText = "Show my rolls currently in use so I can log a filament consumption."
+    override val aiPromptInboundTitle = "Batch Inbound"
+    override val aiPromptInboundText = "Help me prepare a new filament inbound batch. Ask for the spec, color, rolls, and price, then show a confirmation card."
+    override val aiInputPlaceholder = "Ask about stock, restock, or request an action…"
+    override val aiSend = "Send"
+    override val aiStop = "Stop"
+    override val aiClearChatTitle = "Clear Chat History"
+    override val aiClearChatBody = "This clears saved AI chat messages on this device. Your warehouse data and API Key stay untouched."
+    override val aiConfirmAction = "Confirm & Run"
+    override val aiCancelAction = "Cancel"
+    override val aiRiskNormal = "Needs confirmation"
+    override val aiRiskDestructive = "Destructive"
+    override val aiActionExecuted = "Executed"
+    override val aiActionCancelled = "Cancelled"
+    override val aiActionFailed = "Failed"
+    override val aiActionExecuting = "Running…"
+    override fun aiBatchPendingHeader(count: Int) = "$count actions awaiting confirmation"
+    override val aiConfirmAll = "Confirm All"
+    override val aiCancelAll = "Cancel All"
+    override val aiBatchRunning = "Running batch…"
+    override val aiNewChat = "New Chat"
+    override val aiHistoryTitle = "Chat History"
+    override val aiHistoryEmpty = "No saved conversations yet"
+    override val aiClearAllHistory = "Clear All"
+    override val aiClearAllHistoryTitle = "Clear All History"
+    override val aiClearAllHistoryBody = "Deletes all saved AI conversations on this device. Warehouse data and your API Key remain untouched."
+    override fun aiMessageCount(count: Int) = "$count msg${if (count == 1) "" else "s"}"
+    override val aiCurrentSessionTag = "Active"
+    override val aiDefaultSessionTitle = "New Chat"
+    override val aiFetchModels = "Fetch Models"
+    override val aiFetchingModels = "Fetching…"
+    override val aiSuggestedModelsLabel = "Quick pick model"
+    override val aiSettingsTitle = "AI Assistant"
+    override val aiSettingsSubtitleUnconfigured = "Bring your own API key · Encrypted locally"
+    override val aiSettingsSecurityNote = "Your API Key is encrypted with Android Keystore in private storage. It is never included in source code, APKs, .mmbak backups, or cloud backups."
+    override val aiOpenAssistant = "Open AI"
+    override val aiConfigure = "Configure"
+    override val aiProviderLabel = "Provider Preset"
+    override val aiBaseUrlLabel = "API Base URL (HTTPS only)"
+    override val aiModelLabel = "Model Name"
+    override val aiApiKeyLabel = "API Key"
+    override val aiApiKeyKeepHint = "Leave blank to keep the currently saved key"
+    override val aiApiKeyPlaceholder = "Paste your API Key"
+    override val aiCustomInstructionLabel = "Custom Instructions (Optional)"
+    override val aiCustomInstructionPlaceholder = "e.g. Plan restocking for 45 days of supply…"
+    override val aiTestConnection = "Test Connection"
+    override val aiTestingConnection = "Testing…"
+    override val aiTestSuccess = "Connected"
+    override val aiSaveConfig = "Save Settings"
+    override val aiClearKey = "Clear Key"
+    override val aiKeyCleared = "Saved API Key cleared"
+    override val aiConfigSaved = "AI settings saved"
 }
 
 fun resolveAppStrings(language: AppLanguage): AppStrings = when (language) {

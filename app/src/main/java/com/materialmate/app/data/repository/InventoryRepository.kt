@@ -3,6 +3,7 @@ package com.materialmate.app.data.repository
 import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import com.materialmate.app.data.local.AppDatabase
+import com.materialmate.app.data.local.dao.AiRollLookupRow
 import com.materialmate.app.data.local.dao.ConsumptionLogDao
 import com.materialmate.app.data.local.dao.InventoryDao
 import com.materialmate.app.data.local.dao.InventoryGroupSummaryRow
@@ -310,6 +311,15 @@ class InventoryRepository(
     suspend fun loadSpoolDetail(spoolId: Long): SpoolRecord? = inventoryDao.findSpoolRecord(spoolId)
 
     suspend fun loadItem(itemId: String): InventoryItemEntity? = inventoryDao.find(itemId)
+
+    suspend fun findByTicket(ticketNo: String): InventoryItemEntity? =
+        inventoryDao.findByTicketOrNull(ticketNo.trim())
+
+    suspend fun searchRollsForAi(
+        statusFilter: String?,
+        pattern: String?,
+        limit: Int
+    ): List<AiRollLookupRow> = inventoryDao.searchRollsForAi(statusFilter, pattern, limit.coerceIn(1, 50))
 
     suspend fun loadBindableUnboundItems(query: String, limit: Int = 40): List<InventoryItemEntity> {
         val pattern = query.trim().takeIf { it.isNotEmpty() }?.let {

@@ -31,6 +31,13 @@ class SpoolRepository(private val database: AppDatabase) {
 
     suspend fun countByType(id: Long): Int = dao.countByType(id)
 
+    suspend fun getTypes(): List<SpoolTypeEntity> = dao.getTypes()
+
+    suspend fun findSpoolByNumber(number: String): com.materialmate.app.data.local.entity.SpoolRecord? {
+        val spool = dao.findByNumber(number.trim()) ?: return null
+        return inventory.findSpoolRecord(spool.id)
+    }
+
     suspend fun saveType(id: Long?, rawName: String, rawCode: String, detachable: Boolean) =
         database.withTransaction {
             val name = rawName.trim()

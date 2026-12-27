@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Settings
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +82,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.materialmate.app.data.settings.AppLanguage
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.ui.ai.AiAssistantScreen
 import com.materialmate.app.ui.consume.ConsumeScreen
 import com.materialmate.app.ui.inbound.InboundScreen
 import com.materialmate.app.ui.inbound.InboundViewModel
@@ -192,32 +195,35 @@ fun MaterialMateApp(
     var currentScreen by rememberSaveable { mutableStateOf(AppDestination.Inbound) }
     var statsDetailOpen by rememberSaveable { mutableStateOf(false) }
     var replayingOnboarding by rememberSaveable { mutableStateOf(false) }
+    var aiAssistantOpen by rememberSaveable { mutableStateOf(false) }
+    var aiSessionNonce by rememberSaveable { mutableStateOf(0) }
     val pageState = rememberSaveableStateHolder()
     val showOnboarding = replayingOnboarding || onboardingCompleted == false
 
     // 进入数据页二级详情（采购记录 / 颜色详情）时，隐藏全局标题与悬浮坞。
     val hideGlobalChrome = currentScreen == AppDestination.Stats && statsDetailOpen
 
-    BackHandler(enabled = currentScreen != AppDestination.Inbound && !hideGlobalChrome) {
+    BackHandler(enabled = currentScreen != AppDestination.Inbound && !hideGlobalChrome && !aiAssistantOpen && !showOnboarding) {
         currentScreen = AppDestination.Inbound
     }
 
     val scheme = MaterialTheme.colorScheme
-    // 打开/重置引导时，主界面快速淡退并轻柔缩后（GPU 合成），与引导页错峰衔接，彻底消除双层文字重影。
+    val overlayActive = showOnboarding || aiAssistantOpen
+    // 打开/重置引导或 AI 全屏对话时，主界面淡退轻缩并屏蔽底层无障碍语义，彻底消除双层叠影与读屏串台。
     val backdropScale = animateFloatAsState(
-        targetValue = if (showOnboarding) 0.945f else 1f,
+        targetValue = if (overlayActive) 0.945f else 1f,
         animationSpec = tween(
-            durationMillis = if (showOnboarding) MotionDurations.OverlayEnter else MotionDurations.OverlayExit + 60,
-            easing = if (showOnboarding) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
+            durationMillis = if (overlayActive) MotionDurations.OverlayEnter else MotionDurations.OverlayExit + 60,
+            easing = if (overlayActive) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
         ),
         label = "onboardingBackdropScale"
     )
     val backdropAlpha = animateFloatAsState(
-        targetValue = if (showOnboarding) 0f else 1f,
+        targetValue = if (overlayActive) 0f else 1f,
         animationSpec = tween(
-            durationMillis = if (showOnboarding) 150 else 240,
-            delayMillis = if (showOnboarding) 0 else 80,
-            easing = if (showOnboarding) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
+            durationMillis = if (overlayActive) 150 else 240,
+            delayMillis = if (overlayActive) 0 else 80,
+            easing = if (overlayActive) MotionCurves.EmphasizedAccelerate else MotionCurves.EmphasizedDecelerate
         ),
         label = "onboardingBackdropAlpha"
     )
@@ -226,6 +232,7 @@ fun MaterialMateApp(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (overlayActive) Modifier.clearAndSetSemantics {} else Modifier)
                 .graphicsLayer {
                     val s = backdropScale.value
                     val a = backdropAlpha.value
@@ -335,7 +342,16 @@ fun MaterialMateApp(
                                 ) { destination ->
                                     EditorialHeader(
                                         eyebrow = destination.eyebrow(s),
-                                        title = destination.title(s)
+                                        title = destination.title(s),
+                                        trailing = {
+                                            AiHeaderPill(
+                                                label = s.aiButtonLabel,
+                                                onClick = {
+                                                    aiSessionNonce++
+                                                    aiAssistantOpen = true
+                                                }
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -421,7 +437,11 @@ fun MaterialMateApp(
                                             onLanguageChange = onLanguageChange,
                                             dynamicColorEnabled = dynamicColorEnabled,
                                             onDynamicColorChange = onDynamicColorChange,
-                                            onOpenOnboarding = { replayingOnboarding = true }
+                                            onOpenOnboarding = { replayingOnboarding = true },
+                                            onOpenAiAssistant = {
+                                                aiSessionNonce++
+                                                aiAssistantOpen = true
+                                            }
                                         )
                                     }
                                 }
@@ -430,6 +450,20 @@ fun MaterialMateApp(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = aiAssistantOpen,
+            enter = onboardingEnterTransition(),
+            exit = onboardingExitTransition(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            AiAssistantScreen(
+                container = container,
+                snackbarHostState = snackbarHostState,
+                sessionNonce = aiSessionNonce,
+                onClose = { aiAssistantOpen = false }
+            )
         }
 
         AnimatedVisibility(
@@ -451,6 +485,42 @@ fun MaterialMateApp(
 
     // Update prompts are application-level and must appear regardless of the selected tab.
     GlobalUpdateDialogHost(manager = container.updateManager)
+}
+
+@Composable
+private fun AiHeaderPill(
+    label: String,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = scheme.primaryContainer,
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier.heightIn(min = 38.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
 }
 
 /**

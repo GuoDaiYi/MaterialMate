@@ -1,5 +1,7 @@
 # 材小管（MaterialMate）产品需求文档（PRD）
 
+> **v6.3（2026-12-27）发布说明**：本次新增应用内 **AI 仓库助手 / Agent 系统**、**多对话独立会话**与**人工确认安全闸门**，`versionCode 63 / versionName "6.3"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **用户自带 API Key 与本地安全存储**：支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）、OpenAI（`gpt-6-luna` 等）、通义千问（`qwen-plus` 等）、Gemini（`gemini-3.5-flash-lite` 等）、硅基流动（`Qwen/Qwen3-32B` 等）、智谱 GLM（`glm-4.7-flash` 等）及自定义 OpenAI 兼容 HTTPS 接口；提供「拉取可用模型」（`GET /models`）与快捷标签；API Key 仅使用 `AndroidKeyStore` AES-256-GCM 加密存于应用私有目录 `filesDir/ai_secret.bin`，**不写入源码、APK、Room 数据库、`.mmbak` 备份或 Android 云备份**，错误文案自动脱敏。② **只读数据分析与人工确认写操作**：内置 16 个工具（7 个只读自动查询：库存总览、料卷搜索、消耗统计与续航天数预测、消耗流水、采购价格、料盘列表、字典配置；9 个写操作：添加消耗、删除消耗、批量入库、修改状态、校准余量、删除料卷、新增料盘、删除料盘、管理字典）。所有写操作必须先经参数校验并展示变更前后对比确认卡片（含敏感操作红色警示），未点击「确认执行」前绝不写入数据库；同轮多个写操作自动提供「全部确认执行 / 全部取消」批量确认栏。③ **多对话系统与体验精修**：每次打开 AI 助手默认启动全新空白会话（不继承上一轮上下文），支持顶栏「历史对话」抽屉浏览、切换、单条删除与清空全部（最多保留 30 条会话，未确认卡片重开自动失效）；新增纯 Compose Markdown 表格与分隔线渲染、IME 自适应独立 Snackbar、底层页面无障碍语义隔离与完整中英双语支持。④ 自动化与验收：JVM 单测、Android 仪器测试（含 `AiWarehouseToolboxTest`）、`lintDebug`、`assembleDebug` 与 R8 `assembleRelease` 全部通过（见 GitHub Release 与发布记录）。
+>
 > **v6.2（2026-12-25）发布说明**：本次聚焦全应用动效重构与性能优化、新增「重置引导」错峰过渡、入库料盘二级抽屉焕新与中英双语支持，`versionCode 62 / versionName "6.2"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **全应用统一动效体系与性能优化**：新增 `Motion.kt`（M3 Expressive 缓动与统一时长/弹簧），将底坞（`FloatingLeafDock`）、下划线标签（`EditorialUnderlineTabs`）、分段器（`WorkshopSegmentedControl`）、数据时间窗口与口径切换器统一升级为共享 GPU `graphicsLayer { translationX }` 滑动指示器；重做 `OnboardingScreen` 5 页动态引导（消除根级逐帧重组、缓存式极光光球、离屏页暂停时钟、第 3 页 180 点弧长 LUT 查表、零逐帧 `Path`/`PathMeasure`/`Brush` 分配）；`SpoolGauge` 新增 `percentProvider` 零分配绘制重载；优化消耗页抽屉移除嵌套 `animateContentSize` 布局竞争，预测性返回改用 `Animatable.snapTo` 零延迟跟手；设置与库存分组箭头改为 GPU 旋转。② **新增「重置引导」与跨页切换精修**：设置页点击「新手引导」增加错峰淡退与覆盖进出场动画（消除双层文字叠影）；主标签与顶栏切换升级为 Material 3 Fade-Through，底坞跨多页跳转改为原位淡缩浮现，消除深色胶囊横穿中间未选中图标文字。③ **数据页用量 ↔ 金额切换动画**：`ConsumptionTrendChart` 同窗口切换口径时原地平滑 morph 柱条高度与平均虚线位置，并淡入新刻度与柱顶数值、淡换图表标题（保持无横移契约）。④ **入库「配置料盘」二级 UI 焕新**：将旧版两层嵌套 `AlertDialog` 重设计为「清植手账」风格单层 `ModalBottomSheet`（总览与单卷编辑抽屉内无缝滑移、2×2 快捷预设卡片网格、分卷语义色条卡片、GPU 滑动三段模式器、卡片化可拆/不可拆说明选择与 `WorkshopSearchField` 空盘检索）。⑤ **新增英语语言选项与双语排版加固**：`SettingsRepository` 新增 `AppLanguage`（`SYSTEM / ZH / EN`）持久化，设置页新增即时无重启 `Language` 三段切换；新增 `values-en/strings.xml` 与 `interface AppStrings` 双语单例（规避 Dalvik 255 参数寄存器上限），修复入库表列间距硬编码中文判断导致的英文错位并修正英文单复数与宽度约束。
 >
 > **v6.1（2026-12-25）发布说明**：本次推出「清植手账（Leaf & Paper）」全新视觉体系、料盘系统全链路优化、Google One 风格 5 页动态新手引导与仅 Wi-Fi 自动下载更新，`versionCode 61 / versionName "6.1"`，**Room schema 仍为 v16、无数据库迁移、无新增第三方依赖**。① **「清植手账」全新 UI**：保持浅绿品牌主色（浅色 `#287D4C` / 深色 `#7CD69E`），全应用改用零阴影纸感层次、Editorial 顶栏、`FloatingLeafDock` 悬浮胶囊底栏、下划线分段标签、Pantone 色卡式颜色库存网格与开放式账本排版；同步更新入库单、消耗 Bento 看板、库存树形展开、数据详情二级页、单卷详情与「关于」弹窗等二级界面视觉。② **料盘系统交互与逻辑升级**：`SpoolRecord` 新增已绑耗材摘要（品牌 / 种类 / 颜色 / 短单号 / 剩余克数）；库存页「料盘」支持点击顶部状态卡片快筛（空闲 / 已绑定 / 已用尽）、状态色左侧竖条、单页 `SpoolDetails` 抽屉直接绑定耗材 / 跳转耗材详情 / 空闲盘切换可拆属性、单页效果预览退绑抽屉与 1–20 批量新增料盘；批量入库料盘弹窗新增快捷预设（全部无料盘 / 全用新原厂盘 / 自动选空盘 / 统一新盘）。③ **Google One 风格动态新手引导**：首次启动自动展示 5 页沉浸式动态舞台（流动极光背景、双轨星环与**完整旋转 App 图标**、扇形展开扫光入库卡、精确同心水波与彗星尾迹的料盘三态轨、挤出波浪丝的 3D 喷嘴与倒计时撤回条、极光面积折线图与旋转加密盾），支持跳过及在设置页随时重新打开。④ **仅 Wi-Fi 自动下载更新**：新增 `ACCESS_NETWORK_STATE` 与 `AndroidUpdateNetworkChecker`；设置页「自动更新」下新增「仅 Wi-Fi 自动下载」（默认开启），蜂窝网络下暂停自动下载并弹出提醒，用户手动确认「使用流量下载」后可继续下载。⑤ 自动化：JVM **245 / 245**（35 套件）、Android 仪器测试 **83 / 83**（16 类）、`lintDebug` 0 源码告警、`assembleDebug` 与 R8 `assembleRelease` 成功；模拟器完成欢迎页图标与三态水波、深浅主题、1.3× 字体与五标签冒烟验证（`logcat` 0 FATAL / ANR）。
@@ -28,8 +30,8 @@
 | 产品形态 | 原生 Android 应用（APK） |
 | 目标用户 | 学校兴趣社团 3D 打印室耗材管理人员 |
 | 核心定位 | 极简、以离线为核心、开箱即用的打印耗材库存登记与管理工具 |
-| 版本 | v6.2 |
-| 更新日期 | 2026-12-25 |
+| 版本 | v6.3 |
+| 更新日期 | 2026-12-27 |
 
 ## 2. 产品概述
 

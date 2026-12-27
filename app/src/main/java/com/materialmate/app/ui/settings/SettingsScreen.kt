@@ -93,6 +93,9 @@ import com.materialmate.app.data.local.entity.SpoolTypeEntity
 import com.materialmate.app.data.settings.AppLanguage
 import com.materialmate.app.data.settings.ThemeMode
 import com.materialmate.app.di.AppContainer
+import com.materialmate.app.ui.ai.AiAssistantViewModel
+import com.materialmate.app.ui.ai.AiSettingsCard
+import com.materialmate.app.ui.ai.AiSettingsSheet
 import com.materialmate.app.ui.components.BrandDialog
 import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
@@ -120,10 +123,14 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit = {},
     dynamicColorEnabled: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
-    onOpenOnboarding: () -> Unit = {}
+    onOpenOnboarding: () -> Unit = {},
+    onOpenAiAssistant: () -> Unit = {}
 ) {
     val s = appStrings
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
+    val aiViewModel: AiAssistantViewModel = viewModel(factory = AiAssistantViewModel.factory(container))
+    val aiState by aiViewModel.state.collectAsStateWithLifecycle()
+    var showAiSettingsSheet by remember { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
 
@@ -188,6 +195,12 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(aiViewModel, snackbarHostState) {
+        aiViewModel.toastMessages.collect { text ->
+            snackbarHostState.showSnackbar(text)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp),
@@ -208,6 +221,17 @@ fun SettingsScreen(
             UpdateSection(
                 manager = container.updateManager,
                 currentVersionName = versionName
+            )
+        }
+
+        item(key = "ai-settings") {
+            AiSettingsCard(
+                config = aiState.config,
+                onConfigure = {
+                    aiViewModel.clearTestResult()
+                    showAiSettingsSheet = true
+                },
+                onOpenAssistant = onOpenAiAssistant
             )
         }
 
@@ -445,6 +469,37 @@ fun SettingsScreen(
         AboutDialog(
             versionName = versionName,
             onDismiss = { showAbout = false }
+        )
+    }
+
+    if (showAiSettingsSheet) {
+        AiSettingsSheet(
+            config = aiState.config,
+            testingConnection = aiState.testingConnection,
+            testResult = aiState.testResult,
+            fetchingModels = aiState.fetchingModels,
+            fetchedModels = aiState.fetchedModels,
+            fetchModelsError = aiState.fetchModelsError,
+            onDismiss = { showAiSettingsSheet = false },
+            onFetchModels = { url, key ->
+                aiViewModel.fetchAvailableModels(url, key, s.isEnglish)
+            },
+            onClearFetchedModels = { aiViewModel.clearFetchedModels() },
+            onTestConnection = { url, model, key ->
+                aiViewModel.testConnection(url, model, key, s.isEnglish)
+            },
+            onClearKey = { aiViewModel.clearApiKey(s.isEnglish) },
+            onSave = { provider, url, model, instruction, newKey ->
+                aiViewModel.saveConfig(
+                    provider = provider,
+                    baseUrl = url,
+                    model = model,
+                    customInstruction = instruction,
+                    newApiKey = newKey,
+                    isEnglish = s.isEnglish,
+                    onSaved = { showAiSettingsSheet = false }
+                )
+            }
         )
     }
 
