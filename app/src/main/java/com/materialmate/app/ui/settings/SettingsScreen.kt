@@ -96,6 +96,8 @@ import com.materialmate.app.di.AppContainer
 import com.materialmate.app.ui.ai.AiAssistantViewModel
 import com.materialmate.app.ui.ai.AiSettingsCard
 import com.materialmate.app.ui.ai.AiSettingsSheet
+import com.materialmate.app.ui.scale.ScaleSettingsCard
+import com.materialmate.app.data.scale.ScalePreferences
 import com.materialmate.app.ui.components.BrandDialog
 import com.materialmate.app.ui.components.ColorDialog
 import com.materialmate.app.ui.components.ColorSwatch
@@ -124,12 +126,16 @@ fun SettingsScreen(
     dynamicColorEnabled: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
-    onOpenAiAssistant: () -> Unit = {}
+    onOpenAiAssistant: () -> Unit = {},
+    onOpenScale: () -> Unit = {}
 ) {
     val s = appStrings
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
     val aiViewModel: AiAssistantViewModel = viewModel(factory = AiAssistantViewModel.factory(container))
     val aiState by aiViewModel.state.collectAsStateWithLifecycle()
+    val scaleLive by container.scaleClient.state.collectAsStateWithLifecycle()
+    val scalePrefs by container.scalePreferencesRepository.preferences
+        .collectAsStateWithLifecycle(initialValue = ScalePreferences())
     var showAiSettingsSheet by remember { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
@@ -232,6 +238,14 @@ fun SettingsScreen(
                     showAiSettingsSheet = true
                 },
                 onOpenAssistant = onOpenAiAssistant
+            )
+        }
+
+        item(key = "scale-settings") {
+            ScaleSettingsCard(
+                lastDeviceName = scalePrefs.lastDeviceName,
+                connection = scaleLive.connection,
+                onOpenScale = onOpenScale
             )
         }
 

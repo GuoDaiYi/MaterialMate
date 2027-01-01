@@ -114,6 +114,7 @@ import com.materialmate.app.ui.components.ColorDots
 import com.materialmate.app.ui.components.SpoolGauge
 import com.materialmate.app.ui.components.TodayConsumptionCard
 import com.materialmate.app.ui.inventory.typeLabel
+import com.materialmate.app.ui.scale.ScaleSyncEntryCard
 import com.materialmate.app.ui.theme.MotionCurves
 import com.materialmate.app.ui.theme.MotionDurations
 import com.materialmate.app.ui.theme.WorkshopCard
@@ -199,12 +200,14 @@ private fun ConsumeUiState.toAddStep(): AddStep {
 @Composable
 fun ConsumeScreen(
     container: AppContainer,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    onOpenScale: () -> Unit = {}
 ) {
     val s = appStrings
     val viewModel: ConsumeViewModel = viewModel(factory = ConsumeViewModel.factory(container))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bindingPrompt by viewModel.bindingPrompt.collectAsStateWithLifecycle()
+    val scaleLive by container.scaleClient.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel, snackbarHostState) {
         viewModel.state.map { it.message }
@@ -286,6 +289,16 @@ fun ConsumeScreen(
                     costCents = state.todayCostCents.takeIf { state.dataLoaded },
                     todayCount = todayRecordCount,
                     onAddClick = viewModel::openAdd,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            item(key = "scale-sync-entry") {
+                ScaleSyncEntryCard(
+                    connection = scaleLive.connection,
+                    grossGrams = scaleLive.grossGrams,
+                    stable = scaleLive.stable,
+                    onClick = onOpenScale,
                     modifier = Modifier.padding(bottom = 18.dp)
                 )
             }

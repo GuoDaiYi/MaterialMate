@@ -361,6 +361,95 @@ interface AppStrings {
     val guideS5Body: String
     val guideS5ChipBackup: String
     val guideS5ChipWall: String
+    // ── Onboarding New Feature Stages (Scale + AI) ──
+    val guideScaleEyebrow: String
+    val guideScaleTitle: String
+    val guideScaleBody: String
+    val guideScaleChipBle: String
+    val guideScaleChipManual: String
+    val guideScaleReadoutGross: String
+    val guideScaleReadoutTare: String
+    val guideScaleReadoutSync: String
+    val guideAiEyebrow: String
+    val guideAiTitle: String
+    val guideAiBody: String
+    val guideAiChipKeystore: String
+    val guideAiPromptSample: String
+    val guideAiConfirmTitle: String
+    val guideAiConfirmSub: String
+    // ── Smart Scale Sync ──
+    val scaleTitle: String
+    val scaleSubtitleDisconnected: String
+    val scaleSubtitleScanning: String
+    val scaleSubtitleConnecting: String
+    val scaleSubtitleConnected: String
+    val scaleSubtitleDemo: String
+    val scaleEntryTitle: String
+    val scaleEntryDisconnected: String
+    val scaleEntryDemo: String
+    val scaleEntryOpen: String
+    val scaleSettingsTitle: String
+    val scaleSettingsDesc: String
+    val scaleSettingsLastPrefix: String
+    val scaleStatusStable: String
+    val scaleStatusSettling: String
+    val scaleStatusOffline: String
+    val scaleGrossLabel: String
+    val scaleTareLabel: String
+    val scaleNetLabel: String
+    val scaleBtnTare: String
+    val scaleBtnCalibrate: String
+    val scaleBtnScan: String
+    val scaleBtnStopScan: String
+    val scaleBtnDisconnect: String
+    val scaleBtnDemo: String
+    val scaleBtnExitDemo: String
+    val scaleBtnReconnect: String
+    val scaleShowAllBle: String
+    val scaleDevicesHeader: String
+    val scaleNoDevicesYet: String
+    val scaleDemoPanelTitle: String
+    val scaleDemoPanelHint: String
+    val scalePickRollTitle: String
+    val scalePickRollEmpty: String
+    val scalePickRollHint: String
+    val scaleChangeRoll: String
+    val scaleTareCardTitle: String
+    val scaleTareUseCurrent: String
+    val scaleTarePresetZero: String
+    val scaleTareInputLabel: String
+    val scaleRememberedForSpool: String
+    val scaleRememberedFromInbound: String
+    fun scaleInboundGrossBadge(grossGrams: Int, tareGrams: Int): String
+    fun scaleGrossDiffLine(currentGross: Int, initialGross: Int): String
+    val inboundGrossLabel: String
+    val inboundGrossPlaceholder: String
+    val inboundGrossInlinePlaceholder: String
+    fun inboundTareShortChip(tareGrams: Int): String
+    fun inboundGrossMinChip(minGrams: Int): String
+    fun inboundGrossDerivedHint(tareGrams: Int): String
+    fun inboundGrossTooLowHint(minGrams: Int): String
+    fun inboundScaleUseLive(grossGrams: Int): String
+    val inboundScaleConnect: String
+    val labelInboundGross: String
+    val scaleBookLabel: String
+    val scaleMeasuredNetLabel: String
+    val scaleClampedWarning: String
+    val scaleModeNoChange: String
+    fun scaleSyncConsumeCta(grams: Int): String
+    fun scaleSyncEmptyCta(grams: Int): String
+    fun scaleSyncCalibrateCta(netGrams: Int): String
+    val scaleSyncNeedRoll: String
+    val scaleSyncNeedDevice: String
+    val scaleSessionHistoryTitle: String
+    val scaleCalibrateTitle: String
+    val scaleCalibrateStep1: String
+    val scaleCalibrateStep2: String
+    val scaleCalibrateWeightLabel: String
+    val scaleCalibrateSave: String
+    val scaleCalibrateReset: String
+    val scaleGuideTitle: String
+    val scaleGuideBody: String
     // ── AI Assistant ──
     val aiButtonLabel: String
     val aiTitle: String
@@ -756,8 +845,8 @@ object ZhStrings : AppStrings {
     override val guideStartApp = "开始使用材小管"
     override val guideS1Eyebrow = "MATERIALMATE · 材小管"
     override val guideS1Title = "让每一卷耗材\n都井井有条"
-    override val guideS1Body = "专为 3D 打印室打造的离线管家，无需登录，开箱即用。从入库、料盘到消耗统计，一切顺滑如初。"
-    override val guideS1Chips = listOf("入库单号", "纯离线", "料盘管理", "统计洞察")
+    override val guideS1Body = "专为 3D 打印室打造的离线管家，无需登录，开箱即用。现在支持蓝牙智能称重与 AI 仓库助手，管理更顺滑。"
+    override val guideS1Chips = listOf("蓝牙称重", "AI 助手", "纯离线", "加密备份")
     override val guideS2Eyebrow = "SMART INBOUND"
     override val guideS2Title = "一次填好，自动拆卷建档"
     override val guideS2Body = "选定规格与单卷价，自动生成逐卷唯一单号。批量入库还能一键「全用原厂盘」或「自动选空盘」。"
@@ -784,6 +873,100 @@ object ZhStrings : AppStrings {
     override val guideS5Body = "色卡墙、消耗总览与采购折线一目了然；支持离线加密备份 .mmbak，设置页可随时重新打开本指南。"
     override val guideS5ChipBackup = ".mmbak 离线加密"
     override val guideS5ChipWall = "色卡墙"
+    override val guideScaleEyebrow = "NEW · BLE SMART SCALE"
+    override val guideScaleTitle = "入库称毛重，消耗放秤即记"
+    override val guideScaleBody = "搭配开源蓝牙智能称实现全链路重量管理：入库时整盘称重自动锁定空盘皮重，打印消耗后放上称直读毛重并一键同步余量。原手动记录完整保留。"
+    override val guideScaleChipBle = "BLE 实时同步"
+    override val guideScaleChipManual = "保留手动快记"
+    override val guideScaleReadoutGross = "毛重 940 g"
+    override val guideScaleReadoutTare = "皮重 −250 g"
+    override val guideScaleReadoutSync = "−160 g 自动同步 ✓"
+    override val guideAiEyebrow = "NEW · AI ASSISTANT"
+    override val guideAiTitle = "对话查仓库，写前必确认"
+    override val guideAiBody = "接入你自己的 OpenAI 兼容模型，一句话总结库存、预测备货与估算预算。所有入库、消耗与删除操作必须经你点击确认后执行。"
+    override val guideAiChipKeystore = "Keystore 加密"
+    override val guideAiPromptSample = "帮我分析近 30 天消耗与备货预算"
+    override val guideAiConfirmTitle = "待确认写操作"
+    override val guideAiConfirmSub = "入库 2 卷 · 拓竹 PLA"
+    override val scaleTitle = "蓝牙智能称"
+    override val scaleSubtitleDisconnected = "未连接 · 支持演示模式"
+    override val scaleSubtitleScanning = "正在扫描蓝牙称…"
+    override val scaleSubtitleConnecting = "正在连接…"
+    override val scaleSubtitleConnected = "已实时连接"
+    override val scaleSubtitleDemo = "演示模式（模拟读数）"
+    override val scaleEntryTitle = "蓝牙智能称重"
+    override val scaleEntryDisconnected = "放盘即测净重，自动记消耗 · 点按连接或体验演示"
+    override val scaleEntryDemo = "演示模式运行中 · 点按进入实时同步"
+    override val scaleEntryOpen = "进入"
+    override val scaleSettingsTitle = "蓝牙智能称"
+    override val scaleSettingsDesc = "搭配 ESP32-C3 + HX711 开源低成本智能称，支持远程去皮、2 步校准与料盘皮重记忆"
+    override val scaleSettingsLastPrefix = "上次连接："
+    override val scaleStatusStable = "读数稳定"
+    override val scaleStatusSettling = "稳定中…"
+    override val scaleStatusOffline = "等待连接"
+    override val scaleGrossLabel = "毛重"
+    override val scaleTareLabel = "料盘皮重"
+    override val scaleNetLabel = "线材净重"
+    override val scaleBtnTare = "去皮"
+    override val scaleBtnCalibrate = "校准"
+    override val scaleBtnScan = "扫描蓝牙称"
+    override val scaleBtnStopScan = "停止扫描"
+    override val scaleBtnDisconnect = "断开"
+    override val scaleBtnDemo = "演示模式（无硬件体验）"
+    override val scaleBtnExitDemo = "退出模拟"
+    override val scaleBtnReconnect = "重连上次设备"
+    override val scaleShowAllBle = "显示全部 BLE 设备"
+    override val scaleDevicesHeader = "发现的设备"
+    override val scaleNoDevicesYet = "暂未发现 MM-Scale 设备。请确认称已通电，或先点击下方「演示模式」体验。"
+    override val scaleDemoPanelTitle = "模拟称重控制台"
+    override val scaleDemoPanelHint = "拖动滑块或点快捷预设，模拟把料卷放上实体称（约 0.5 秒自动稳定）"
+    override val scalePickRollTitle = "选择要称重的料卷"
+    override val scalePickRollEmpty = "尚未选择料卷"
+    override val scalePickRollHint = "按颜色、品牌或种类筛选，或保持原手动快记"
+    override val scaleChangeRoll = "更换"
+    override val scaleTareCardTitle = "空盘皮重"
+    override val scaleTareUseCurrent = "当前读数设为皮重"
+    override val scaleTarePresetZero = "0 g 已去皮"
+    override val scaleTareInputLabel = "自定义皮重 (g)"
+    override val scaleRememberedForSpool = "已自动记忆此料盘种类皮重"
+    override val scaleRememberedFromInbound = "已按本卷入库毛重锁定皮重"
+    override fun scaleInboundGrossBadge(grossGrams: Int, tareGrams: Int) =
+        "入库毛重 $grossGrams g · 锁定皮重 $tareGrams g"
+    override fun scaleGrossDiffLine(currentGross: Int, initialGross: Int): String {
+        val diff = currentGross - initialGross
+        val sign = if (diff > 0) "+" else ""
+        return "实测毛重 $currentGross g（较入库毛重 $initialGross g：$sign$diff g）"
+    }
+    override val inboundGrossLabel = "入库毛重（耗材+料盘）"
+    override val inboundGrossPlaceholder = "选填 · 放秤直读 (g)"
+    override val inboundGrossInlinePlaceholder = "入库毛重 · 含料盘 (g)"
+    override fun inboundTareShortChip(tareGrams: Int) = "锁皮 $tareGrams g"
+    override fun inboundGrossMinChip(minGrams: Int) = "≥ $minGrams g"
+    override fun inboundGrossDerivedHint(tareGrams: Int) =
+        "已自动推算空盘皮重 $tareGrams g，后续消耗放秤自动扣重"
+    override fun inboundGrossTooLowHint(minGrams: Int) =
+        "入库毛重需 ≥ 单卷净重（$minGrams g），请含料盘一起称重"
+    override fun inboundScaleUseLive(grossGrams: Int) = "采纳 $grossGrams g"
+    override val inboundScaleConnect = "蓝牙称重"
+    override val labelInboundGross = "入库毛重"
+    override val scaleBookLabel = "账面余量"
+    override val scaleMeasuredNetLabel = "实测净重"
+    override val scaleClampedWarning = "净重超过单卷额定重量，已按整卷上限封顶"
+    override val scaleModeNoChange = "与账面一致，无需同步"
+    override fun scaleSyncConsumeCta(grams: Int) = "确认同步消耗 $grams g"
+    override fun scaleSyncEmptyCta(grams: Int) = "同步消耗 $grams g 并标为已用尽"
+    override fun scaleSyncCalibrateCta(netGrams: Int) = "校准账面余量至 $netGrams g"
+    override val scaleSyncNeedRoll = "请先选择要称重的料卷"
+    override val scaleSyncNeedDevice = "请连接蓝牙称或开启演示模式"
+    override val scaleSessionHistoryTitle = "本次称重同步记录"
+    override val scaleCalibrateTitle = "两步精度校准"
+    override val scaleCalibrateStep1 = "1. 清空托盘，点击「设为零点」完成去皮。"
+    override val scaleCalibrateStep2 = "2. 放上已知重量的物体（如 500 g 矿泉水或 1000 g 新料卷），输入克数并保存。"
+    override val scaleCalibrateWeightLabel = "已知砝码重量 (g)"
+    override val scaleCalibrateSave = "保存校准"
+    override val scaleCalibrateReset = "恢复默认校准"
+    override val scaleGuideTitle = "智能称硬件与配对说明"
+    override val scaleGuideBody = "本功能配套开源蓝牙智能耗材称（ESP32-C3 + YZC-131 5kg + HX711，免焊全 M4 结构，USB-C 供电），形成从入库到消耗的闭环重量管理：\n\n1. 入库称毛重：新料卷连同料盘一起上称，系统自动推算并锁定精确空盘皮重（毛重 − 净重）。\n2. 消耗称毛重：打印后放上称直读当前毛重，自动调用该卷锁定皮重算出剩余净重与本次消耗，一键同步。\n3. 原有手动入库、添加消耗、调整、删除与撤回功能完整保留。"
     override val aiButtonLabel = "AI 助手"
     override val aiTitle = "AI 仓库助手"
     override val aiSubtitleUnconfigured = "未配置 API Key"
@@ -1181,8 +1364,8 @@ object EnStrings : AppStrings {
     override val guideStartApp = "Get Started"
     override val guideS1Eyebrow = "MATERIALMATE"
     override val guideS1Title = "Every spool,\nperfectly organized"
-    override val guideS1Body = "An offline-first organizer for 3D printing rooms. No sign-in required—track stock, spools, and usage effortlessly."
-    override val guideS1Chips = listOf("Roll IDs", "Offline", "Spools", "Insights")
+    override val guideS1Body = "An offline-first organizer for 3D printing rooms. Now with BLE Smart Scale sync and an AI Warehouse Assistant."
+    override val guideS1Chips = listOf("BLE Scale", "AI Assistant", "Offline", "Encrypted")
     override val guideS2Eyebrow = "SMART INBOUND"
     override val guideS2Title = "Fill once, auto-split rolls"
     override val guideS2Body = "Set spec and unit price to generate unique roll IDs. Assign spools in one tap with OEM presets or auto-fill."
@@ -1209,6 +1392,100 @@ object EnStrings : AppStrings {
     override val guideS5Body = "Explore color walls, usage trends, and price history. Keep data safe with offline .mmbak backups—replay this guide anytime."
     override val guideS5ChipBackup = ".mmbak backup"
     override val guideS5ChipWall = "Color Wall"
+    override val guideScaleEyebrow = "NEW · BLE SMART SCALE"
+    override val guideScaleTitle = "Weigh at check-in & consume"
+    override val guideScaleBody = "End-to-end weight management with an open-source BLE scale: weigh full spools at check-in to auto-lock exact tare, then drop back on after printing to sync usage. Manual logging stays intact."
+    override val guideScaleChipBle = "Live BLE Sync"
+    override val guideScaleChipManual = "Manual Kept"
+    override val guideScaleReadoutGross = "Gross 940 g"
+    override val guideScaleReadoutTare = "Tare −250 g"
+    override val guideScaleReadoutSync = "−160 g synced ✓"
+    override val guideAiEyebrow = "NEW · AI ASSISTANT"
+    override val guideAiTitle = "Ask your stock, approve writes"
+    override val guideAiBody = "Bring any OpenAI-compatible API key for summaries, restock plans, and budgets. Every write action requires your explicit confirmation."
+    override val guideAiChipKeystore = "Keystore Safe"
+    override val guideAiPromptSample = "Summarize 30-day usage & restock budget"
+    override val guideAiConfirmTitle = "Pending Confirmation"
+    override val guideAiConfirmSub = "Inbound 2 rolls · Bambu PLA"
+    override val scaleTitle = "Smart BLE Scale"
+    override val scaleSubtitleDisconnected = "Disconnected · Demo ready"
+    override val scaleSubtitleScanning = "Scanning for scales…"
+    override val scaleSubtitleConnecting = "Connecting…"
+    override val scaleSubtitleConnected = "Live BLE connected"
+    override val scaleSubtitleDemo = "Demo Mode (Simulated)"
+    override val scaleEntryTitle = "Smart BLE Scale"
+    override val scaleEntryDisconnected = "Weigh spools to auto-log usage · Tap to connect or demo"
+    override val scaleEntryDemo = "Demo simulator active · Tap to open live sync"
+    override val scaleEntryOpen = "Open"
+    override val scaleSettingsTitle = "Smart BLE Scale"
+    override val scaleSettingsDesc = "Ultra-low-cost ESP32-C3 + HX711 scale with remote tare, 2-step calibration & spool tare memory"
+    override val scaleSettingsLastPrefix = "Last paired: "
+    override val scaleStatusStable = "Stable"
+    override val scaleStatusSettling = "Settling…"
+    override val scaleStatusOffline = "Offline"
+    override val scaleGrossLabel = "Gross"
+    override val scaleTareLabel = "Spool Tare"
+    override val scaleNetLabel = "Net Filament"
+    override val scaleBtnTare = "Tare"
+    override val scaleBtnCalibrate = "Calibrate"
+    override val scaleBtnScan = "Scan Scales"
+    override val scaleBtnStopScan = "Stop Scan"
+    override val scaleBtnDisconnect = "Disconnect"
+    override val scaleBtnDemo = "Demo Mode (No Hardware)"
+    override val scaleBtnExitDemo = "Exit Demo"
+    override val scaleBtnReconnect = "Reconnect Last"
+    override val scaleShowAllBle = "Show all BLE devices"
+    override val scaleDevicesHeader = "Discovered Devices"
+    override val scaleNoDevicesYet = "No MM-Scale found yet. Power on your scale or launch Demo Mode below."
+    override val scaleDemoPanelTitle = "Simulator Control"
+    override val scaleDemoPanelHint = "Slide or tap presets to simulate placing a spool (~0.5s settling)"
+    override val scalePickRollTitle = "Select a roll to weigh"
+    override val scalePickRollEmpty = "No roll selected"
+    override val scalePickRollHint = "Pick by color, brand, or material"
+    override val scaleChangeRoll = "Change"
+    override val scaleTareCardTitle = "Empty Spool Tare"
+    override val scaleTareUseCurrent = "Use live weight"
+    override val scaleTarePresetZero = "0 g Tared"
+    override val scaleTareInputLabel = "Custom tare (g)"
+    override val scaleRememberedForSpool = "Saved for this spool type"
+    override val scaleRememberedFromInbound = "Locked from check-in gross weight"
+    override fun scaleInboundGrossBadge(grossGrams: Int, tareGrams: Int) =
+        "Check-in gross $grossGrams g · Locked tare $tareGrams g"
+    override fun scaleGrossDiffLine(currentGross: Int, initialGross: Int): String {
+        val diff = currentGross - initialGross
+        val sign = if (diff > 0) "+" else ""
+        return "Live gross $currentGross g (vs check-in $initialGross g: $sign$diff g)"
+    }
+    override val inboundGrossLabel = "Check-in Gross (Spool + Filament)"
+    override val inboundGrossPlaceholder = "Optional · read from scale (g)"
+    override val inboundGrossInlinePlaceholder = "Gross wt. w/ spool (g)"
+    override fun inboundTareShortChip(tareGrams: Int) = "Tare $tareGrams g"
+    override fun inboundGrossMinChip(minGrams: Int) = "≥ $minGrams g"
+    override fun inboundGrossDerivedHint(tareGrams: Int) =
+        "Auto-locked spool tare: $tareGrams g for future weighing"
+    override fun inboundGrossTooLowHint(minGrams: Int) =
+        "Gross must be ≥ net weight ($minGrams g) including the spool"
+    override fun inboundScaleUseLive(grossGrams: Int) = "Use $grossGrams g"
+    override val inboundScaleConnect = "BLE Scale"
+    override val labelInboundGross = "Check-in Gross"
+    override val scaleBookLabel = "Book Stock"
+    override val scaleMeasuredNetLabel = "Measured Net"
+    override val scaleClampedWarning = "Net exceeds roll capacity; clamped to full weight"
+    override val scaleModeNoChange = "Matches book stock, nothing to sync"
+    override fun scaleSyncConsumeCta(grams: Int) = "Sync -$grams g Usage"
+    override fun scaleSyncEmptyCta(grams: Int) = "Log $grams g & Mark Empty"
+    override fun scaleSyncCalibrateCta(netGrams: Int) = "Calibrate Stock to $netGrams g"
+    override val scaleSyncNeedRoll = "Select a roll first"
+    override val scaleSyncNeedDevice = "Connect a scale or start Demo Mode"
+    override val scaleSessionHistoryTitle = "This Session"
+    override val scaleCalibrateTitle = "2-Step Calibration"
+    override val scaleCalibrateStep1 = "1. Clear the platter and tap Tare to set zero."
+    override val scaleCalibrateStep2 = "2. Place a known weight (e.g. 500 g bottle or 1000 g new roll), enter grams, and save."
+    override val scaleCalibrateWeightLabel = "Known weight (g)"
+    override val scaleCalibrateSave = "Save Calibration"
+    override val scaleCalibrateReset = "Reset Calibration"
+    override val scaleGuideTitle = "Hardware & Pairing Guide"
+    override val scaleGuideBody = "Pairs with the open-source ESP32-C3 + YZC-131 5kg + HX711 BLE scale for end-to-end weight tracking:\n\n1. Check-in gross weighing: weigh the full new roll (filament + spool) to automatically lock exact spool tare.\n2. Consume weighing: place the spool back on the scale after printing—net remaining and grams used compute automatically.\n3. All manual check-in, consume, adjust, delete, and undo flows remain intact."
     override val aiButtonLabel = "AI"
     override val aiTitle = "AI Assistant"
     override val aiSubtitleUnconfigured = "API Key not set"

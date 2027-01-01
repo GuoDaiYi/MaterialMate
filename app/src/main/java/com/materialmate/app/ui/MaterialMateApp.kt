@@ -88,6 +88,7 @@ import com.materialmate.app.ui.inbound.InboundScreen
 import com.materialmate.app.ui.inbound.InboundViewModel
 import com.materialmate.app.ui.inventory.InventoryScreen
 import com.materialmate.app.ui.onboarding.OnboardingOverlay
+import com.materialmate.app.ui.scale.ScaleSyncScreen
 import com.materialmate.app.ui.settings.SettingsScreen
 import com.materialmate.app.ui.stats.StatsScreen
 import com.materialmate.app.ui.theme.AppStrings
@@ -197,18 +198,19 @@ fun MaterialMateApp(
     var replayingOnboarding by rememberSaveable { mutableStateOf(false) }
     var aiAssistantOpen by rememberSaveable { mutableStateOf(false) }
     var aiSessionNonce by rememberSaveable { mutableStateOf(0) }
+    var scaleSyncOpen by rememberSaveable { mutableStateOf(false) }
     val pageState = rememberSaveableStateHolder()
     val showOnboarding = replayingOnboarding || onboardingCompleted == false
 
     // 进入数据页二级详情（采购记录 / 颜色详情）时，隐藏全局标题与悬浮坞。
     val hideGlobalChrome = currentScreen == AppDestination.Stats && statsDetailOpen
 
-    BackHandler(enabled = currentScreen != AppDestination.Inbound && !hideGlobalChrome && !aiAssistantOpen && !showOnboarding) {
+    BackHandler(enabled = currentScreen != AppDestination.Inbound && !hideGlobalChrome && !aiAssistantOpen && !scaleSyncOpen && !showOnboarding) {
         currentScreen = AppDestination.Inbound
     }
 
     val scheme = MaterialTheme.colorScheme
-    val overlayActive = showOnboarding || aiAssistantOpen
+    val overlayActive = showOnboarding || aiAssistantOpen || scaleSyncOpen
     // 打开/重置引导或 AI 全屏对话时，主界面淡退轻缩并屏蔽底层无障碍语义，彻底消除双层叠影与读屏串台。
     val backdropScale = animateFloatAsState(
         targetValue = if (overlayActive) 0.945f else 1f,
@@ -420,8 +422,16 @@ fun MaterialMateApp(
                             ) { targetScreen ->
                                 pageState.SaveableStateProvider(targetScreen.name) {
                                     when (targetScreen) {
-                                        AppDestination.Inbound -> InboundScreen(inboundViewModel, snackbarHostState)
-                                        AppDestination.Consume -> ConsumeScreen(container, snackbarHostState)
+                                        AppDestination.Inbound -> InboundScreen(
+                                            viewModel = inboundViewModel,
+                                            snackbarHostState = snackbarHostState,
+                                            onOpenScale = { scaleSyncOpen = true }
+                                        )
+                                        AppDestination.Consume -> ConsumeScreen(
+                                            container = container,
+                                            snackbarHostState = snackbarHostState,
+                                            onOpenScale = { scaleSyncOpen = true }
+                                        )
                                         AppDestination.Inventory -> InventoryScreen(container, snackbarHostState)
                                         AppDestination.Stats -> StatsScreen(
                                             container = container,
@@ -441,7 +451,8 @@ fun MaterialMateApp(
                                             onOpenAiAssistant = {
                                                 aiSessionNonce++
                                                 aiAssistantOpen = true
-                                            }
+                                            },
+                                            onOpenScale = { scaleSyncOpen = true }
                                         )
                                     }
                                 }
@@ -463,6 +474,18 @@ fun MaterialMateApp(
                 snackbarHostState = snackbarHostState,
                 sessionNonce = aiSessionNonce,
                 onClose = { aiAssistantOpen = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = scaleSyncOpen,
+            enter = onboardingEnterTransition(),
+            exit = onboardingExitTransition(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            ScaleSyncScreen(
+                container = container,
+                onClose = { scaleSyncOpen = false }
             )
         }
 

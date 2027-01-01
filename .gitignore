@@ -67,3 +67,6 @@ logcat*.txt
 
 # 本地技术评估与审计产物（禁止上传）
 /local-review/
+
+# 实体蓝牙称硬件工程（SolidCraft CAD、固件与物料清单，禁止上传）
+/hardware/

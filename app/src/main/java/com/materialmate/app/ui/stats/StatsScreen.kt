@@ -312,7 +312,7 @@ private fun StatsHome(
 
 private const val COLOR_STOCK_COLUMNS = 5
 private val COLOR_STOCK_BAR_HEIGHT = 38.dp
-private val COLOR_STOCK_BAR_WIDTH = 12.dp
+private val COLOR_STOCK_BAR_WIDTH = 6.dp
 
 /**
  * 颜色库存色卡墙：Pantone 色卡风格，每个颜色独立一张小卡片，一行 5 个。

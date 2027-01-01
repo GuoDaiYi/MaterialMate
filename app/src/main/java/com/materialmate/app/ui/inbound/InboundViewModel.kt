@@ -18,14 +18,20 @@ import com.materialmate.app.data.repository.InboundSpoolRules
 import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.SpoolAssignment
 import com.materialmate.app.data.repository.SpoolRepository
+import com.materialmate.app.data.scale.ScaleClient
+import com.materialmate.app.data.scale.ScaleLiveState
+import com.materialmate.app.data.scale.ScalePreferencesRepository
 import com.materialmate.app.di.AppContainer
 import com.materialmate.app.domain.ColorPick
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.InboundGrossWeighResult
 import com.materialmate.app.domain.MaterialRules
 import com.materialmate.app.domain.PriceMath
+import com.materialmate.app.domain.ScaleWeightMath
 import com.materialmate.app.domain.WeightInput
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,7 +79,9 @@ data class ConfirmPayload(
     val totalPriceCents: Long,
     val inboundDate: String,
     val note: String,
-    val spoolAssignments: List<SpoolAssignment>
+    val spoolAssignments: List<SpoolAssignment>,
+    val inboundGrossGrams: Int? = null,
+    val derivedTareGrams: Int? = null
 )
 
 data class InboundUiState(
@@ -85,6 +93,10 @@ data class InboundUiState(
     val selectedWeightId: Long? = null,
     /** 入库时自定义的单卷重量（克）；非空时覆盖字典选中的重量，且不写入字典。 */
     val customWeightGrams: Int? = null,
+    /** 入库整盘毛重（耗材 + 料盘，克）；选填，可直接从蓝牙称采纳并自动推算空盘皮重。 */
+    val inboundGrossInput: String = "",
+    /** 当前蓝牙智能称实时状态（用于入库页一键采纳整盘毛重）。 */
+    val scaleLive: ScaleLiveState = ScaleLiveState(),
     val rollsInput: String = "1",
     val unitPriceInput: String = "",
     val totalPriceInput: String = "",
@@ -134,6 +146,17 @@ data class InboundUiState(
     val selectedWeightGrams: Int?
         get() = customWeightGrams ?: selectedWeight?.grams
 
+    /** 入库整盘毛重与自动推算皮重结果；未填写时为 null（按纯手动入库处理）。 */
+    val inboundGrossResult: InboundGrossWeighResult?
+        get() {
+            val gross = inboundGrossInput.trim().toIntOrNull() ?: return null
+            val net = selectedWeightGrams ?: return null
+            return ScaleWeightMath.computeInboundGross(grossGrams = gross, nominalNetGrams = net)
+        }
+
+    val inboundGrossError: Boolean
+        get() = inboundGrossInput.isNotBlank() && inboundGrossResult?.valid != true
+
     val effectiveRolls: Int
         get() {
             val value = parsedRolls ?: return 1
@@ -177,11 +200,14 @@ data class InboundUiState(
         }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class InboundViewModel(
     private val inventoryRepository: InventoryRepository,
     private val dictionaryRepository: DictionaryRepository,
     private val spoolRepository: SpoolRepository,
-    private val queries: InboundQueryRepository
+    private val queries: InboundQueryRepository,
+    private val scaleClient: ScaleClient? = null,
+    private val scalePreferences: ScalePreferencesRepository? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(InboundUiState())
@@ -198,6 +224,17 @@ class InboundViewModel(
     private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     init {
+        // Observe live BLE scale state while the inbound screen is active so users can
+        // weigh full spools (filament + spool) at check-in with one tap.
+        if (scaleClient != null) {
+            viewModelScope.launch {
+                active.flatMapLatest { activeNow ->
+                    if (!activeNow) emptyFlow() else scaleClient.state
+                }.collect { live ->
+                    _state.update { it.copy(scaleLive = live) }
+                }
+            }
+        }
         // Available spools: data_revision-driven keyset pages only. The whole
         // spool table is never observed or filtered in memory.
         viewModelScope.launch {
@@ -355,6 +392,20 @@ class InboundViewModel(
     }
 
     fun onNoteChange(value: String) = _state.update { it.copy(note = value.take(100)) }
+
+    fun onInboundGrossChange(raw: String) {
+        val digits = raw.filter(Char::isDigit).take(5)
+        _state.update { it.copy(inboundGrossInput = digits) }
+    }
+
+    fun applyLiveScaleGross() {
+        val gross = _state.value.scaleLive.grossGrams ?: return
+        if (gross <= 0) {
+            postMessage("请先将完整耗材（含料盘）放到蓝牙称上")
+            return
+        }
+        _state.update { it.copy(inboundGrossInput = gross.toString()) }
+    }
 
     fun onSpoolAssignmentsChange(assignments: List<SpoolAssignment>) = _state.update { current ->
         if (assignments.size != current.effectiveRolls) {
@@ -579,6 +630,11 @@ class InboundViewModel(
             }
         ) return postMessage("部分料盘已不可用，请重新配置")
 
+        if (current.inboundGrossError) {
+            return postMessage("入库毛重需大于或等于单卷净重（${weightGrams} g），且皮重不超过 ${ScaleWeightMath.MAX_TARE_GRAMS} g")
+        }
+        val grossResult = current.inboundGrossResult?.takeIf { it.valid }
+
         _state.update {
             it.copy(
                 confirmPayload = ConfirmPayload(
@@ -596,7 +652,9 @@ class InboundViewModel(
                     totalPriceCents = current.totalPriceCents,
                     inboundDate = LocalDate.now().toString(),
                     note = it.note.trim(),
-                    spoolAssignments = current.spoolAssignments
+                    spoolAssignments = current.spoolAssignments,
+                    inboundGrossGrams = grossResult?.grossGrams,
+                    derivedTareGrams = grossResult?.derivedTareGrams
                 )
             )
         }
@@ -610,7 +668,7 @@ class InboundViewModel(
 
         _state.update { it.copy(isSaving = true) }
         viewModelScope.launch {
-            inventoryRepository.addBatch(
+            inventoryRepository.addBatchWithRefs(
                 brandName = payload.brandName,
                 brandCode = payload.brandCode,
                 typeName = payload.typeName,
@@ -625,9 +683,24 @@ class InboundViewModel(
                 inboundDate = LocalDate.parse(payload.inboundDate),
                 note = payload.note,
                 spoolAssignments = payload.spoolAssignments
-            ).onSuccess { tickets ->
+            ).onSuccess { refs ->
+                val gross = payload.inboundGrossGrams
+                val tare = payload.derivedTareGrams
+                if (gross != null && tare != null && scalePreferences != null) {
+                    try {
+                        scalePreferences.recordInboundGrossForRolls(
+                            itemIds = refs.map { it.itemId },
+                            grossGrams = gross,
+                            derivedTareGrams = tare,
+                            spoolTypeIds = refs.mapNotNull { it.spoolTypeId }.toSet()
+                        )
+                    } catch (_: Exception) {
+                        // Non-fatal DataStore persistence miss
+                    }
+                }
+                val suffix = if (gross != null && tare != null) "（已锁定毛重 $gross g · 皮重 $tare g）" else ""
                 _state.update {
-                    it.cleared().copy(message = "入库成功，已生成 ${tickets.size} 条记录")
+                    it.cleared().copy(message = "入库成功，已生成 ${refs.size} 条记录$suffix")
                 }
                 localRefresh.tryEmit(Unit)
             }.onFailure { error ->
@@ -660,6 +733,8 @@ class InboundViewModel(
         selectedSubtypeId = defaultSubtypeId(dictionaries),
         selectedWeightId = defaultWeightId(dictionaries),
         customWeightGrams = null,
+        inboundGrossInput = "",
+        scaleLive = scaleLive,
         spoolTypes = spoolTypes,
         available = available
     )
@@ -702,7 +777,9 @@ class InboundViewModel(
                     inventoryRepository = container.inventoryRepository,
                     dictionaryRepository = container.dictionaryRepository,
                     spoolRepository = container.spoolRepository,
-                    queries = container.inboundQueryRepository
+                    queries = container.inboundQueryRepository,
+                    scaleClient = container.scaleClient,
+                    scalePreferences = container.scalePreferencesRepository
                 )
             }
         }

@@ -16,6 +16,9 @@ import com.materialmate.app.data.repository.InventoryRepository
 import com.materialmate.app.data.repository.InboundQueryRepository
 import com.materialmate.app.data.repository.SpoolRepository
 import com.materialmate.app.data.repository.StatsRepository
+import com.materialmate.app.data.scale.AndroidBleScaleClient
+import com.materialmate.app.data.scale.ScaleClient
+import com.materialmate.app.data.scale.ScalePreferencesRepository
 import com.materialmate.app.data.settings.SettingsRepository
 import com.materialmate.app.data.update.AndroidAppVersionProvider
 import com.materialmate.app.data.update.AndroidUpdateInstaller
@@ -63,6 +66,12 @@ class AppContainer(context: Context) {
 
     /** Local password-encrypted backup/restore; owns no Activity/UI references. */
     val backupManager: BackupManager = BackupManager(applicationContext, database)
+
+    /** Persistent pairing metadata and per-spool-type tare weights (DataStore, outside Room). */
+    val scalePreferencesRepository: ScalePreferencesRepository = ScalePreferencesRepository(applicationContext)
+
+    /** Shared BLE GATT client & Demo Simulator for the MaterialMate Smart Filament Scale. */
+    val scaleClient: ScaleClient = AndroidBleScaleClient(applicationContext)
 
     /**
      * Encrypted API key store in app-private storage (AndroidKeyStore AES-256-GCM).

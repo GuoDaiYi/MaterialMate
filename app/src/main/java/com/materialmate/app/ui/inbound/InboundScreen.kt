@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Scale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,8 +86,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.materialmate.app.data.local.entity.WeightPresetEntity
 import com.materialmate.app.data.repository.SpoolAssignment
+import com.materialmate.app.data.scale.ScaleLiveState
 import com.materialmate.app.domain.ColorSpec
 import com.materialmate.app.domain.Formatters
+import com.materialmate.app.domain.InboundGrossWeighResult
 import com.materialmate.app.domain.OriginalSpoolType
 import com.materialmate.app.domain.WeightInput
 import com.materialmate.app.ui.components.ColorDots
@@ -102,7 +105,8 @@ import kotlin.math.abs
 @Composable
 fun InboundScreen(
     viewModel: InboundViewModel,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    onOpenScale: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showColorPicker by remember { mutableStateOf(false) }
@@ -190,10 +194,11 @@ fun InboundScreen(
                     typeName = state.typeLabel,
                     colorSpec = state.colorSpec,
                     unitWeightGrams = state.selectedWeightGrams,
+                    derivedTareGrams = state.inboundGrossResult?.takeIf { it.valid }?.derivedTareGrams,
                     extraHeight = previewExtra
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // 开放式瑞士细线规格表（直接排在宣纸白底上，无卡片套框）
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -257,6 +262,18 @@ fun InboundScreen(
                         onSelectPreset = { viewModel.onWeightSelected(it.id) },
                         onCustomClick = { showCustomWeight = true },
                         extraPad = (infoRowGap + priceRowGap) / 2
+                    )
+                    LedgerRule()
+                    LedgerInboundGrossRow(
+                        value = state.inboundGrossInput,
+                        result = state.inboundGrossResult,
+                        isError = state.inboundGrossError,
+                        minGrams = state.selectedWeightGrams ?: 1000,
+                        scaleLive = state.scaleLive,
+                        onValueChange = viewModel::onInboundGrossChange,
+                        onUseLiveScale = viewModel::applyLiveScaleGross,
+                        onOpenScale = onOpenScale,
+                        extraPad = priceRowGap / 2
                     )
                     LedgerRule()
                     Row(
@@ -413,6 +430,12 @@ fun InboundScreen(
                         Text(payload.colorName, style = MaterialTheme.typography.bodyMedium)
                     }
                     ConfirmRow(s.labelUnitWeight, Formatters.gramsToKgWithUnit(payload.unitWeightGrams))
+                    if (payload.inboundGrossGrams != null && payload.derivedTareGrams != null) {
+                        ConfirmRow(
+                            s.labelInboundGross,
+                            "${payload.inboundGrossGrams} g（皮重 ${payload.derivedTareGrams} g）"
+                        )
+                    }
                     ConfirmRow(s.labelRolls, "${payload.rolls}")
                     ConfirmRow(s.spool, spoolAssignmentSummary(payload.spoolAssignments))
                     ConfirmRow(
@@ -472,6 +495,7 @@ private fun PreviewCard(
     typeName: String?,
     colorSpec: ColorSpec?,
     unitWeightGrams: Int?,
+    derivedTareGrams: Int? = null,
     extraHeight: Dp = 0.dp
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -479,29 +503,72 @@ private fun PreviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {},
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = scheme.primaryContainer
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp + extraHeight / 2),
+                .padding(horizontal = 18.dp, vertical = 10.dp + extraHeight / 2),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = buildString {
-                        append(appStrings.pendingInbound)
-                        if (unitWeightGrams != null) {
-                            append(" · ")
-                            append(Formatters.gramsToKg(unitWeightGrams))
-                            append(" kg")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = buildString {
+                            append(appStrings.pendingInbound)
+                            if (unitWeightGrams != null) {
+                                append(" · ")
+                                append(Formatters.gramsToKg(unitWeightGrams))
+                                append(" kg")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall.tnum(),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                        maxLines = 1
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(scheme.surface.copy(alpha = 0.78f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (colorSpec != null) {
+                            ColorDots(hexes = colorSpec.hexes, size = 10.dp)
+                            Spacer(Modifier.width(5.dp))
                         }
-                    },
-                    style = MaterialTheme.typography.labelSmall.tnum(),
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.primary
-                )
+                        Text(
+                            text = colorSpec?.displayName ?: appStrings.noColorSelected,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (derivedTareGrams != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = appStrings.inboundTareShortChip(derivedTareGrams),
+                                style = MaterialTheme.typography.labelSmall.tnum(),
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = listOfNotNull(brandName, typeName)
@@ -513,33 +580,12 @@ private fun PreviewCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.surface.copy(alpha = 0.72f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (colorSpec != null) {
-                        ColorDots(hexes = colorSpec.hexes, size = 12.dp)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = colorSpec?.displayName ?: appStrings.noColorSelected,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
             Spacer(Modifier.width(12.dp))
             SpoolGauge(
                 hexes = colorSpec?.hexes ?: emptyList(),
                 percent = 100,
-                size = 62.dp
+                size = 52.dp
             )
         }
     }
@@ -587,7 +633,7 @@ private fun WeightQuickSelector(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp + extraPad),
+            .padding(vertical = 7.dp + extraPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -643,7 +689,7 @@ private fun WeightPill(
         color = if (selected) scheme.primary else Color.Transparent,
         border = if (selected) null else BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 32.dp)
             .semantics {
                 this.selected = selected
                 role = Role.Tab
@@ -655,8 +701,131 @@ private fun WeightPill(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) scheme.onPrimary else scheme.onSurface,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
         )
+    }
+}
+
+@Composable
+private fun LedgerInboundGrossRow(
+    value: String,
+    result: InboundGrossWeighResult?,
+    isError: Boolean,
+    minGrams: Int,
+    scaleLive: ScaleLiveState,
+    onValueChange: (String) -> Unit,
+    onUseLiveScale: () -> Unit,
+    onOpenScale: () -> Unit,
+    extraPad: Dp = 0.dp
+) {
+    val s = appStrings
+    val scheme = MaterialTheme.colorScheme
+    val liveGross = scaleLive.grossGrams?.takeIf { scaleLive.isConnectedOrDemo && it > 0 }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .background(if (isError) scheme.errorContainer.copy(alpha = 0.22f) else Color.Transparent)
+            .padding(vertical = 6.dp + extraPad),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Scale,
+            contentDescription = null,
+            tint = if (isError) scheme.error else scheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.weight(1f, fill = value.isEmpty()),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = s.inboundGrossInlinePlaceholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.titleMedium.tnum().copy(
+                        color = if (isError) scheme.error else scheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    cursorBrush = SolidColor(scheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .then(if (value.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                        .semantics { contentDescription = s.inboundGrossLabel }
+                )
+            }
+            if (value.isNotEmpty()) {
+                Text(
+                    text = "g",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 3.dp, end = 6.dp)
+                )
+                val valid = result != null && result.valid
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (valid) scheme.primaryContainer else scheme.errorContainer
+                ) {
+                    Text(
+                        text = if (valid) {
+                            s.inboundTareShortChip(result!!.derivedTareGrams)
+                        } else {
+                            s.inboundGrossMinChip(minGrams)
+                        },
+                        style = MaterialTheme.typography.labelSmall.tnum(),
+                        fontWeight = FontWeight.Bold,
+                        color = if (valid) scheme.primary else scheme.error,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = { if (liveGross != null) onUseLiveScale() else onOpenScale() },
+            shape = RoundedCornerShape(999.dp),
+            color = if (liveGross != null) scheme.primary else scheme.primaryContainer,
+            border = if (liveGross != null) null else BorderStroke(1.dp, scheme.primary.copy(alpha = 0.25f)),
+            modifier = Modifier.heightIn(min = 32.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Scale,
+                    contentDescription = null,
+                    tint = if (liveGross != null) scheme.onPrimary else scheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (liveGross != null) s.inboundScaleUseLive(liveGross) else s.inboundScaleConnect,
+                    style = MaterialTheme.typography.labelSmall.tnum(),
+                    fontWeight = FontWeight.Bold,
+                    color = if (liveGross != null) scheme.onPrimary else scheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -672,8 +841,8 @@ private fun CompactNoteField(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(vertical = 8.dp + extraPad),
+            .heightIn(min = 42.dp)
+            .padding(vertical = 6.dp + extraPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -733,7 +902,7 @@ private fun LedgerRollsCell(
     Column(
         modifier = modifier
             .background(if (isError) scheme.errorContainer.copy(alpha = 0.25f) else Color.Transparent)
-            .padding(end = 14.dp, top = 8.dp + extraPad, bottom = 8.dp + extraPad),
+            .padding(end = 14.dp, top = 6.dp + extraPad, bottom = 6.dp + extraPad),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
@@ -822,10 +991,10 @@ private fun LedgerPriceCell(
             .padding(
                 start = if (isEndColumn) 14.dp else 0.dp,
                 end = if (isEndColumn) 0.dp else 14.dp,
-                top = 10.dp + extraPad,
-                bottom = 10.dp + extraPad
+                top = 7.dp + extraPad,
+                bottom = 7.dp + extraPad
             ),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
@@ -889,7 +1058,7 @@ private fun LedgerSpoolCell(
         modifier = modifier
             .clickable(enabled = onClick != null, onClick = { onClick?.invoke() })
             .semantics { contentDescription = "$label，$value" }
-            .padding(start = 14.dp, top = 10.dp + extraPad, bottom = 10.dp + extraPad),
+            .padding(start = 14.dp, top = 7.dp + extraPad, bottom = 7.dp + extraPad),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
@@ -1001,7 +1170,7 @@ private fun <T> LedgerPickerCell(
             modifier = Modifier
                 .fillMaxSize()
                 .clickable(enabled = options.isNotEmpty()) { expanded = true }
-                .padding(start = startPad, end = endPad, top = 10.dp + extraPad, bottom = 10.dp + extraPad),
+                .padding(start = startPad, end = endPad, top = 7.dp + extraPad, bottom = 7.dp + extraPad),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
@@ -1011,7 +1180,7 @@ private fun <T> LedgerPickerCell(
                 color = scheme.onSurfaceVariant,
                 maxLines = 1
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1112,7 +1281,7 @@ private fun LedgerColorCell(
         modifier = modifier
             .clickable(onClick = onClick)
             .semantics { contentDescription = "耗材颜色，${spec?.displayName ?: "未选"}" }
-            .padding(start = 14.dp, top = 10.dp + extraPad, bottom = 10.dp + extraPad),
+            .padding(start = 14.dp, top = 7.dp + extraPad, bottom = 7.dp + extraPad),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
@@ -1122,7 +1291,7 @@ private fun LedgerColorCell(
             color = scheme.onSurfaceVariant,
             maxLines = 1
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

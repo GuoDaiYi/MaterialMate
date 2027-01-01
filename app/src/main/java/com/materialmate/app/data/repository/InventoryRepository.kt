@@ -114,6 +114,12 @@ data class GroupDeletionSnapshot(
     val boundSpoolIds: List<Long>
 )
 
+data class CreatedRollRef(
+    val itemId: String,
+    val ticketNo: String,
+    val spoolTypeId: Long?
+)
+
 class InventoryRepository(
     private val inventoryDao: InventoryDao,
     private val consumptionLogDao: ConsumptionLogDao,
@@ -343,7 +349,39 @@ class InventoryRepository(
         inboundDate: LocalDate,
         note: String,
         spoolAssignments: List<SpoolAssignment> = List(rollCount.coerceIn(0, 99)) { SpoolAssignment.None }
-    ): Result<List<String>> = try {
+    ): Result<List<String>> = addBatchWithRefs(
+        brandName = brandName,
+        brandCode = brandCode,
+        typeName = typeName,
+        subtypeName = subtypeName,
+        colorName = colorName,
+        colorCode = colorCode,
+        colorHex = colorHex,
+        colorHexes = colorHexes,
+        unitWeightGrams = unitWeightGrams,
+        rollCount = rollCount,
+        totalPriceCents = totalPriceCents,
+        inboundDate = inboundDate,
+        note = note,
+        spoolAssignments = spoolAssignments
+    ).map { refs -> refs.map { it.ticketNo } }
+
+    suspend fun addBatchWithRefs(
+        brandName: String,
+        brandCode: String,
+        typeName: String,
+        subtypeName: String,
+        colorName: String,
+        colorCode: String,
+        colorHex: String,
+        colorHexes: String,
+        unitWeightGrams: Int,
+        rollCount: Int,
+        totalPriceCents: Long,
+        inboundDate: LocalDate,
+        note: String,
+        spoolAssignments: List<SpoolAssignment> = List(rollCount.coerceIn(0, 99)) { SpoolAssignment.None }
+    ): Result<List<CreatedRollRef>> = try {
         require(rollCount in 1..99) { "卷数需在 1–99 之间" }
         require(totalPriceCents in 0..(Int.MAX_VALUE.toLong() * rollCount)) { "价格超出范围" }
         require(spoolAssignments.size == rollCount) { "料盘配置与卷数不一致" }
@@ -456,7 +494,14 @@ class InventoryRepository(
                     )
                 }
             )
-            newItems.map { it.ticketNo }
+            newItems.map { item ->
+                val boundSpool = database.spoolDao().findByItem(item.id)
+                CreatedRollRef(
+                    itemId = item.id,
+                    ticketNo = item.ticketNo,
+                    spoolTypeId = boundSpool?.typeId
+                )
+            }
         }
         Result.success(tickets)
     } catch (error: CancellationException) {
